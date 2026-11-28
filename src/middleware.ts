@@ -9,7 +9,11 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 
-const PUBLIC_PATHS = ['/login', '/api/auth/session', '/api/accounts/callback', '/api/cron/', '/api/admin/', '/api/debug-']
+const PUBLIC_PATHS = [
+  '/login', '/api/auth/session', '/api/accounts/callback', '/api/cron/', '/api/admin/', '/api/debug-',
+  // Nori result callback — the route does its own Bearer auth (NORI_RESULT_KEY).
+  '/api/nori/result',
+]
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl

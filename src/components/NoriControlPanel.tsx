@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link2, Unlink, Activity, RefreshCcw, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useLanguage } from '@/context/LanguageContext'
@@ -20,17 +20,102 @@ const ACTIONS: ActionDef[] = [
   { action: 'shipstation_refresh', label: 'ShipStation Refresh', icon: RefreshCcw },
 ]
 
+const ACTION_LABELS: Record<string, string> = Object.fromEntries(ACTIONS.map(a => [a.action, a.label]))
+
 const SUCCESS_MESSAGE = 'Request sent to Nori, results will show up in your Grok Bot chat'
 const FALLBACK_ERROR = 'Failed to send request to Nori'
+const LOAD_ERROR = 'Could not load recent requests'
 const UNLINK_CONFIRM =
   'Are you sure you want to unlink the UPS account in Seller Central? This will disconnect UPS from your Amazon Seller Central account.'
 
+const POLL_PENDING_MS = 5_000
+const POLL_IDLE_MS = 30_000
+
 type Result = { kind: 'success' | 'error'; message: string }
+
+interface NoriRequestRow {
+  id: string
+  action: string
+  status: string // pending | done | error
+  result: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+const STATUS_STYLES: Record<string, { label: string; className: string }> = {
+  pending: {
+    label: 'Pending',
+    className: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  },
+  done: {
+    label: 'Done',
+    className: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
+  },
+  error: {
+    label: 'Error',
+    className: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+  },
+}
 
 export default function NoriControlPanel() {
   const { t } = useLanguage()
   const [pending, setPending] = useState<NoriAction | null>(null)
   const [result, setResult] = useState<Result | null>(null)
+
+  const [requests, setRequests] = useState<NoriRequestRow[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState(false)
+  // Bumped after each fetch so the polling effect re-evaluates its delay.
+  const [fetchTick, setFetchTick] = useState(0)
+  const mountedRef = useRef(true)
+  const inFlightRef = useRef(false)
+  const rerunRef = useRef(false)
+
+  const loadRequests = useCallback(async (): Promise<void> => {
+    if (inFlightRef.current) {
+      // A fetch already in flight may predate the latest change — run again after it.
+      rerunRef.current = true
+      return
+    }
+    inFlightRef.current = true
+    try {
+      do {
+        rerunRef.current = false
+        try {
+          const res = await fetch('/api/nori/requests', { cache: 'no-store' })
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const data: { requests?: NoriRequestRow[] } = await res.json()
+          if (!mountedRef.current) return
+          setRequests(Array.isArray(data.requests) ? data.requests : [])
+          setLoadError(false)
+        } catch {
+          if (mountedRef.current) setLoadError(true)
+        }
+      } while (rerunRef.current && mountedRef.current)
+    } finally {
+      inFlightRef.current = false
+      if (mountedRef.current) {
+        setLoaded(true)
+        setFetchTick(n => n + 1)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    void loadRequests()
+    return () => { mountedRef.current = false }
+  }, [loadRequests])
+
+  const anyPending = requests.some(r => r.status === 'pending')
+
+  // setTimeout loop: re-scheduled after every fetch (fetchTick) and whenever
+  // the pending state changes; cleared on unmount.
+  useEffect(() => {
+    if (!loaded) return
+    const id = window.setTimeout(() => { void loadRequests() }, anyPending ? POLL_PENDING_MS : POLL_IDLE_MS)
+    return () => window.clearTimeout(id)
+  }, [loaded, anyPending, fetchTick, loadRequests])
 
   async function send(def: ActionDef) {
     if (pending) return
@@ -44,16 +129,23 @@ export default function NoriControlPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: def.action }),
       })
-      const data: { ok?: boolean; message?: string; error?: string } = await res.json().catch(() => ({}))
+      const data: { ok?: boolean; message?: string; error?: string; request?: NoriRequestRow } =
+        await res.json().catch(() => ({}))
+      const created = data.request
+      if (created && typeof created.id === 'string') {
+        // Optimistic insert; the refetch below is the source of truth.
+        setRequests(prev => [created, ...prev.filter(r => r.id !== created.id)].slice(0, 20))
+      }
       if (!res.ok || !data.ok) {
-        setResult({ kind: 'error', message: data.error || FALLBACK_ERROR })
+        setResult({ kind: 'error', message: data.error || t(FALLBACK_ERROR) })
       } else {
-        setResult({ kind: 'success', message: data.message || SUCCESS_MESSAGE })
+        setResult({ kind: 'success', message: t(data.message || SUCCESS_MESSAGE) })
       }
     } catch (err) {
-      setResult({ kind: 'error', message: err instanceof Error ? err.message : FALLBACK_ERROR })
+      setResult({ kind: 'error', message: err instanceof Error ? err.message : t(FALLBACK_ERROR) })
     } finally {
       setPending(null)
+      void loadRequests()
     }
   }
 
@@ -97,6 +189,57 @@ export default function NoriControlPanel() {
           <span>{result.message}</span>
         </div>
       )}
+
+      <section className="pt-2">
+        <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">Recent requests</h2>
+
+        {loadError && (
+          <p className="text-xs text-red-600 dark:text-red-400 mb-2">{t(LOAD_ERROR)}</p>
+        )}
+
+        {!loaded ? (
+          <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+            <Loader2 size={14} className="animate-spin" />
+          </div>
+        ) : requests.length === 0 ? (
+          <p className="text-sm text-gray-500 dark:text-gray-400">No requests yet</p>
+        ) : (
+          <ul className="divide-y divide-gray-200 dark:divide-gray-700 rounded-md border border-gray-200 dark:border-gray-700">
+            {requests.map(r => {
+              const status = STATUS_STYLES[r.status] ?? {
+                label: r.status,
+                className: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
+              }
+              const label = ACTION_LABELS[r.action]
+              return (
+                <li key={r.id} className="px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                        {label ? t(label) : r.action}
+                      </span>
+                      <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">
+                        {new Date(r.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                    <span className={clsx('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', status.className)}>
+                      {t(status.label)}
+                    </span>
+                  </div>
+                  {r.result && (
+                    <p
+                      data-no-translate
+                      className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-600 dark:text-gray-300"
+                    >
+                      {r.result}
+                    </p>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
     </div>
   )
 }

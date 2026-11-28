@@ -106,6 +106,12 @@ export const ES: Record<string, string> = {
   'Request sent to Nori, results will show up in your Grok Bot chat': 'Solicitud enviada a Nori, los resultados aparecerán en tu chat de Grok Bot',
   'Failed to send request to Nori': 'No se pudo enviar la solicitud a Nori',
   'Are you sure you want to unlink the UPS account in Seller Central? This will disconnect UPS from your Amazon Seller Central account.': '¿Seguro que deseas desvincular la cuenta de UPS en Seller Central? Esto desconectará UPS de tu cuenta de Amazon Seller Central.',
+  'Recent requests': 'Solicitudes recientes',
+  'No requests yet': 'Aún no hay solicitudes',
+  'Done': 'Completado',
+  'Error': 'Error',
+  'Could not load recent requests': 'No se pudieron cargar las solicitudes recientes',
+  // 'Pending' is already defined below (Status section).
 
   // Wholesale children
   'Dashboard': 'Panel',

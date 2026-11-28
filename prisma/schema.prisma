@@ -3501,3 +3501,15 @@ model BmCase {
   @@index([orderId])
   @@map("bm_cases")
 }
+
+model NoriRequest {
+  id        String   @id @default(cuid())
+  action    String
+  status    String   @default("pending") // pending | done | error
+  result    String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+  @@map("nori_requests")
+}
