@@ -94,6 +94,18 @@ export const ES: Record<string, string> = {
   'Unlock Codes': 'Códigos de desbloqueo',
   'TRG IDs': 'TRG IDs',
   'Audit Log': 'Registro de auditoría',
+  'Nori': 'Nori',
+
+  // Nori page
+  'Send a request to Nori (Grok Bot). Results will appear in your Grok Bot chat.': 'Envía una solicitud a Nori (Grok Bot). Los resultados aparecerán en tu chat de Grok Bot.',
+  'UPS Link': 'Vincular UPS',
+  'UPS Unlink': 'Desvincular UPS',
+  'UPS Check Status': 'Verificar estado de UPS',
+  'ShipStation Refresh': 'Actualizar ShipStation',
+  'Sending…': 'Enviando…',
+  'Request sent to Nori, results will show up in your Grok Bot chat': 'Solicitud enviada a Nori, los resultados aparecerán en tu chat de Grok Bot',
+  'Failed to send request to Nori': 'No se pudo enviar la solicitud a Nori',
+  'Are you sure you want to unlink the UPS account in Seller Central? This will disconnect UPS from your Amazon Seller Central account.': '¿Seguro que deseas desvincular la cuenta de UPS en Seller Central? Esto desconectará UPS de tu cuenta de Amazon Seller Central.',
 
   // Wholesale children
   'Dashboard': 'Panel',
