@@ -46,7 +46,7 @@ export default function RepairOrders() {
 
   return (
     <div className="max-w-6xl">
-      <div className="flex gap-1 mb-4">
+      <div className="flex flex-wrap gap-1 mb-4">
         {([['orders', 'Repair Orders', Wrench], ['vendors', 'Vendors', Building2], ['types', 'Repair Types', Wrench]] as const).map(([k, label, Icon]) => (
           <button key={k} onClick={() => { setTab(k); setOpenId(null) }}
             className={clsx('px-3 py-1.5 text-sm font-medium rounded-md flex items-center gap-1.5', tab === k ? 'bg-amazon-blue text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300')}>
@@ -88,7 +88,7 @@ function OrdersList({ onOpen }: { onOpen: (id: string) => void }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <select className={clsx(inputCls, 'max-w-xs')} value={vendorId} onChange={e => setVendorId(e.target.value)}>
           {vendors.length === 0 && <option value="">No vendors — add one</option>}
           {vendors.filter(v => v.isActive).map(v => <option key={v.id} value={v.id}>{v.companyName}</option>)}
@@ -100,8 +100,8 @@ function OrdersList({ onOpen }: { onOpen: (id: string) => void }) {
       {loading ? <div className="py-8 text-center text-gray-400"><Loader2 className="animate-spin inline" /></div>
         : orders.length === 0 ? <div className="py-8 text-center text-sm text-gray-400">No repair orders yet.</div>
         : (
-          <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-            <table className="w-full text-sm">
+          <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-x-auto md:overflow-hidden">
+            <table className="w-full min-w-[640px] md:min-w-0 text-sm">
               <thead className="bg-gray-50 dark:bg-gray-800 text-gray-500 text-xs">
                 <tr><th className="text-left px-3 py-2">RO #</th><th className="text-left px-3 py-2">Vendor</th><th className="text-left px-3 py-2">Status</th><th className="text-right px-3 py-2">Units</th><th className="text-right px-3 py-2">Repair Cost</th><th className="text-left px-3 py-2">Created</th><th className="px-3 py-2 w-8" /></tr>
               </thead>
@@ -117,7 +117,7 @@ function OrdersList({ onOpen }: { onOpen: (id: string) => void }) {
                     <td className="px-2 py-1.5 text-right">
                       {o.status === 'DRAFT' && (
                         <button onClick={(e) => { e.stopPropagation(); del(o) }} title="Delete draft repair order"
-                          className="text-gray-300 hover:text-red-500"><Trash2 size={13} /></button>
+                          className="p-2 -m-2 md:p-0 md:m-0 text-gray-300 hover:text-red-500"><Trash2 size={13} /></button>
                       )}
                     </td>
                   </tr>
@@ -287,7 +287,7 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
         <h2 className="text-lg font-bold">RO-{String(order.orderNumber).padStart(4, '0')}</h2>
         <span className={clsx('inline-flex px-2 py-0.5 rounded text-xs font-medium', STATUS_COLOR[order.status])}>{order.status.replace('_', ' ')}</span>
         <span className="text-sm text-gray-500">{order.vendor.companyName}</span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {order.vendor.repairLocationId && order.status !== 'DRAFT' && order.status !== 'CANCELLED' && (
             <button onClick={relocate} disabled={relocating}
               title="Move these units into the vendor's in-repair location (for orders shipped before the location was mapped)"
@@ -318,7 +318,7 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
       </div>
 
       {/* Shipping */}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {(['outbound', 'inbound'] as const).map(dir => {
           const carrier = dir === 'outbound' ? order.outboundCarrier : order.inboundCarrier
           const trk = dir === 'outbound' ? order.outboundTracking : order.inboundTracking
@@ -327,9 +327,9 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
           const parcels = (trk ?? '').split(',').map(t => t.trim()).filter(Boolean)
           return (
             <div key={dir} className="rounded-lg border border-gray-200 dark:border-gray-700 p-3">
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                 <span className="text-xs font-semibold uppercase text-gray-500">{dir === 'outbound' ? 'Outbound → Vendor' : 'Inbound → Us'}</span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {trk && <a href={`/api/repair-orders/${id}/label/pdf?direction=${dir}`} target="_blank" rel="noopener noreferrer" className="text-xs text-gray-500 hover:text-amazon-blue flex items-center gap-1"><Printer size={12} /> Print</a>}
                   {trk && <a href={`/api/repair-orders/${id}/label/pdf?direction=${dir}&dl=1`} className="text-xs text-gray-500 hover:text-amazon-blue flex items-center gap-1"><Download size={12} /> Download</a>}
                   {trk && <button onClick={() => voidLabel(dir)} disabled={voiding === dir} className="text-xs text-red-600 hover:underline flex items-center gap-1 disabled:opacity-50">{voiding === dir ? <Loader2 size={12} className="animate-spin" /> : <Ban size={12} />} Void</button>}
@@ -342,7 +342,7 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
                     const s = stByTn.get(tn)
                     return (
                       <div key={i} className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-mono text-gray-600 dark:text-gray-300"><span className="text-gray-400 mr-1">Box {i + 1}</span>{tn}<span className="text-gray-400 ml-1.5">{carrier}</span></span>
+                        <span className="min-w-0 break-all font-mono text-gray-600 dark:text-gray-300"><span className="text-gray-400 mr-1">Box {i + 1}</span>{tn}<span className="text-gray-400 ml-1.5">{carrier}</span></span>
                         {s && (s.error
                           ? <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium bg-red-100 text-red-600">lookup failed</span>
                           : s.status
@@ -394,7 +394,7 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
 
       {emailOpen && order && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => !emailSending && setEmailOpen(false)}>
-          <div className="bg-white dark:bg-gray-900 rounded-xl shadow-xl w-full max-w-md" onClick={e => e.stopPropagation()}>
+          <div className="bg-white dark:bg-gray-900 rounded-xl shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-3 border-b dark:border-gray-700">
               <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5"><Mail size={15} /> Email Repair PO — RO-{String(order.orderNumber).padStart(4, '0')}</h3>
               <button onClick={() => !emailSending && setEmailOpen(false)} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
@@ -425,11 +425,11 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
       )}
 
       {/* Items grid */}
-      <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-        <table className="w-full text-sm">
+      <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-x-auto md:overflow-hidden">
+        <table className="w-full min-w-[960px] md:min-w-0 text-sm">
           <thead className="bg-gray-50 dark:bg-gray-800 text-gray-500 text-xs">
             <tr>
-              <th className="w-8 px-2 py-2"><input type="checkbox" checked={!!allSel} onChange={e => setSelected(e.target.checked ? new Set(order.items.map(i => i.id)) : new Set())} /></th>
+              <th className="w-8 px-2 py-2"><input type="checkbox" className="h-5 w-5 md:h-auto md:w-auto" checked={!!allSel} onChange={e => setSelected(e.target.checked ? new Set(order.items.map(i => i.id)) : new Set())} /></th>
               {sortTh('serial', 'Serial / IMEI')}
               {sortTh('sku', 'SKU')}
               {sortTh('model', 'Model Name')}
@@ -445,7 +445,7 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
             {order.items.length === 0 ? <tr><td colSpan={10} className="px-3 py-6 text-center text-gray-400 text-sm">No units yet — paste serials above.</td></tr>
               : sortedItems.map(it => (
                 <tr key={it.id} className={clsx(selected.has(it.id) && 'bg-blue-50/50 dark:bg-gray-800/60')}>
-                  <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={selected.has(it.id)} onChange={() => toggle(it.id)} /></td>
+                  <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-5 w-5 md:h-auto md:w-auto" checked={selected.has(it.id)} onChange={() => toggle(it.id)} /></td>
                   <td className="px-3 py-1.5 font-mono text-xs text-gray-700 dark:text-gray-300">{it.serialNumber}</td>
                   <td className="px-3 py-1.5 text-gray-700 dark:text-gray-300">{it.sku ?? '—'}</td>
                   <td className="px-3 py-1.5 text-gray-500 truncate max-w-[240px]" title={it.model ?? ''}>{it.model ?? '—'}</td>
@@ -535,7 +535,7 @@ function LabelModal({ orderId, direction, onClose, onDone }: { orderId: string; 
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-xl bg-white dark:bg-gray-900 shadow-2xl" onClick={e => e.stopPropagation()}>
+      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-xl bg-white dark:bg-gray-900 shadow-2xl" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3 border-b dark:border-gray-700">
           <h3 className="text-sm font-semibold">{direction === 'outbound' ? 'Outbound label → vendor' : 'Inbound label → us'}</h3>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
@@ -570,7 +570,7 @@ function LabelModal({ orderId, direction, onClose, onDone }: { orderId: string; 
             <button onClick={() => setBoxes(p => [...p, emptyBox()])} className="text-xs text-amazon-blue hover:underline flex items-center gap-1"><Plus size={12} /> Add box</button>
           </div>
         </div>
-        <div className="flex items-center gap-2 px-5 pb-4">
+        <div className="flex flex-wrap items-center gap-2 px-5 pb-4">
           <button onClick={getRate} disabled={rating || busy} className="h-9 px-3 rounded-md border border-gray-300 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50 inline-flex items-center gap-1.5">{rating ? <Loader2 size={14} className="animate-spin" /> : <DollarSign size={14} />} Get Rate</button>
           {rate && <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">{rate.currency} {rate.total.toFixed(2)}</span>}
           <button onClick={onClose} className="ml-auto h-9 px-4 rounded-md border border-gray-300 text-sm text-gray-600">Cancel</button>
@@ -682,7 +682,7 @@ function ReceiveModal({ orderId, items, preselected, locs, onClose, onDone }: {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full max-w-3xl max-h-[88vh] flex flex-col" onClick={e => e.stopPropagation()}>
+      <div className="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-y-auto md:overflow-visible" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3 border-b dark:border-gray-700">
           <CheckCircle2 size={16} className="text-emerald-600" />
           <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Receive {targets.length} unit{targets.length !== 1 ? 's' : ''}</h3>
@@ -690,9 +690,9 @@ function ReceiveModal({ orderId, items, preselected, locs, onClose, onDone }: {
         </div>
 
         <div className="px-4 py-3 border-b dark:border-gray-700 flex items-end gap-3 flex-wrap">
-          <div>
+          <div className="w-full md:w-auto">
             <label className="block text-[11px] font-medium text-gray-500 mb-0.5">Move units to <span className="text-red-500">*</span></label>
-            <select className={clsx(inputCls, 'min-w-[240px]')} value={locationId} onChange={e => setLocationId(e.target.value)}>
+            <select className={clsx(inputCls, 'md:min-w-[240px]')} value={locationId} onChange={e => setLocationId(e.target.value)}>
               <option value="">Select destination location…</option>
               {locs.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
@@ -707,9 +707,9 @@ function ReceiveModal({ orderId, items, preselected, locs, onClose, onDone }: {
             are received separately — remaining units stay on the order). */}
         <div className="px-4 py-3 border-b dark:border-gray-700 space-y-2">
           <label className="block text-[11px] font-medium text-gray-500">Paste the serials in this shipment (one per line / comma-separated)</label>
-          <div className="flex items-start gap-2">
-            <textarea rows={2} value={paste} onChange={e => setPaste(e.target.value)} placeholder="Serial numbers received in this batch…" className={clsx(inputCls, 'flex-1 font-mono text-xs')} />
-            <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap md:flex-nowrap items-start gap-2">
+            <textarea rows={2} value={paste} onChange={e => setPaste(e.target.value)} placeholder="Serial numbers received in this batch…" className={clsx(inputCls, 'flex-1 min-w-full md:min-w-0 font-mono text-xs')} />
+            <div className="flex flex-wrap md:flex-col gap-1.5">
               <button onClick={loadPasted} disabled={!paste.trim()} className="h-8 px-3 rounded-md bg-amazon-blue text-white text-xs font-medium disabled:opacity-50 whitespace-nowrap">Load serials</button>
               <button onClick={addAllRemaining} disabled={unreceived.length === 0} className="h-7 px-3 rounded-md border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 text-[11px] disabled:opacity-50 whitespace-nowrap">Add all remaining ({unreceived.length})</button>
             </div>
@@ -721,7 +721,7 @@ function ReceiveModal({ orderId, items, preselected, locs, onClose, onDone }: {
           </div>
         </div>
 
-        <div className="overflow-auto flex-1">
+        <div className="overflow-auto flex-1 min-h-[240px] md:min-h-0">
           {targets.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-gray-400">
               {unreceived.length === 0
@@ -729,7 +729,7 @@ function ReceiveModal({ orderId, items, preselected, locs, onClose, onDone }: {
                 : 'Paste the serials in this shipment above to build this receiving batch.'}
             </div>
           ) : (
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[720px] md:min-w-0 text-sm">
               <thead className="bg-gray-50 dark:bg-gray-800 text-gray-500 text-xs sticky top-0">
                 <tr>
                   <th className="text-left px-3 py-2">Serial · SKU</th>
@@ -752,8 +752,8 @@ function ReceiveModal({ orderId, items, preselected, locs, onClose, onDone }: {
                       <td className="px-3 py-1.5 text-xs text-gray-600 dark:text-gray-300">{it.repairTypeName ?? '—'}</td>
                       <td className="px-3 py-1.5">
                         <div className="inline-flex rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden text-[11px] font-medium">
-                          <button onClick={() => setItem(it.id, { status: 'REPAIRED' })} className={clsx('px-2 py-1', f.status === 'REPAIRED' ? 'bg-emerald-600 text-white' : 'bg-white dark:bg-gray-800 text-gray-600 hover:bg-gray-50')}>Repaired</button>
-                          <button onClick={() => setItem(it.id, { status: 'REFUSED' })} className={clsx('px-2 py-1', f.status === 'REFUSED' ? 'bg-red-600 text-white' : 'bg-white dark:bg-gray-800 text-gray-600 hover:bg-gray-50')}>Refused</button>
+                          <button onClick={() => setItem(it.id, { status: 'REPAIRED' })} className={clsx('px-3 py-2 md:px-2 md:py-1', f.status === 'REPAIRED' ? 'bg-emerald-600 text-white' : 'bg-white dark:bg-gray-800 text-gray-600 hover:bg-gray-50')}>Repaired</button>
+                          <button onClick={() => setItem(it.id, { status: 'REFUSED' })} className={clsx('px-3 py-2 md:px-2 md:py-1', f.status === 'REFUSED' ? 'bg-red-600 text-white' : 'bg-white dark:bg-gray-800 text-gray-600 hover:bg-gray-50')}>Refused</button>
                         </div>
                       </td>
                       <td className="px-3 py-1.5 text-right">
@@ -765,7 +765,7 @@ function ReceiveModal({ orderId, items, preselected, locs, onClose, onDone }: {
                         <input value={f.note} onChange={e => setItem(it.id, { note: e.target.value })} placeholder={f.status === 'REFUSED' ? 'Why refused?' : 'Optional'} className={clsx(inputCls, 'w-full')} />
                       </td>
                       <td className="px-2 py-1.5 text-center">
-                        <button onClick={() => removeFromBatch(it.id)} title="Remove from this batch" className="text-gray-300 hover:text-red-500"><X size={14} /></button>
+                        <button onClick={() => removeFromBatch(it.id)} title="Remove from this batch" className="p-1.5 md:p-0 text-gray-300 hover:text-red-500"><X size={14} /></button>
                       </td>
                     </tr>
                   )
@@ -838,16 +838,16 @@ function VendorsTab() {
 
   return (
     <div className="space-y-4 max-w-3xl">
-      <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 grid grid-cols-3 gap-2">
+      <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 grid grid-cols-1 md:grid-cols-3 gap-2">
         <input className={inputCls} placeholder="Company name *" value={form.companyName} onChange={e => setForm({ ...form, companyName: e.target.value })} />
         <input className={inputCls} placeholder="Email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
         <input className={inputCls} placeholder="Phone" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
-        <input className={clsx(inputCls, 'col-span-3')} placeholder="Address line 1 (for labels)" value={form.address1} onChange={e => setForm({ ...form, address1: e.target.value })} />
-        <input className={clsx(inputCls, 'col-span-3')} placeholder="Address line 2 (suite, unit, etc.)" value={form.address2} onChange={e => setForm({ ...form, address2: e.target.value })} />
+        <input className={clsx(inputCls, 'md:col-span-3')} placeholder="Address line 1 (for labels)" value={form.address1} onChange={e => setForm({ ...form, address1: e.target.value })} />
+        <input className={clsx(inputCls, 'md:col-span-3')} placeholder="Address line 2 (suite, unit, etc.)" value={form.address2} onChange={e => setForm({ ...form, address2: e.target.value })} />
         <input className={inputCls} placeholder="City" value={form.city} onChange={e => setForm({ ...form, city: e.target.value })} />
         <input className={inputCls} placeholder="State" value={form.state} onChange={e => setForm({ ...form, state: e.target.value })} />
         <input className={inputCls} placeholder="ZIP" value={form.postal} onChange={e => setForm({ ...form, postal: e.target.value })} />
-        <div className="col-span-2">
+        <div className="md:col-span-2">
           <select className={clsx(inputCls, 'w-full')} value={form.repairLocationId} onChange={e => setForm({ ...form, repairLocationId: e.target.value })}>
             <option value="">In-repair location (optional)…</option>
             {locs.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
@@ -861,12 +861,12 @@ function VendorsTab() {
           : vendors.map(v => (
             editingId === v.id ? (
               <div key={v.id} className="px-3 py-3 bg-gray-50 dark:bg-gray-800/40">
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                   <input className={inputCls} placeholder="Company name *" value={editForm.companyName} onChange={e => setEditForm({ ...editForm, companyName: e.target.value })} />
                   <input className={inputCls} placeholder="Email" value={editForm.email} onChange={e => setEditForm({ ...editForm, email: e.target.value })} />
                   <input className={inputCls} placeholder="Phone" value={editForm.phone} onChange={e => setEditForm({ ...editForm, phone: e.target.value })} />
-                  <input className={clsx(inputCls, 'col-span-3')} placeholder="Address line 1 (for labels)" value={editForm.address1} onChange={e => setEditForm({ ...editForm, address1: e.target.value })} />
-                  <input className={clsx(inputCls, 'col-span-3')} placeholder="Address line 2 (suite, unit, etc.)" value={editForm.address2} onChange={e => setEditForm({ ...editForm, address2: e.target.value })} />
+                  <input className={clsx(inputCls, 'md:col-span-3')} placeholder="Address line 1 (for labels)" value={editForm.address1} onChange={e => setEditForm({ ...editForm, address1: e.target.value })} />
+                  <input className={clsx(inputCls, 'md:col-span-3')} placeholder="Address line 2 (suite, unit, etc.)" value={editForm.address2} onChange={e => setEditForm({ ...editForm, address2: e.target.value })} />
                   <input className={inputCls} placeholder="City" value={editForm.city} onChange={e => setEditForm({ ...editForm, city: e.target.value })} />
                   <input className={inputCls} placeholder="State" value={editForm.state} onChange={e => setEditForm({ ...editForm, state: e.target.value })} />
                   <input className={inputCls} placeholder="ZIP" value={editForm.postal} onChange={e => setEditForm({ ...editForm, postal: e.target.value })} />
@@ -879,7 +879,7 @@ function VendorsTab() {
                 </div>
               </div>
             ) : (
-            <div key={v.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+            <div key={v.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
               <span className="font-medium text-gray-800 dark:text-gray-200 min-w-[120px]">{v.companyName}</span>
               <span className="text-gray-400 text-xs">{[v.address1, v.city, v.state, v.postal].filter(Boolean).join(', ') || 'No address'}</span>
               <label className="ml-auto flex items-center gap-1.5 text-xs text-gray-500">
