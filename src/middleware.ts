@@ -13,6 +13,8 @@ const PUBLIC_PATHS = [
   '/login', '/api/auth/session', '/api/accounts/callback', '/api/cron/', '/api/admin/', '/api/debug-',
   // Nori result callback — the route does its own Bearer auth (NORI_RESULT_KEY).
   '/api/nori/result',
+  // Nori chargeback sync — same Bearer auth (NORI_RESULT_KEY).
+  '/api/nori/chargebacks',
 ]
 
 export function middleware(req: NextRequest) {

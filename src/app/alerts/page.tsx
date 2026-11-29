@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import AppShell from '@/components/AppShell'
-import { Bell, CheckCheck, AlertTriangle, Clock, ChevronLeft, ChevronRight, Copy, Check, Archive, ArchiveRestore, ExternalLink } from 'lucide-react'
+import { Bell, CheckCheck, AlertTriangle, Clock, ChevronLeft, ChevronRight, Copy, Check, Archive, ArchiveRestore, ExternalLink, DollarSign } from 'lucide-react'
 import { clsx } from 'clsx'
 
 interface Alert {
@@ -29,6 +29,16 @@ const TYPE_CONFIG: Record<string, { label: string; color: string; icon: typeof A
     color: 'bg-red-500/10 text-red-400 border-red-500/20',
     icon: AlertTriangle,
   },
+  CHARGEBACK_NEEDING_RESPONSE: {
+    label: 'Chargeback Needing Response',
+    color: 'bg-orange-500/10 text-orange-500 dark:text-orange-400 border-orange-500/20',
+    icon: DollarSign,
+  },
+}
+
+/** "42" / "42.5" -> "$42.00" / "$42.50"; anything else is shown as-is. */
+function formatChargebackAmount(amount: string): string {
+  return /^\d+(\.\d+)?$/.test(amount) ? `$${Number(amount).toFixed(2)}` : amount
 }
 
 function timeAgo(dateStr: string): string {
@@ -277,6 +287,17 @@ export default function AlertsPage() {
               const serial = alert.metadata?.serial as string | undefined
               const buyerFirstName = alert.metadata?.buyerFirstName as string | undefined
               const productTitle = alert.metadata?.productTitle as string | undefined
+              const isICloud = alert.type === 'RETURN_ICLOUD_ON'
+              const isChargeback = alert.type === 'CHARGEBACK_NEEDING_RESPONSE'
+              const cbDetails: { label: string; value: string }[] = []
+              if (isChargeback && alert.metadata) {
+                const m = alert.metadata
+                if (m.amount) cbDetails.push({ label: 'Amount', value: formatChargebackAmount(String(m.amount)) })
+                if (m.dueDate) cbDetails.push({ label: 'Response due', value: String(m.dueDate) })
+                if (m.claimDate) cbDetails.push({ label: 'Claim date', value: String(m.claimDate) })
+                if (m.status) cbDetails.push({ label: 'Status', value: String(m.status) })
+              }
+              const cbReason = isChargeback && alert.metadata?.reason ? String(alert.metadata.reason) : undefined
 
               return (
                 <div
@@ -308,7 +329,7 @@ export default function AlertsPage() {
 
                   {/* Content */}
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-0.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-0.5">
                       <span className={clsx(
                         'text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded border',
                         cfg.color,
@@ -338,6 +359,7 @@ export default function AlertsPage() {
                           >
                             {orderId}
                           </a>
+                          {isICloud && (
                           <a
                             href={`https://sellercentral.amazon.com/gp/returns/list/v2/ref=xx_myr_dnav_xx?searchBy=OrderId&searchString=${orderId}&marketplaceIds=A1AM78C64UM0Y8%2CA33AVAJ2PDY3EV%2CA39IBJ37TRP1C6%2CA2Q3Y263D00KWC%2CA17E79C6D8DWNP%2CA2EUQ1WTGCTBG2%2CA1PA6795UKMFR9%2CA1F83G8C2ARO7P%2CA19VAU5U5O7RUS%2CATVPDKIKX0DER%2CA2VIGQ35RCS4UG&tabId=viewAll&returnRequestState=viewAll&orderBy=CreatedDateDesc&selectedDateRange=30&pendingActionsFilterBy=null&isOnPendingActionsTab=false`}
                             target="_blank"
@@ -347,7 +369,8 @@ export default function AlertsPage() {
                           >
                             <ExternalLink size={10} /> Open Return
                           </a>
-                          {serial && (
+                          )}
+                          {isICloud && serial && (
                             <> — iCloud Lock is ON for serial <span className="font-mono font-medium text-gray-700 dark:text-gray-300">{serial}</span></>
                           )}
                         </>
@@ -355,6 +378,25 @@ export default function AlertsPage() {
                         alert.message
                       )}
                     </p>
+                    {isChargeback && (cbDetails.length > 0 || cbReason) && (
+                      <div className="mt-1.5 text-xs text-gray-600 dark:text-gray-300 space-y-1">
+                        {cbDetails.length > 0 && (
+                          <div className="flex flex-wrap gap-x-4 gap-y-1">
+                            {cbDetails.map(d => (
+                              <span key={d.label} className="break-words">
+                                <span className="text-gray-400 dark:text-gray-500">{d.label}:</span>{' '}
+                                <span className="font-medium">{d.value}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {cbReason && (
+                          <p className="break-words">
+                            <span className="text-gray-400 dark:text-gray-500">Reason:</span> {cbReason}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {alert.type === 'RETURN_ICLOUD_ON' && (
                       <button
                         onClick={() => copyLetter(alert.id, buyerFirstName ?? '', productTitle ?? '')}
