@@ -15,22 +15,45 @@ import { refreshAccessToken } from './lwa'
 const ENDPOINT = process.env.AMAZON_API_ENDPOINT ?? 'https://sellingpartnerapi-na.amazon.com'
 
 /** Maximum retry attempts on throttle / transient error */
-const MAX_RETRIES = 5
-/** Base delay ms for exponential backoff */
+const MAX_RETRIES = 6
+/** Base delay ms for exponential backoff (fallback when no rate headers present) */
 const BASE_DELAY_MS = 1_000
+/** Cap on a single backoff wait. GetOrders restores ~1 token/60s, so we must be
+ *  willing to wait a full refill interval — the old 16s ceiling gave up before a
+ *  token was ever available, which is what stalled the FBA sync (429 QuotaExceeded). */
+const MAX_DELAY_MS = 60_000
 
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms))
+}
+
+/**
+ * How long to wait before the next retry of a throttled SP-API call.
+ * Prefer Amazon's own signals so we wait exactly as long as the endpoint's quota
+ * requires (each endpoint has a different rate), and only fall back to exponential
+ * backoff when no headers are present:
+ *   1. `Retry-After` (seconds) — explicit server instruction.
+ *   2. `x-amzn-RateLimit-Limit` (requests/sec) — wait ~one token's refill.
+ *   3. exponential backoff, capped.
+ */
+function throttleDelayMs(headers: Record<string, unknown> | undefined, attempt: number): number {
+  const retryAfter = Number(headers?.['retry-after'])
+  if (Number.isFinite(retryAfter) && retryAfter > 0) return Math.min(MAX_DELAY_MS, retryAfter * 1_000)
+
+  const rateLimit = Number(headers?.['x-amzn-ratelimit-limit']) // requests per second
+  if (Number.isFinite(rateLimit) && rateLimit > 0) return Math.min(MAX_DELAY_MS, (1_000 / rateLimit) * 1.1)
+
+  return Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** attempt)
 }
 
 async function withRetry<T>(fn: () => Promise<T>, attempt = 0): Promise<T> {
   try {
     return await fn()
   } catch (err: unknown) {
-    const res = (err as { response?: { status?: number; data?: unknown } })?.response
+    const res = (err as { response?: { status?: number; data?: unknown; headers?: Record<string, unknown> } })?.response
     const status = res?.status
     if ((status === 429 || status === 503) && attempt < MAX_RETRIES) {
-      const delay = BASE_DELAY_MS * 2 ** attempt + Math.random() * 500
+      const delay = throttleDelayMs(res?.headers, attempt) + Math.random() * 400
       console.warn(`SP-API throttled (${status}). Retry ${attempt + 1}/${MAX_RETRIES} in ${Math.round(delay)}ms`)
       await sleep(delay)
       return withRetry(fn, attempt + 1)
