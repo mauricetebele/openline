@@ -5,7 +5,7 @@ import {
   Download, Link2, CheckCircle2, Truck, Settings, FlaskConical, ClipboardCheck,
   MapPin, Printer, RotateCcw, Hash, XCircle, ExternalLink, Phone, FileText, Eye,
   AlertTriangle, Pencil, Tag, History, ChevronDown, ChevronUp, Ban, ShieldCheck, ScanLine, Clock, GripVertical,
-  Loader2, Scale,
+  Loader2, Scale, Leaf,
 } from 'lucide-react'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { clsx } from 'clsx'
@@ -1778,6 +1778,8 @@ function WholesaleShipModal({ order, onClose, onShipped }: {
   const [carrier, setCarrier]   = useState(order.hasShippingLabel ? (order.shipCarrier ?? '') : '')
   const [tracking, setTracking] = useState(order.hasShippingLabel ? (order.shipTracking ?? '') : '')
   const [shipCost, setShipCost] = useState(order.hasShippingLabel && order.actualShippingCost != null ? Number(order.actualShippingCost).toFixed(2) : '')
+  const [pickup, setPickup] = useState(false)          // Customer Pickup — no carrier/tracking/cost
+  const [pickupNote, setPickupNote] = useState('')
   const [showLabelModal, setShowLabelModal] = useState(false)
   const [serialInputs, setSerialInputs] = useState<Record<string, WholesaleSerialState>>({})
   const debounceRefs = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
@@ -1932,7 +1934,7 @@ function WholesaleShipModal({ order, onClose, onShipped }: {
     return true
   })()
 
-  const canSubmit = carrier.trim() && tracking.trim() && allSerialsValid
+  const canSubmit = (pickup ? pickupNote.trim() : (carrier.trim() && tracking.trim())) && allSerialsValid
 
   async function handleShip() {
     if (!canSubmit) return
@@ -1954,7 +1956,11 @@ function WholesaleShipModal({ order, onClose, onShipped }: {
       const res = await fetch(`/api/wholesale/orders/${order.id}/ship`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ carrier: carrier.trim(), tracking: tracking.trim(), ...(shipCost ? { shippingCost: parseFloat(shipCost) } : {}), ...(serials.length > 0 ? { serials } : {}) }),
+        body: JSON.stringify(
+          pickup
+            ? { pickup: true, note: pickupNote.trim(), ...(serials.length > 0 ? { serials } : {}) }
+            : { carrier: carrier.trim(), tracking: tracking.trim(), ...(shipCost ? { shippingCost: parseFloat(shipCost) } : {}), ...(serials.length > 0 ? { serials } : {}) },
+        ),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error ?? `${res.status}`)
@@ -1996,47 +2002,79 @@ function WholesaleShipModal({ order, onClose, onShipped }: {
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          {/* Carrier + Tracking + Ship Cost */}
+          {/* Shipping method: Carrier vs Customer Pickup */}
+          <div>
+            <label className="block text-[10px] font-medium text-gray-600 mb-1">Shipping Method</label>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setPickup(false)}
+                className={clsx('flex-1 h-8 rounded border text-xs font-medium transition-colors',
+                  !pickup ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50')}>
+                Carrier Shipment
+              </button>
+              <button type="button" onClick={() => setPickup(true)}
+                className={clsx('flex-1 h-8 rounded border text-xs font-medium transition-colors',
+                  pickup ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50')}>
+                Customer Pickup
+              </button>
+            </div>
+          </div>
+
+          {/* Carrier + Tracking + Ship Cost (disabled for pickup) */}
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-[10px] font-medium text-gray-600 mb-1">Carrier <span className="text-red-500">*</span></label>
+              <label className="block text-[10px] font-medium text-gray-600 mb-1">Carrier {!pickup && <span className="text-red-500">*</span>}</label>
               <input
-                type="text"
-                value={carrier}
+                type="text" disabled={pickup}
+                value={pickup ? '' : carrier}
                 onChange={e => setCarrier(e.target.value)}
-                placeholder="e.g. UPS, FedEx, USPS…"
-                className="w-full h-8 rounded border border-gray-300 px-2 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                placeholder={pickup ? '—' : 'e.g. UPS, FedEx, USPS…'}
+                className="w-full h-8 rounded border border-gray-300 px-2 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
               />
             </div>
             <div>
-              <label className="block text-[10px] font-medium text-gray-600 mb-1">Tracking Number <span className="text-red-500">*</span></label>
+              <label className="block text-[10px] font-medium text-gray-600 mb-1">Tracking Number {!pickup && <span className="text-red-500">*</span>}</label>
               <input
-                type="text"
-                value={tracking}
+                type="text" disabled={pickup}
+                value={pickup ? '' : tracking}
                 onChange={e => setTracking(e.target.value)}
-                placeholder="Tracking number…"
-                className="w-full h-8 rounded border border-gray-300 px-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                placeholder={pickup ? '—' : 'Tracking number…'}
+                className="w-full h-8 rounded border border-gray-300 px-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
               />
             </div>
             <div>
               <label className="block text-[10px] font-medium text-gray-600 mb-1">Ship Cost</label>
               <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={shipCost}
+                type="number" step="0.01" min="0" disabled={pickup}
+                value={pickup ? '' : shipCost}
                 onChange={e => setShipCost(e.target.value)}
-                placeholder="0.00"
-                className="w-full h-8 rounded border border-gray-300 px-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                placeholder={pickup ? '—' : '0.00'}
+                className="w-full h-8 rounded border border-gray-300 px-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
               />
             </div>
           </div>
 
+          {/* Pickup note (required when Customer Pickup) */}
+          {pickup && (
+            <div>
+              <label className="block text-[10px] font-medium text-gray-600 mb-1">Pickup Note <span className="text-red-500">*</span></label>
+              <textarea
+                rows={2}
+                value={pickupNote}
+                onChange={e => setPickupNote(e.target.value)}
+                placeholder="e.g. Picked up in person by John Doe on 11/11 — ID verified"
+                className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              />
+              <p className="text-[10px] text-gray-400 mt-1">Saved to the order&apos;s internal notes. No carrier, tracking, or shipping cost is recorded.</p>
+            </div>
+          )}
+
           {/* Create a shipping label — auto-fills carrier/tracking/cost above */}
-          <button type="button" onClick={() => setShowLabelModal(true)}
-            className="w-full inline-flex items-center justify-center gap-1.5 h-9 rounded-md border border-emerald-300 text-emerald-700 text-xs font-semibold hover:bg-emerald-50">
-            <Truck size={14} /> Create Shipping Label (UPS / FedEx)
-          </button>
+          {!pickup && (
+            <button type="button" onClick={() => setShowLabelModal(true)}
+              className="w-full inline-flex items-center justify-center gap-1.5 h-9 rounded-md border border-emerald-300 text-emerald-700 text-xs font-semibold hover:bg-emerald-50">
+              <Truck size={14} /> Create Shipping Label (UPS / FedEx)
+            </button>
+          )}
 
           {/* Created labels — print or void (void cancels the whole multi-box shipment) */}
           {labelSets.length > 0 && (
@@ -5799,6 +5837,7 @@ export default function UnshippedOrders() {
 
   const [syncing, setSyncing]             = useState(false)
   const [syncSource, setSyncSource]       = useState<'all' | 'amazon' | 'backmarket'>('all')
+  const [noriOpen, setNoriOpen]           = useState(false) // compact "Nori" toolbar menu
   const [syncStatus, setSyncStatus]       = useState<SyncJob | null>(null)
   const [bmSyncStatus, setBmSyncStatus]   = useState<SyncJob | null>(null)
   const [syncError, setSyncError]         = useState<string | null>(null)
@@ -7649,32 +7688,46 @@ export default function UnshippedOrders() {
         {/* Sync & data controls */}
         <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
           <span className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider select-none">Sync</span>
-          <button onClick={checkCancellations} disabled={checkingCancels || !selectedAccountId}
-            title={!selectedAccountId ? 'Select an Amazon account first' : 'Check unshipped Amazon orders for buyer cancellation requests'}
-            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-semibold transition-colors',
-              checkingCancels || !selectedAccountId
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : cancelFlagged && cancelFlagged.length > 0
-                  ? 'bg-amber-500 text-white hover:bg-amber-600'
-                  : 'bg-amber-100 border border-amber-300 text-amber-800 hover:bg-amber-200')}>
-            {checkingCancels
-              ? <><RefreshCcw size={12} className="animate-spin" /> {cancelProgress ?? 'Checking…'}</>
-              : <><AlertTriangle size={12} /> Check Cancels{cancelFlagged && cancelFlagged.length > 0 ? ` (${cancelFlagged.length})` : ''}</>
-            }
-          </button>
-          <button onClick={checkShipStationSync} disabled={ssEnriching || !selectedAccountId || !ssAccount}
-            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-medium transition-colors',
-              ssEnriching || !selectedAccountId || !ssAccount
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : ssEnrichResult && ssEnrichResult.enriched > 0
-                  ? 'bg-blue-500 text-white hover:bg-blue-600'
-                  : 'bg-white border border-gray-300 text-gray-700 hover:border-blue-400 hover:text-blue-700')}
-            title={selectedOrderIds.size > 0 ? `Sync ${selectedOrderIds.size} selected orders` : 'Sync all orders needing SS data'}>
-            {ssEnriching
-              ? <><RefreshCcw size={12} className="animate-spin" /> {ssProgress || 'SS…'}</>
-              : <><Link2 size={12} /> SS Sync{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ssEnrichResult ? ` (${ssEnrichResult.enriched})` : ''}</>
-            }
-          </button>
+          {/* Nori — compact menu grouping secondary grid actions to keep the toolbar tidy */}
+          <div className="relative">
+            <button onClick={() => setNoriOpen(o => !o)} aria-expanded={noriOpen} title="Nori"
+              className="flex items-center gap-1 h-8 px-2.5 rounded text-xs font-semibold bg-white border border-gray-300 text-gray-700 hover:border-emerald-400 hover:text-emerald-700 transition-colors">
+              <Leaf size={12} /> Nori <ChevronDown size={11} className={clsx('transition-transform', noriOpen && 'rotate-180')} />
+            </button>
+            {noriOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setNoriOpen(false)} />
+                <div className="absolute left-0 mt-1 z-40 min-w-[190px] rounded-lg bg-white border border-gray-200 shadow-lg p-1.5 flex flex-col gap-1.5">
+                  <button onClick={checkCancellations} disabled={checkingCancels || !selectedAccountId}
+                    title={!selectedAccountId ? 'Select an Amazon account first' : 'Check unshipped Amazon orders for buyer cancellation requests'}
+                    className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-semibold transition-colors',
+                      checkingCancels || !selectedAccountId
+                        ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                        : cancelFlagged && cancelFlagged.length > 0
+                          ? 'bg-amber-500 text-white hover:bg-amber-600'
+                          : 'bg-amber-100 border border-amber-300 text-amber-800 hover:bg-amber-200')}>
+                    {checkingCancels
+                      ? <><RefreshCcw size={12} className="animate-spin" /> {cancelProgress ?? 'Checking…'}</>
+                      : <><AlertTriangle size={12} /> Check Cancels{cancelFlagged && cancelFlagged.length > 0 ? ` (${cancelFlagged.length})` : ''}</>
+                    }
+                  </button>
+                  <button onClick={checkShipStationSync} disabled={ssEnriching || !selectedAccountId || !ssAccount}
+                    className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-medium transition-colors',
+                      ssEnriching || !selectedAccountId || !ssAccount
+                        ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                        : ssEnrichResult && ssEnrichResult.enriched > 0
+                          ? 'bg-blue-500 text-white hover:bg-blue-600'
+                          : 'bg-white border border-gray-300 text-gray-700 hover:border-blue-400 hover:text-blue-700')}
+                    title={selectedOrderIds.size > 0 ? `Sync ${selectedOrderIds.size} selected orders` : 'Sync all orders needing SS data'}>
+                    {ssEnriching
+                      ? <><RefreshCcw size={12} className="animate-spin" /> {ssProgress || 'SS…'}</>
+                      : <><Link2 size={12} /> SS Sync{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ssEnrichResult ? ` (${ssEnrichResult.enriched})` : ''}</>
+                    }
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
           <div className="flex items-center">
             <select
               value={syncSource}
