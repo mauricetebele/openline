@@ -5,6 +5,7 @@ import { clsx } from 'clsx'
 import {
   Search, Loader2, RefreshCw, ChevronLeft, ChevronRight, Package, Truck, Printer, Ban,
   RotateCcw, CheckCircle2, Boxes, ScanLine, FileText, Download, Crown, DownloadCloud,
+  Leaf, ChevronDown,
 } from 'lucide-react'
 import { generateOrderInvoicePDF } from '@/lib/generate-order-invoice'
 import { confirmReprint } from '@/lib/confirm-reprint'
@@ -95,6 +96,7 @@ export default function MobileFulfillment() {
 
   const [menuOrder, setMenuOrder] = useState<Order | null>(null)
   const [sheet, setSheet] = useState<{ type: string; order: Order } | null>(null)
+  const [noriOpen, setNoriOpen] = useState(false) // compact "Nori" header menu
 
   // Multi-select + bulk rate-shop / apply-preset
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -311,7 +313,28 @@ export default function MobileFulfillment() {
           <button onClick={runSync} disabled={syncing} title="Sync orders" className="p-1.5 rounded-lg active:bg-white/10 disabled:opacity-50">
             <DownloadCloud size={18} className={syncing ? 'animate-pulse' : ''} />
           </button>
-          <button onClick={refresh} title="Refresh" className="p-1.5 rounded-lg active:bg-white/10"><RefreshCw size={16} /></button>
+          {/* Nori — compact menu that tucks grid actions away to keep the header tidy */}
+          <div className="relative">
+            <button onClick={() => setNoriOpen(o => !o)} title="Nori" aria-expanded={noriOpen}
+              className="inline-flex items-center gap-1 h-8 pl-2 pr-1.5 rounded-lg bg-white/10 active:bg-white/20 text-xs font-semibold">
+              <Leaf size={14} /> Nori <ChevronDown size={12} className={clsx('transition-transform', noriOpen && 'rotate-180')} />
+            </button>
+            {noriOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setNoriOpen(false)} />
+                <div className="absolute right-0 mt-1.5 z-40 w-44 rounded-xl bg-white text-gray-800 shadow-xl ring-1 ring-black/5 p-1">
+                  <button onClick={() => { setNoriOpen(false); runSync() }} disabled={syncing}
+                    className="w-full flex items-center gap-2 px-3 h-9 rounded-lg text-sm font-medium hover:bg-gray-100 disabled:opacity-50">
+                    <DownloadCloud size={15} className={syncing ? 'animate-pulse' : ''} /> Sync orders
+                  </button>
+                  <button onClick={() => { setNoriOpen(false); refresh() }}
+                    className="w-full flex items-center gap-2 px-3 h-9 rounded-lg text-sm font-medium hover:bg-gray-100">
+                    <RefreshCw size={15} /> Refresh
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
         {/* Search */}
         <div className="px-3 pb-2 relative">
