@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { clsx } from 'clsx'
+import NoriControlPanel from '@/components/NoriControlPanel'
 import { toast } from 'sonner'
 import GradeBadge from '@/components/GradeBadge'
 import { AmazonAccountDTO } from '@/types'
@@ -7688,46 +7689,32 @@ export default function UnshippedOrders() {
         {/* Sync & data controls */}
         <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
           <span className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider select-none">Sync</span>
-          {/* Nori — compact menu grouping secondary grid actions to keep the toolbar tidy */}
-          <div className="relative">
-            <button onClick={() => setNoriOpen(o => !o)} aria-expanded={noriOpen} title="Nori"
-              className="flex items-center gap-1 h-8 px-2.5 rounded text-xs font-semibold bg-white border border-gray-300 text-gray-700 hover:border-emerald-400 hover:text-emerald-700 transition-colors">
-              <Leaf size={12} /> Nori <ChevronDown size={11} className={clsx('transition-transform', noriOpen && 'rotate-180')} />
-            </button>
-            {noriOpen && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => setNoriOpen(false)} />
-                <div className="absolute left-0 mt-1 z-40 min-w-[190px] rounded-lg bg-white border border-gray-200 shadow-lg p-1.5 flex flex-col gap-1.5">
-                  <button onClick={checkCancellations} disabled={checkingCancels || !selectedAccountId}
-                    title={!selectedAccountId ? 'Select an Amazon account first' : 'Check unshipped Amazon orders for buyer cancellation requests'}
-                    className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-semibold transition-colors',
-                      checkingCancels || !selectedAccountId
-                        ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                        : cancelFlagged && cancelFlagged.length > 0
-                          ? 'bg-amber-500 text-white hover:bg-amber-600'
-                          : 'bg-amber-100 border border-amber-300 text-amber-800 hover:bg-amber-200')}>
-                    {checkingCancels
-                      ? <><RefreshCcw size={12} className="animate-spin" /> {cancelProgress ?? 'Checking…'}</>
-                      : <><AlertTriangle size={12} /> Check Cancels{cancelFlagged && cancelFlagged.length > 0 ? ` (${cancelFlagged.length})` : ''}</>
-                    }
-                  </button>
-                  <button onClick={checkShipStationSync} disabled={ssEnriching || !selectedAccountId || !ssAccount}
-                    className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-medium transition-colors',
-                      ssEnriching || !selectedAccountId || !ssAccount
-                        ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                        : ssEnrichResult && ssEnrichResult.enriched > 0
-                          ? 'bg-blue-500 text-white hover:bg-blue-600'
-                          : 'bg-white border border-gray-300 text-gray-700 hover:border-blue-400 hover:text-blue-700')}
-                    title={selectedOrderIds.size > 0 ? `Sync ${selectedOrderIds.size} selected orders` : 'Sync all orders needing SS data'}>
-                    {ssEnriching
-                      ? <><RefreshCcw size={12} className="animate-spin" /> {ssProgress || 'SS…'}</>
-                      : <><Link2 size={12} /> SS Sync{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ssEnrichResult ? ` (${ssEnrichResult.enriched})` : ''}</>
-                    }
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
+          <button onClick={checkCancellations} disabled={checkingCancels || !selectedAccountId}
+            title={!selectedAccountId ? 'Select an Amazon account first' : 'Check unshipped Amazon orders for buyer cancellation requests'}
+            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-semibold transition-colors',
+              checkingCancels || !selectedAccountId
+                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                : cancelFlagged && cancelFlagged.length > 0
+                  ? 'bg-amber-500 text-white hover:bg-amber-600'
+                  : 'bg-amber-100 border border-amber-300 text-amber-800 hover:bg-amber-200')}>
+            {checkingCancels
+              ? <><RefreshCcw size={12} className="animate-spin" /> {cancelProgress ?? 'Checking…'}</>
+              : <><AlertTriangle size={12} /> Check Cancels{cancelFlagged && cancelFlagged.length > 0 ? ` (${cancelFlagged.length})` : ''}</>
+            }
+          </button>
+          <button onClick={checkShipStationSync} disabled={ssEnriching || !selectedAccountId || !ssAccount}
+            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-medium transition-colors',
+              ssEnriching || !selectedAccountId || !ssAccount
+                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                : ssEnrichResult && ssEnrichResult.enriched > 0
+                  ? 'bg-blue-500 text-white hover:bg-blue-600'
+                  : 'bg-white border border-gray-300 text-gray-700 hover:border-blue-400 hover:text-blue-700')}
+            title={selectedOrderIds.size > 0 ? `Sync ${selectedOrderIds.size} selected orders` : 'Sync all orders needing SS data'}>
+            {ssEnriching
+              ? <><RefreshCcw size={12} className="animate-spin" /> {ssProgress || 'SS…'}</>
+              : <><Link2 size={12} /> SS Sync{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ssEnrichResult ? ` (${ssEnrichResult.enriched})` : ''}</>
+            }
+          </button>
           <div className="flex items-center">
             <select
               value={syncSource}
@@ -7744,6 +7731,22 @@ export default function UnshippedOrders() {
                 syncing || !selectedAccountId ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-amazon-blue text-white hover:bg-blue-700')}>
               <Package size={12} />{syncing ? 'Syncing…' : 'Sync'}
             </button>
+          </div>
+          {/* Nori — a compact button that exposes the Nori integration actions
+              (UPS Link / Unlink / Check Status, ShipStation Refresh) + recent results. */}
+          <div className="relative">
+            <button onClick={() => setNoriOpen(o => !o)} aria-expanded={noriOpen} title="Nori actions"
+              className="flex items-center gap-1 h-8 px-2.5 rounded text-xs font-semibold bg-white border border-gray-300 text-gray-700 hover:border-emerald-400 hover:text-emerald-700 transition-colors">
+              <Leaf size={12} /> Nori <ChevronDown size={11} className={clsx('transition-transform', noriOpen && 'rotate-180')} />
+            </button>
+            {noriOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setNoriOpen(false)} />
+                <div className="absolute right-0 mt-1 z-40 w-[380px] max-h-[70vh] overflow-auto rounded-lg bg-white border border-gray-200 shadow-xl p-3">
+                  <NoriControlPanel />
+                </div>
+              </>
+            )}
           </div>
           {syncing && (
             <button onClick={resetSync} title="Reset stuck sync job"
