@@ -43,7 +43,14 @@ const ITEMS_DELAY_MS     = 2_100   // after burst: 0.5 req/s
 // already in the DB (a self-correcting data watermark, resumable with no data
 // loss), (2) cap how much time each run covers, and (3) stop processing before
 // the deadline, deferring the rest to the next run.
-const AFN_WINDOW_CAP_MS = 2 * 24 * 60 * 60 * 1000   // max span of order-updates one run ingests
+// 3h window: Amazon touches a lot of AFN orders (shipped/in-transit/delivered
+// events), so a LastUpdated window pulls far more than the new orders. Keep it
+// small enough that one run's page fetch stays INSIDE the 20-call GetOrders burst
+// (no 65s page-sleeps) and finishes well under the serverless limit — the data
+// watermark then advances EVERY run instead of timing out and going stale. A
+// backlog is walked forward 3h/run; the 4h cron keeps up in steady state. (A 2-day
+// window pulled ~34 pages and never completed; even 6h was ~21 pages.)
+const AFN_WINDOW_CAP_MS = 3 * 60 * 60 * 1000        // max span of order-updates one run ingests
 const AFN_OVERLAP_MS    = 2 * 60 * 60 * 1000        // re-scan the last 2h to avoid boundary gaps
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)) }
