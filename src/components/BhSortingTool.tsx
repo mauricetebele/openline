@@ -1,7 +1,8 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
 import { clsx } from 'clsx'
-import { BatteryCharging, ScanLine, RotateCcw, Volume2, VolumeX, History, Layers, Copy } from 'lucide-react'
+import { BatteryCharging, ScanLine, RotateCcw, Volume2, VolumeX, History, Layers, Copy, Download } from 'lucide-react'
+import * as XLSX from 'xlsx'
 
 type Verdict = 'good' | 'bad' | 'unknown' | 'no_bh' | 'not_found' | 'not_in_stock'
 
@@ -150,6 +151,16 @@ export default function BhSortingTool() {
     const pile = which === 'green' ? greenPile : which === 'red' ? redPile : unknownPile
     try { void navigator.clipboard.writeText(pile.join('\n')); setCopied(which); setTimeout(() => setCopied(null), 1500) } catch {}
   }
+  // Export the three piles to a single .xlsx with one tab each.
+  function downloadGroups() {
+    const sheet = (arr: string[]) => XLSX.utils.aoa_to_sheet([['IMEI'], ...arr.map(s => [s])])
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, sheet(greenPile), 'Good')
+    XLSX.utils.book_append_sheet(wb, sheet(redPile), 'Bad')
+    XLSX.utils.book_append_sheet(wb, sheet(unknownPile), 'Unknown')
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
+    XLSX.writeFile(wb, `bh-groups-${stamp}.xlsx`)
+  }
 
   async function loadHistory() {
     setHistoryLoading(true)
@@ -294,7 +305,10 @@ export default function BhSortingTool() {
         <div className="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
           <div className="flex items-center justify-between px-3 py-2 bg-gray-50 dark:bg-gray-800">
             <span className="text-sm font-semibold inline-flex items-center gap-1.5"><Layers size={14} /> Separation groups</span>
-            <button onClick={resetGroups} className="inline-flex items-center gap-1 text-xs text-red-600 hover:text-red-700"><RotateCcw size={12} /> Reset</button>
+            <div className="flex items-center gap-3">
+              <button onClick={downloadGroups} disabled={greenPile.length + redPile.length + unknownPile.length === 0} className="inline-flex items-center gap-1 text-xs text-amazon-blue hover:underline disabled:opacity-40 disabled:no-underline"><Download size={12} /> Download groupings</button>
+              <button onClick={resetGroups} className="inline-flex items-center gap-1 text-xs text-red-600 hover:text-red-700"><RotateCcw size={12} /> Reset</button>
+            </div>
           </div>
           <div className="grid grid-cols-3 divide-x divide-gray-200 dark:divide-gray-700">
             {[{ key: 'green' as const, label: 'Green', pile: greenPile, cls: 'text-emerald-600' }, { key: 'red' as const, label: 'Red', pile: redPile, cls: 'text-red-600' }, { key: 'unknown' as const, label: 'Unknown', pile: unknownPile, cls: 'text-yellow-600' }].map(col => (
