@@ -10,9 +10,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { Prisma } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120
 
 type RowStatus = 'valid' | 'not_found' | 'not_in_stock' | 'invalid_pct' | 'duplicate'
 interface RowResult {
@@ -94,13 +95,24 @@ export async function POST(req: NextRequest) {
   if (!commit) return NextResponse.json({ staged: true, counts, results })
 
   if (validRows.length === 0) return NextResponse.json({ error: 'No valid rows to apply', counts, results }, { status: 400 })
-  // Apply each valid row.
-  await prisma.$transaction(
-    validRows.map(r => prisma.inventorySerial.update({
-      where: { id: r.serialId! },
-      data: { batteryHealthPct: r.batteryHealth! },
-    })),
-  )
+
+  // Apply in bulk. One UPDATE … FROM (VALUES …) per chunk instead of one UPDATE
+  // per row — thousands of rows then commit in a handful of statements (a per-row
+  // transaction of 4000+ updates blew the function time limit). Chunked to stay
+  // well under Postgres's bind-parameter cap (~65535; 2 params/row).
+  const CHUNK = 1000
+  const updates: Prisma.PrismaPromise<number>[] = []
+  for (let i = 0; i < validRows.length; i += CHUNK) {
+    const tuples = validRows.slice(i, i + CHUNK).map(r =>
+      Prisma.sql`(${r.serialId!}::text, ${r.batteryHealth!}::double precision)`)
+    updates.push(prisma.$executeRaw`
+      UPDATE inventory_serials AS s
+      SET "batteryHealthPct" = v.bh, "updatedAt" = now()
+      FROM (VALUES ${Prisma.join(tuples)}) AS v(id, bh)
+      WHERE s.id = v.id
+    `)
+  }
+  await prisma.$transaction(updates)
 
   return NextResponse.json({ committed: true, applied: validRows.length, counts, results })
 }

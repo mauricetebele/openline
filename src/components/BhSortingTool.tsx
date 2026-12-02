@@ -1,9 +1,9 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
 import { clsx } from 'clsx'
-import { BatteryCharging, ScanLine, RotateCcw, Volume2, VolumeX, History } from 'lucide-react'
+import { BatteryCharging, ScanLine, RotateCcw, Volume2, VolumeX, History, Layers, Copy } from 'lucide-react'
 
-type Verdict = 'good' | 'bad' | 'no_bh' | 'not_found' | 'not_in_stock'
+type Verdict = 'good' | 'bad' | 'unknown' | 'no_bh' | 'not_found' | 'not_in_stock'
 
 interface Scan {
   serial: string
@@ -42,6 +42,7 @@ function beep(verdict: Verdict) {
     const tone: Record<Verdict, { freq: number; dur: number; type: OscillatorType }> = {
       good:         { freq: 988, dur: 0.13, type: 'sine' },     // bright high beep
       bad:          { freq: 196, dur: 0.42, type: 'square' },   // low buzzer
+      unknown:      { freq: 523, dur: 0.22, type: 'triangle' }, // 0% = unknown blip
       no_bh:        { freq: 440, dur: 0.20, type: 'triangle' }, // neutral blip
       not_in_stock: { freq: 330, dur: 0.22, type: 'triangle' },
       not_found:    { freq: 247, dur: 0.30, type: 'sawtooth' },
@@ -72,12 +73,13 @@ function beep(verdict: Verdict) {
 
 function fmtTime(iso: string) { try { return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) } catch { return '' } }
 function fmtDateTime(iso: string) { try { return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) } catch { return '' } }
-const VERDICT_LABEL: Record<string, string> = { good: 'Good', bad: 'Below', no_bh: 'No BH', not_in_stock: 'Not in stock', not_found: 'Not found' }
+const VERDICT_LABEL: Record<string, string> = { good: 'Good', bad: 'Below', unknown: 'Unknown', no_bh: 'No BH', not_in_stock: 'Not in stock', not_found: 'Not found' }
 function verdictBadge(v: string) {
   return (
     <span className={clsx('inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium',
       v === 'good' ? 'bg-emerald-100 text-emerald-700'
       : v === 'bad' ? 'bg-red-100 text-red-700'
+      : v === 'unknown' ? 'bg-yellow-100 text-yellow-800'
       : v === 'no_bh' ? 'bg-amber-100 text-amber-800'
       : 'bg-gray-100 text-gray-500')}>
       {VERDICT_LABEL[v] ?? v}
@@ -98,9 +100,56 @@ export default function BhSortingTool() {
   const [historyLoading, setHistoryLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
+  // ── Separation grouping ──────────────────────────────────────────────────────
+  // When enabled, each green (Good) IMEI accumulates into one pile and each red
+  // (Below) into another. Persisted to localStorage so navigating away / reloading
+  // doesn't lose the piles. A unit scanned into the opposite verdict moves piles.
+  const [grouping, setGrouping] = useState(false)
+  const [greenPile, setGreenPile] = useState<string[]>([])
+  const [redPile, setRedPile] = useState<string[]>([])
+  const [unknownPile, setUnknownPile] = useState<string[]>([])
+  const [groupsLoaded, setGroupsLoaded] = useState(false)
+  const [copied, setCopied] = useState<'green' | 'red' | 'unknown' | null>(null)
+
   const th = Number(threshold)
 
   useEffect(() => { if (started) inputRef.current?.focus() }, [started, current])
+
+  // Load persisted groups once on mount.
+  useEffect(() => {
+    try {
+      const g = localStorage.getItem('bhsort.greenPile'); if (g) setGreenPile(JSON.parse(g))
+      const r = localStorage.getItem('bhsort.redPile'); if (r) setRedPile(JSON.parse(r))
+      const u = localStorage.getItem('bhsort.unknownPile'); if (u) setUnknownPile(JSON.parse(u))
+      // Grouping toggle itself is NOT restored — it defaults OFF every load. Only
+      // the pile data persists so switching the mode back on resumes the same piles.
+    } catch { /* ignore */ }
+    setGroupsLoaded(true)
+  }, [])
+
+  // Persist groups whenever they change (after the initial load).
+  useEffect(() => { if (groupsLoaded) try { localStorage.setItem('bhsort.greenPile', JSON.stringify(greenPile)) } catch {} }, [greenPile, groupsLoaded])
+  useEffect(() => { if (groupsLoaded) try { localStorage.setItem('bhsort.redPile', JSON.stringify(redPile)) } catch {} }, [redPile, groupsLoaded])
+  useEffect(() => { if (groupsLoaded) try { localStorage.setItem('bhsort.unknownPile', JSON.stringify(unknownPile)) } catch {} }, [unknownPile, groupsLoaded])
+
+  // Add a serial to exactly one pile (green / red / unknown) based on verdict,
+  // removing it from the other two so a unit is never double-counted.
+  function addToGroup(serial: string, verdict: Verdict) {
+    const add = (set: typeof setGreenPile) => set(prev => prev.includes(serial) ? prev : [serial, ...prev])
+    const remove = (set: typeof setGreenPile) => set(prev => prev.filter(x => x !== serial))
+    if (verdict === 'good') { add(setGreenPile); remove(setRedPile); remove(setUnknownPile) }
+    else if (verdict === 'bad') { add(setRedPile); remove(setGreenPile); remove(setUnknownPile) }
+    else if (verdict === 'unknown') { add(setUnknownPile); remove(setGreenPile); remove(setRedPile) }
+  }
+  function resetGroups() {
+    if (greenPile.length + redPile.length + unknownPile.length === 0 || window.confirm('Clear all separation groups? This cannot be undone.')) {
+      setGreenPile([]); setRedPile([]); setUnknownPile([])
+    }
+  }
+  function copyPile(which: 'green' | 'red' | 'unknown') {
+    const pile = which === 'green' ? greenPile : which === 'red' ? redPile : unknownPile
+    try { void navigator.clipboard.writeText(pile.join('\n')); setCopied(which); setTimeout(() => setCopied(null), 1500) } catch {}
+  }
 
   async function loadHistory() {
     setHistoryLoading(true)
@@ -123,10 +172,12 @@ export default function BhSortingTool() {
       if (!d.found) verdict = 'not_found'
       else if (d.status !== 'IN_STOCK') verdict = 'not_in_stock'
       else if (d.batteryHealthPct == null) verdict = 'no_bh'
+      else if (d.batteryHealthPct === 0) verdict = 'unknown' // 0% means the reading is unknown
       else verdict = d.batteryHealthPct >= th ? 'good' : 'bad'
       const s: Scan = { serial: d.serialNumber ?? serial, verdict, bh: d.batteryHealthPct ?? null, sku: d.sku ?? null, model: d.model ?? null, grade: d.grade ?? null, at: new Date().toISOString() }
       setCurrent(s)
       setLog(prev => [s, ...prev].slice(0, 50))
+      if (grouping) addToGroup(s.serial, verdict)
       if (!muted) beep(verdict)
       // Persist the physical scan to history (fire-and-forget).
       void fetch('/api/inventory/battery-health/scan-log', {
@@ -145,6 +196,7 @@ export default function BhSortingTool() {
 
   const goodCount = log.filter(s => s.verdict === 'good').length
   const badCount = log.filter(s => s.verdict === 'bad').length
+  const unknownCount = log.filter(s => s.verdict === 'unknown').length
 
   // ── Threshold prompt ─────────────────────────────────────────────────────────
   if (!started) {
@@ -178,6 +230,7 @@ export default function BhSortingTool() {
   const bg =
     current?.verdict === 'good' ? 'bg-emerald-500'
     : current?.verdict === 'bad' ? 'bg-red-500'
+    : current?.verdict === 'unknown' ? 'bg-yellow-400'
     : current?.verdict === 'no_bh' ? 'bg-amber-400'
     : current ? 'bg-gray-500'
     : 'bg-gray-100 dark:bg-gray-800'
@@ -203,6 +256,10 @@ export default function BhSortingTool() {
         <div className="ml-auto flex items-center gap-3 text-sm">
           <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">{goodCount} good</span>
           <span className="inline-flex items-center gap-1 font-semibold text-red-600">{badCount} below</span>
+          {unknownCount > 0 && <span className="inline-flex items-center gap-1 font-semibold text-yellow-600">{unknownCount} unknown</span>}
+          <button onClick={() => setGrouping(g => !g)} title="Separation grouping" className={clsx('inline-flex items-center gap-1 px-2.5 h-7 rounded text-xs font-semibold border transition-colors', grouping ? 'bg-amazon-blue text-white border-amazon-blue' : 'border-gray-300 text-gray-600 hover:border-amazon-blue hover:text-amazon-blue')}>
+            <Layers size={13} /> {grouping ? 'Grouping On' : 'Enable Grouping'}
+          </button>
           <button onClick={() => setMuted(m => !m)} title={muted ? 'Unmute beeps' : 'Mute beeps'} className={clsx('hover:text-gray-600', muted ? 'text-gray-400' : 'text-amazon-blue')}>{muted ? <VolumeX size={15} /> : <Volume2 size={15} />}</button>
           <button onClick={() => { setLog([]); setCurrent(null); inputRef.current?.focus() }} title="Clear session" className="text-gray-400 hover:text-gray-600"><RotateCcw size={15} /></button>
         </div>
@@ -223,7 +280,7 @@ export default function BhSortingTool() {
         ) : (
           <>
             <div className="text-5xl font-black uppercase">
-              {current.verdict === 'no_bh' ? 'No BH on file' : current.verdict === 'not_in_stock' ? 'Not in stock' : 'Not found'}
+              {current.verdict === 'no_bh' ? 'No BH on file' : current.verdict === 'unknown' ? 'Unknown (0%)' : current.verdict === 'not_in_stock' ? 'Not in stock' : 'Not found'}
             </div>
             {current.model && <div className="mt-3 text-2xl font-semibold">{current.model}</div>}
             <div className="mt-1 font-mono text-sm opacity-80">{current.serial}</div>
@@ -231,6 +288,29 @@ export default function BhSortingTool() {
         )}
         {loading && <div className="mt-4 text-sm opacity-80">…</div>}
       </div>
+
+      {/* Separation groups — two persisted piles of IMEIs (green / red) */}
+      {grouping && (
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+          <div className="flex items-center justify-between px-3 py-2 bg-gray-50 dark:bg-gray-800">
+            <span className="text-sm font-semibold inline-flex items-center gap-1.5"><Layers size={14} /> Separation groups</span>
+            <button onClick={resetGroups} className="inline-flex items-center gap-1 text-xs text-red-600 hover:text-red-700"><RotateCcw size={12} /> Reset</button>
+          </div>
+          <div className="grid grid-cols-3 divide-x divide-gray-200 dark:divide-gray-700">
+            {[{ key: 'green' as const, label: 'Green', pile: greenPile, cls: 'text-emerald-600' }, { key: 'red' as const, label: 'Red', pile: redPile, cls: 'text-red-600' }, { key: 'unknown' as const, label: 'Unknown', pile: unknownPile, cls: 'text-yellow-600' }].map(col => (
+              <div key={col.key} className="p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className={clsx('text-sm font-bold tabular-nums', col.cls)}>{col.label} ({col.pile.length})</span>
+                  <button onClick={() => copyPile(col.key)} disabled={col.pile.length === 0} className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-amazon-blue disabled:opacity-40"><Copy size={12} /> {copied === col.key ? 'Copied' : 'Copy'}</button>
+                </div>
+                <div className="max-h-56 overflow-y-auto font-mono text-xs space-y-0.5 pr-1">
+                  {col.pile.length === 0 ? <p className="text-gray-400">empty</p> : col.pile.map(sn => <div key={sn} className="truncate text-gray-700 dark:text-gray-300">{sn}</div>)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Scan log — session + persisted history */}
       <div className="space-y-2">
