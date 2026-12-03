@@ -8872,6 +8872,17 @@ export default function UnshippedOrders() {
                             <Printer size={14} />
                           </button>
                         )}
+                        {order.hasShippingLabel && order.orderSource === 'wholesale' && (
+                          <button
+                            type="button"
+                            title="Print shipping label"
+                            onClick={() => printWholesaleLabel(order.id)}
+                            disabled={printingLabelId === order.id}
+                            className="p-1.5 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700 disabled:opacity-40"
+                          >
+                            {printingLabelId === order.id ? <RefreshCcw size={14} className="animate-spin" /> : <Printer size={14} />}
+                          </button>
+                        )}
                         <button
                           type="button"
                           title="Download invoice PDF"
