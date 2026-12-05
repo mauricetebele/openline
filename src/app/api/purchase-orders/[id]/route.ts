@@ -44,6 +44,55 @@ export async function GET(
   return NextResponse.json(result)
 }
 
+/**
+ * PATCH — lightweight per-PO field updates (the "Almost Here" presell flag and
+ * its inbound push %). Unlike PUT, this does not touch vendor/date/lines, so it
+ * can be called from a single checkbox / % toggle on the PO grid.
+ */
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: { id: string } },
+) {
+  const user = await getAuthUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const existing = await prisma.purchaseOrder.findUnique({
+    where: { id: params.id },
+    select: { id: true },
+  })
+  if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
+  const body = await req.json()
+  const data: { almostHere?: boolean; inboundPushPct?: number } = {}
+
+  if (body.almostHere !== undefined) {
+    if (typeof body.almostHere !== 'boolean') {
+      return NextResponse.json({ error: 'almostHere must be a boolean' }, { status: 400 })
+    }
+    data.almostHere = body.almostHere
+  }
+
+  if (body.inboundPushPct !== undefined) {
+    const pct = Number(body.inboundPushPct)
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      return NextResponse.json({ error: 'inboundPushPct must be between 0 and 100' }, { status: 400 })
+    }
+    data.inboundPushPct = Math.round(pct)
+  }
+
+  if (Object.keys(data).length === 0) {
+    return NextResponse.json({ error: 'Nothing to update' }, { status: 400 })
+  }
+
+  const updated = await prisma.purchaseOrder.update({
+    where: { id: params.id },
+    data,
+    select: { id: true, almostHere: true, inboundPushPct: true },
+  })
+
+  return NextResponse.json(updated)
+}
+
 export async function PUT(
   req: NextRequest,
   { params }: { params: { id: string } },

@@ -1295,6 +1295,8 @@ model PurchaseOrder {
   date                  DateTime
   notes                 String?
   status                POStatus @default(OPEN)
+  almostHere            Boolean  @default(false) // operator flag: unreceived units presell to marketplace listings
+  inboundPushPct        Int      @default(100)   // % of this PO's outstanding units to presell (only applies when almostHere)
   vendorInvoiceBase64   String?  @db.Text
   vendorInvoiceFilename String?
   createdAt             DateTime @default(now())

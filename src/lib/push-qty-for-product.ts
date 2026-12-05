@@ -17,6 +17,7 @@ import {
 import type { BulkQuantities, SeeSawFlip } from '@/app/api/marketplace-skus/push-qty/route'
 import { updateListingQuantity as updateAmazonQty } from '@/lib/amazon/listings'
 import { getReconciledFgOnHand } from '@/lib/fg-onhand'
+import { getAlmostHereInbound } from '@/lib/inbound-onorder'
 
 function pgKey(productId: string, gradeId: string | null | undefined): string {
   return `${productId}::${gradeId ?? 'NULL'}`
@@ -103,7 +104,15 @@ export function pushQtyForProducts(productIds: string[]): void {
       const wholesaleMap = new Map<string, number>()
       for (const g of whGroups) wholesaleMap.set(pgKey(g.productId, g.gradeId), g._sum.qtyReserved ?? 0)
 
-      const bulk: BulkQuantities = { inventoryMap, pendingMap, wholesaleMap }
+      // Presell inbound per product+grade from "Almost Here" POs (already %-weighted).
+      const inbound = await getAlmostHereInbound(allProductIds)
+      const inboundMap = new Map<string, number>()
+      for (const [k, v] of Array.from(inbound.entries())) {
+        const sep = k.indexOf(':')
+        inboundMap.set(pgKey(k.slice(0, sep), k.slice(sep + 1) || null), v)
+      }
+
+      const bulk: BulkQuantities = { inventoryMap, pendingMap, wholesaleMap, inboundMap }
 
       // Compute split quantities per group (+ see-saw rotation)
       const qtyMap = new Map<string, number>()
