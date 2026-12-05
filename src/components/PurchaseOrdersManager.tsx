@@ -36,6 +36,8 @@ interface PurchaseOrder {
   date: string
   notes: string | null
   status: 'OPEN' | 'RECEIVED' | 'CANCELLED'
+  almostHere: boolean
+  inboundPushPct: number
   vendorInvoiceBase64: string | null
   vendorInvoiceFilename: string | null
   createdAt: string
@@ -1071,9 +1073,39 @@ function PORow({
   const [returnCounts,  setReturnCounts]  = useState<{ totalReturns: number; byLine: Record<string, number> } | null>(null)
   const returnsFetched = useRef(false)
 
+  // "Almost Here" presell flag + per-PO inbound push % (optimistic local mirror).
+  const [almostHere, setAlmostHere] = useState(po.almostHere)
+  const [inboundPct, setInboundPct] = useState(po.inboundPushPct)
+  useEffect(() => { setAlmostHere(po.almostHere); setInboundPct(po.inboundPushPct) }, [po.almostHere, po.inboundPushPct])
+
   const total = po.lines.reduce((s, l) => s + l.qty * Number(l.unitCost), 0)
   const unitCount = po.lines.reduce((s, l) => s + l.qty, 0)
   const receivedCount = po.lines.reduce((s, l) => s + (l.qtyReceived ?? 0), 0)
+  // Checkbox shows only while the PO still has unreceived units (not cancelled,
+  // not fully received) — it disappears once everything is in.
+  const hasUnreceived = po.status !== 'CANCELLED' && receivedCount < unitCount
+
+  async function patchAlmostHere(next: boolean) {
+    setAlmostHere(next) // optimistic
+    try {
+      await apiFetch(`/api/purchase-orders/${po.id}`, 'PATCH', { almostHere: next })
+    } catch (e: unknown) {
+      setAlmostHere(!next) // revert
+      setErr(e instanceof Error ? e.message : 'Update failed')
+    }
+  }
+
+  async function commitInboundPct(value: number) {
+    const clamped = Math.min(100, Math.max(0, Math.round(Number.isFinite(value) ? value : 0)))
+    if (clamped === po.inboundPushPct) { setInboundPct(clamped); return }
+    setInboundPct(clamped) // optimistic
+    try {
+      await apiFetch(`/api/purchase-orders/${po.id}`, 'PATCH', { inboundPushPct: clamped })
+    } catch (e: unknown) {
+      setInboundPct(po.inboundPushPct) // revert
+      setErr(e instanceof Error ? e.message : 'Update failed')
+    }
+  }
 
   useEffect(() => {
     if (expanded && !returnsFetched.current) {
@@ -1102,6 +1134,33 @@ function PORow({
     <>
       <tr className={clsx('group hover:bg-gray-50 cursor-pointer', expanded && 'bg-gray-50')}
           onClick={() => setExpanded(e => !e)}>
+        <td className="px-3 py-1.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
+          {hasUnreceived && (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={almostHere}
+                onChange={e => patchAlmostHere(e.target.checked)}
+                title="Almost Here — presell this PO's inbound units to marketplace listings"
+                className="h-3.5 w-3.5 rounded border-gray-300 text-amazon-blue focus:ring-amazon-blue cursor-pointer"
+              />
+              {almostHere && (
+                <div className="flex items-center gap-0.5" title="% of this PO's inbound units to presell">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={inboundPct}
+                    onChange={e => setInboundPct(Number(e.target.value))}
+                    onBlur={e => commitInboundPct(Number(e.target.value))}
+                    className="w-11 h-6 px-1 text-xs text-right rounded border border-gray-300 focus:border-amazon-blue focus:ring-1 focus:ring-amazon-blue"
+                  />
+                  <span className="text-[10px] text-gray-400">%</span>
+                </div>
+              )}
+            </div>
+          )}
+        </td>
         <td className="px-3 py-1.5 font-semibold text-gray-900 whitespace-nowrap">
           <div className="flex items-center gap-1">
             {expanded ? <ChevronUp size={12} className="text-gray-400" /> : <ChevronDown size={12} className="text-gray-400" />}
@@ -1197,7 +1256,7 @@ function PORow({
       {/* Expanded: line items + receipt history */}
       {expanded && (
         <tr>
-          <td colSpan={9} className="px-0 py-0 border-b border-gray-100">
+          <td colSpan={10} className="px-0 py-0 border-b border-gray-100">
             <div className="bg-gray-50 border-t border-gray-100 px-6 py-3">
               {po.notes && (
                 <p className="text-xs text-gray-500 italic mb-2">{po.notes}</p>
@@ -1423,6 +1482,7 @@ export default function PurchaseOrdersManager() {
           <table className="min-w-full text-xs">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-200">
+                <th className="px-3 py-2 text-left text-[10px] font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap" title="Almost Here — presell inbound units of POs with unreceived qty">Almost Here</th>
                 <th className="px-3 py-2 text-left text-[10px] font-semibold text-gray-500 uppercase tracking-wide">PO #</th>
                 <th className="px-3 py-2 text-left text-[10px] font-semibold text-gray-500 uppercase tracking-wide">Vendor</th>
                 <th className="px-3 py-2 text-left text-[10px] font-semibold text-gray-500 uppercase tracking-wide">Date</th>

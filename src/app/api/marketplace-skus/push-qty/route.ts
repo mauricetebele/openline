@@ -28,6 +28,7 @@ import { updateListingQuantity as updateAmazonQty } from '@/lib/amazon/listings'
 import { BackMarketClient } from '@/lib/backmarket/client'
 import { decrypt } from '@/lib/crypto'
 import { getReconciledFgOnHand } from '@/lib/fg-onhand'
+import { getAlmostHereInbound } from '@/lib/inbound-onorder'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -58,6 +59,7 @@ export interface BulkQuantities {
   inventoryMap: Map<string, number>   // pgKey → on-hand qty
   pendingMap: Map<string, number>     // sellerSku → pending MFN order qty
   wholesaleMap: Map<string, number>   // pgKey → wholesale reserved qty
+  inboundMap: Map<string, number>     // pgKey → presell inbound qty (Almost Here POs, %-weighted)
 }
 
 async function computeBulkQuantities(mskus: MskuWithRelations[]): Promise<BulkQuantities> {
@@ -72,6 +74,16 @@ async function computeBulkQuantities(mskus: MskuWithRelations[]): Promise<BulkQu
   for (const [k, v] of Array.from(fgOnHand.entries())) {
     const sep = k.indexOf(':')
     inventoryMap.set(pgKey(k.slice(0, sep), k.slice(sep + 1) || null), v)
+  }
+
+  // 1b. Presell inbound per product+grade from "Almost Here" POs (already %-weighted).
+  //     getAlmostHereInbound keys as `${productId}:${gradeId ?? ''}` (fg-onhand format),
+  //     so remap into this route's pgKey format like the on-hand map above.
+  const inbound = await getAlmostHereInbound(productIds)
+  const inboundMap = new Map<string, number>()
+  for (const [k, v] of Array.from(inbound.entries())) {
+    const sep = k.indexOf(':')
+    inboundMap.set(pgKey(k.slice(0, sep), k.slice(sep + 1) || null), v)
   }
 
   // 2. Pending Amazon MFN order quantities by sellerSku
@@ -113,7 +125,7 @@ async function computeBulkQuantities(mskus: MskuWithRelations[]): Promise<BulkQu
     wholesaleMap.set(pgKey(g.productId, g.gradeId), g._sum.qtyReserved ?? 0)
   }
 
-  return { inventoryMap, pendingMap, wholesaleMap }
+  return { inventoryMap, pendingMap, wholesaleMap, inboundMap }
 }
 
 // ─── Split qty evenly across a group of SKUs ─────────────────────────────────
@@ -139,7 +151,10 @@ function computeGroupAvailable(
     return sum + (m.marketplace === 'amazon' ? (bulk.pendingMap.get(m.sellerSku) ?? 0) : 0)
   }, 0)
   const wholesaleQty = bulk.wholesaleMap.get(key) ?? 0
-  return Math.max(0, onHand - pendingQty - wholesaleQty)
+  // Presell inbound (Almost Here POs, already %-weighted) adds on top of real
+  // availability so near-term stock can list before it physically arrives.
+  const inboundQty = bulk.inboundMap.get(key) ?? 0
+  return Math.max(0, onHand - pendingQty - wholesaleQty) + inboundQty
 }
 
 // ─── Compute per-MSKU quantities for a group (with split + buffer + maxQty) ──

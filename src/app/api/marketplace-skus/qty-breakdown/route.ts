@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { splitQtyForGroup } from '@/app/api/marketplace-skus/push-qty/route'
 import { getReconciledFgOnHand } from '@/lib/fg-onhand'
+import { getAlmostHereInbound } from '@/lib/inbound-onorder'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +29,7 @@ export interface QtyBreakdown {
   reserved: number
   pendingOrders: number
   pendingPayment: number
+  inbound: number // presell qty from "Almost Here" POs (already %-weighted)
   available: number
   maxQty: number | null
   pushing: number
@@ -69,7 +71,12 @@ export async function GET() {
   // Finished-goods on-hand per product+grade — serial-truth (live IN_STOCK count net
   // of hard reserves) for serializable products, counter for non-serializable, so
   // ghost inventory can't inflate the pushed/available quantities.
-  const invMap = await getReconciledFgOnHand(Array.from(new Set(mskus.map(m => m.productId))))
+  const productIds = Array.from(new Set(mskus.map(m => m.productId)))
+  const invMap = await getReconciledFgOnHand(productIds)
+
+  // Presell inbound per product+grade from "Almost Here" POs (already %-weighted).
+  // Same key format as invMap (`${productId}:${gradeId ?? ''}`), so no remap needed.
+  const inboundMap = await getAlmostHereInbound(productIds)
 
   // Average landed cost (unit cost + cost-code amount) of IN_STOCK finished-goods
   // serials, per product+grade. Cost comes from the serial's PO line (fallback to the
@@ -201,7 +208,8 @@ export async function GET() {
     // Group-level Amazon pending (what the push actually deducts), shown on every SKU
     const pendingOrders = groupPendingOrdersMap.get(key) ?? 0
     const pendingPayment = groupPendingPaymentMap.get(key) ?? 0
-    const groupAvailable = Math.max(0, availableInInventory - pendingOrders - pendingPayment - wholesaleReserved)
+    const inbound = inboundMap.get(key) ?? 0
+    const groupAvailable = Math.max(0, availableInInventory - pendingOrders - pendingPayment - wholesaleReserved) + inbound
     const available = groupAvailable
 
     // Which SKU receives the single last-unit buffer allocation:
@@ -239,7 +247,7 @@ export async function GET() {
       mskuId: msku.id, onHand, readyForSale: availableInInventory,
       avgUnitCost: avgUnitCostMap.get(key) ?? fbUnitCostMap.get(key) ?? null,
       avgCostCode: avgCostCodeMap.get(key) ?? fbCostCodeMap.get(key) ?? null,
-      reserved, pendingOrders, pendingPayment,
+      reserved, pendingOrders, pendingPayment, inbound,
       available, maxQty: msku.maxQty, pushing, lowStockBuffer,
       groupSize, splitPct, isDefaultSku: msku.isDefaultSku,
     }
