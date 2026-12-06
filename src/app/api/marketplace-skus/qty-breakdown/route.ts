@@ -16,7 +16,8 @@ import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { splitQtyForGroup } from '@/app/api/marketplace-skus/push-qty/route'
 import { getReconciledFgOnHand } from '@/lib/fg-onhand'
-import { getAlmostHereInbound } from '@/lib/inbound-onorder'
+import { getAlmostHereInbound, netPresellInbound } from '@/lib/inbound-onorder'
+import { getUndeductedGridPending } from '@/lib/pending-grid-orders'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,8 @@ export interface QtyBreakdown {
   reserved: number
   pendingOrders: number
   pendingPayment: number
-  inbound: number // presell qty from "Almost Here" POs (already %-weighted)
+  inbound: number // presell qty from "Almost Here" POs (already %-weighted), before pending netting
+  inboundPendingDeduct: number // grid-Pending units taken off the presell inbound (inbound − net)
   available: number
   maxQty: number | null
   pushing: number
@@ -169,6 +171,13 @@ export async function GET() {
     }
   }
 
+  // Grid-Pending units not already deducted via pendingMap (Back Market,
+  // accessorial, wholesale PENDING, …) — netted from presell inbound only.
+  // Every syncQty Amazon SKU is grouped here, so all of amazonSkus are "deducted".
+  const undeductedPendingMap = inboundMap.size > 0
+    ? await getUndeductedGridPending(productIds, new Set(amazonSkus))
+    : new Map<string, number>()
+
   // Group MSKUs by (productId, gradeId) for split calculation
   const groups = new Map<string, typeof mskus>()
   for (const msku of mskus) {
@@ -209,7 +218,17 @@ export async function GET() {
     const pendingOrders = groupPendingOrdersMap.get(key) ?? 0
     const pendingPayment = groupPendingPaymentMap.get(key) ?? 0
     const inbound = inboundMap.get(key) ?? 0
-    const groupAvailable = Math.max(0, availableInInventory - pendingOrders - pendingPayment - wholesaleReserved) + inbound
+    // Same netting as the push (computeGroupAvailable): pendingOrders here is the
+    // paid / grid-visible Amazon pending.
+    const netInbound = netPresellInbound({
+      inbound,
+      onHand: availableInInventory,
+      wholesale: wholesaleReserved,
+      amazonGridPending: pendingOrders,
+      undeductedPending: undeductedPendingMap.get(key) ?? 0,
+    })
+    const inboundPendingDeduct = inbound - netInbound
+    const groupAvailable = Math.max(0, availableInInventory - pendingOrders - pendingPayment - wholesaleReserved) + netInbound
     const available = groupAvailable
 
     // Which SKU receives the single last-unit buffer allocation:
@@ -247,7 +266,7 @@ export async function GET() {
       mskuId: msku.id, onHand, readyForSale: availableInInventory,
       avgUnitCost: avgUnitCostMap.get(key) ?? fbUnitCostMap.get(key) ?? null,
       avgCostCode: avgCostCodeMap.get(key) ?? fbCostCodeMap.get(key) ?? null,
-      reserved, pendingOrders, pendingPayment, inbound,
+      reserved, pendingOrders, pendingPayment, inbound, inboundPendingDeduct,
       available, maxQty: msku.maxQty, pushing, lowStockBuffer,
       groupSize, splitPct, isDefaultSku: msku.isDefaultSku,
     }

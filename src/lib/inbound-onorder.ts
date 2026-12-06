@@ -46,3 +46,36 @@ export async function getAlmostHereInbound(productIds?: string[]): Promise<Map<s
 
   return result
 }
+
+/**
+ * Presell inbound net of Pending fulfillment-grid demand, for one product+grade.
+ *
+ * The push is layered as
+ *   available = max(0, onHand − amazonPending − wholesale)  ← on-hand portion (unchanged)
+ *             + netPresellInbound(…)                         ← presell portion
+ *
+ * Pending grid orders are deducted from the presell portion only, floored at 0,
+ * without double counting:
+ *   - Paid Amazon MFN pending (`amazonGridPending`) is ALREADY subtracted from
+ *     on-hand above. Only the part on-hand couldn't cover (hidden by the
+ *     max(0, …) floor) is taken from inbound. Wholesale reservations are physical
+ *     stock, so they claim on-hand first.
+ *   - Other grid-Pending units (`undeductedPending`: Back Market, accessorial,
+ *     wholesale PENDING, …) are not deducted anywhere else, so they come straight
+ *     off inbound. They're NOT subtracted from the on-hand portion so pushes with
+ *     no presell inbound behave exactly as before.
+ * Amazon pending-payment orders are not on the grid, so their overflow is not
+ * taken from inbound (they still reduce on-hand as before).
+ */
+export function netPresellInbound(p: {
+  inbound: number
+  onHand: number
+  wholesale: number
+  amazonGridPending: number
+  undeductedPending: number
+}): number {
+  if (p.inbound <= 0) return 0
+  const onHandForOrders = Math.max(0, p.onHand - p.wholesale)
+  const amazonOverflow = Math.max(0, p.amazonGridPending - onHandForOrders)
+  return Math.max(0, p.inbound - amazonOverflow - p.undeductedPending)
+}
