@@ -48,34 +48,32 @@ export async function getAlmostHereInbound(productIds?: string[]): Promise<Map<s
 }
 
 /**
- * Presell inbound net of Pending fulfillment-grid demand, for one product+grade.
+ * Presell inbound net of every Pending fulfillment-grid order, for one product+grade.
  *
  * The push is layered as
  *   available = max(0, onHand − amazonPending − wholesale)  ← on-hand portion (unchanged)
  *             + netPresellInbound(…)                         ← presell portion
  *
- * Pending grid orders are deducted from the presell portion only, floored at 0,
- * without double counting:
- *   - Paid Amazon MFN pending (`amazonGridPending`) is ALREADY subtracted from
- *     on-hand above. Only the part on-hand couldn't cover (hidden by the
- *     max(0, …) floor) is taken from inbound. Wholesale reservations are physical
- *     stock, so they claim on-hand first.
- *   - Other grid-Pending units (`undeductedPending`: Back Market, accessorial,
- *     wholesale PENDING, …) are not deducted anywhere else, so they come straight
- *     off inbound. They're NOT subtracted from the on-hand portion so pushes with
- *     no presell inbound behave exactly as before.
- * Amazon pending-payment orders are not on the grid, so their overflow is not
- * taken from inbound (they still reduce on-hand as before).
+ * presellNet = max(0, inbound − allGridPendingUnits)
+ *
+ * Every unit on the grid's Pending Orders tab comes straight off presell, floored
+ * at 0, whether or not on-hand could cover it. Paid Amazon MFN pending counts in
+ * full here even though it is also subtracted from on-hand above — there is no
+ * "on-hand covers it first" offset. Pushes with no presell inbound are unchanged,
+ * because this function returns 0 and the on-hand portion is left alone.
+ *
+ * Amazon pending-payment orders are not on the grid, so they are not in
+ * `gridPending` (they still reduce on-hand as before). FBA (AFN) is excluded.
+ *
+ * Examples (wholesale reserved = 0):
+ *   5 on hand, 3 non-Amazon pending, 10 inbound → 5 + 7 = 12
+ *   5 on hand, 3 Amazon MFN pending, 10 inbound → 2 + 7 = 9
  */
 export function netPresellInbound(p: {
   inbound: number
-  onHand: number
-  wholesale: number
-  amazonGridPending: number
-  undeductedPending: number
+  /** All grid-Pending units for this product+grade (see getGridPendingUnits). */
+  gridPending: number
 }): number {
   if (p.inbound <= 0) return 0
-  const onHandForOrders = Math.max(0, p.onHand - p.wholesale)
-  const amazonOverflow = Math.max(0, p.amazonGridPending - onHandForOrders)
-  return Math.max(0, p.inbound - amazonOverflow - p.undeductedPending)
+  return Math.max(0, p.inbound - p.gridPending)
 }

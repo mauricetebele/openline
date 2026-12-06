@@ -384,7 +384,7 @@ function QtyBadge({ breakdown }: { breakdown: QtyBreakdown }) {
             )}
             {breakdown.inboundPendingDeduct > 0 && (
               <div className="flex justify-between gap-4">
-                <span className="text-gray-300" title="Pending fulfillment-grid orders not covered by on-hand stock, deducted from the presell qty">Pending vs presell</span>
+                <span className="text-gray-300" title="Every Pending fulfillment-grid order, deducted in full from the presell qty">Pending vs presell</span>
                 <span className="font-mono text-amber-300">-{breakdown.inboundPendingDeduct}</span>
               </div>
             )}

@@ -6,7 +6,7 @@
  *   - reserved: qty reserved for unshipped orders
  *   - pendingOrders / pendingPayment: unprocessed Amazon MFN order qty across the
  *     whole product+grade group (so Back Market SKUs show it too — the push deducts it)
- *   - available: max(0, onHand - reserved - pendingOrders - pendingPayment)
+ *   - available: max(0, onHand - pendingOrders - pendingPayment - wholesale) + max(0, inbound - all grid pending)
  *   - groupSize: how many active-push SKUs share this product+grade
  *   - splitPct: this SKU's effective split percentage
  *   - pushing: qty after split + maxQty cap
@@ -17,7 +17,7 @@ import { getAuthUser } from '@/lib/get-auth-user'
 import { splitQtyForGroup } from '@/app/api/marketplace-skus/push-qty/route'
 import { getReconciledFgOnHand } from '@/lib/fg-onhand'
 import { getAlmostHereInbound, netPresellInbound } from '@/lib/inbound-onorder'
-import { getUndeductedGridPending } from '@/lib/pending-grid-orders'
+import { getGridPendingUnits } from '@/lib/pending-grid-orders'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,7 +31,7 @@ export interface QtyBreakdown {
   pendingOrders: number
   pendingPayment: number
   inbound: number // presell qty from "Almost Here" POs (already %-weighted), before pending netting
-  inboundPendingDeduct: number // grid-Pending units taken off the presell inbound (inbound − net)
+  inboundPendingDeduct: number // all grid-Pending units for this product+grade (shown when presell inbound > 0)
   available: number
   maxQty: number | null
   pushing: number
@@ -171,11 +171,10 @@ export async function GET() {
     }
   }
 
-  // Grid-Pending units not already deducted via pendingMap (Back Market,
-  // accessorial, wholesale PENDING, …) — netted from presell inbound only.
-  // Every syncQty Amazon SKU is grouped here, so all of amazonSkus are "deducted".
-  const undeductedPendingMap = inboundMap.size > 0
-    ? await getUndeductedGridPending(productIds, new Set(amazonSkus))
+  // Every Pending-tab unit (paid Amazon MFN, Back Market, accessorial, wholesale
+  // PENDING) — subtracted in full from presell inbound. Same key as inboundMap.
+  const gridPendingMap = inboundMap.size > 0
+    ? await getGridPendingUnits(productIds)
     : new Map<string, number>()
 
   // Group MSKUs by (productId, gradeId) for split calculation
@@ -218,16 +217,11 @@ export async function GET() {
     const pendingOrders = groupPendingOrdersMap.get(key) ?? 0
     const pendingPayment = groupPendingPaymentMap.get(key) ?? 0
     const inbound = inboundMap.get(key) ?? 0
-    // Same netting as the push (computeGroupAvailable): pendingOrders here is the
-    // paid / grid-visible Amazon pending.
-    const netInbound = netPresellInbound({
-      inbound,
-      onHand: availableInInventory,
-      wholesale: wholesaleReserved,
-      amazonGridPending: pendingOrders,
-      undeductedPending: undeductedPendingMap.get(key) ?? 0,
-    })
-    const inboundPendingDeduct = inbound - netInbound
+    // Same netting as the push (computeGroupAvailable): the full grid-Pending
+    // count comes off presell, including paid Amazon MFN, floored at 0.
+    const gridPending = gridPendingMap.get(key) ?? 0
+    const netInbound = netPresellInbound({ inbound, gridPending })
+    const inboundPendingDeduct = inbound > 0 ? gridPending : 0
     const groupAvailable = Math.max(0, availableInInventory - pendingOrders - pendingPayment - wholesaleReserved) + netInbound
     const available = groupAvailable
 

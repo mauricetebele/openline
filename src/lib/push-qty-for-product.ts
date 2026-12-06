@@ -73,9 +73,9 @@ export function pushQtyForProducts(productIds: string[]): void {
       // ghost units when the InventoryItem.qty counter has drifted high.
       const inventoryMap = remapFgKeys(await getReconciledFgOnHand(allProductIds))
 
-      // Amazon MFN pending (deducted from on-hand) + grid-Pending units not covered
-      // by it (deducted from presell inbound only) — shared with the push-qty route.
-      const { pendingMap, pendingGridMap, undeductedPendingMap } = await computePendingQuantities(filtered)
+      // Amazon MFN pending (deducted from on-hand) + every grid-Pending unit
+      // (deducted in full from presell) — shared with the push-qty route.
+      const { pendingMap, gridPendingMap } = await computePendingQuantities(filtered)
 
       const whGroups = await prisma.salesOrderInventoryReservation.groupBy({
         by: ['productId', 'gradeId'],
@@ -93,7 +93,7 @@ export function pushQtyForProducts(productIds: string[]): void {
       const inboundMap = remapFgKeys(await getAlmostHereInbound(allProductIds))
 
       const bulk: BulkQuantities = {
-        inventoryMap, pendingMap, wholesaleMap, inboundMap, pendingGridMap, undeductedPendingMap,
+        inventoryMap, pendingMap, wholesaleMap, inboundMap, gridPendingMap,
       }
 
       // Compute split quantities per group (+ see-saw rotation)

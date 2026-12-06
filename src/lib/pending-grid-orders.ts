@@ -19,6 +19,8 @@ import { prisma } from '@/lib/prisma'
  *
  * None of these hold inventory reservations yet (process moves them to
  * PROCESSING), so they are NOT reflected in getReconciledFgOnHand.
+ * Every unit here is subtracted in full from presell inbound, floored at 0,
+ * including paid Amazon MFN (which is also deducted from on-hand).
  */
 
 const pgKey = (p: string, g: string | null | undefined) => `${p}:${g ?? ''}`
@@ -31,42 +33,41 @@ const GRID_PENDING_ORDER_WHERE = {
 }
 
 /**
- * Pending Amazon MFN order qty per sellerSku — the set the push already deducts
- * from on-hand. `total` includes pending-payment orders (existing push behaviour);
- * `grid` is only the paid ones that appear on the grid's Pending tab.
+ * Pending Amazon MFN order qty per sellerSku — the set the push deducts from
+ * on-hand. Includes pending-payment orders (orderStatus 'Pending'), which are
+ * hidden from the grid. Paid (grid-visible) Amazon MFN units are NOT removed
+ * here; getGridPendingUnits counts them in full against presell as well.
  */
 export async function getAmazonMfnPendingBySku(
   amazonSkus: string[],
-): Promise<{ total: Map<string, number>; grid: Map<string, number> }> {
+): Promise<Map<string, number>> {
   const total = new Map<string, number>()
-  const grid = new Map<string, number>()
-  if (amazonSkus.length === 0) return { total, grid }
+  if (amazonSkus.length === 0) return total
 
   const items = await prisma.orderItem.findMany({
     where: {
       sellerSku: { in: amazonSkus },
       order: { fulfillmentChannel: 'MFN', orderSource: 'amazon', workflowStatus: 'PENDING' },
     },
-    select: { sellerSku: true, quantityOrdered: true, quantityShipped: true, order: { select: { orderStatus: true } } },
+    select: { sellerSku: true, quantityOrdered: true, quantityShipped: true },
   })
   for (const it of items) {
     if (!it.sellerSku) continue
     const qty = it.quantityOrdered - it.quantityShipped
     total.set(it.sellerSku, (total.get(it.sellerSku) ?? 0) + qty)
-    if (it.order.orderStatus !== 'Pending') grid.set(it.sellerSku, (grid.get(it.sellerSku) ?? 0) + qty)
   }
-  return { total, grid }
+  return total
 }
 
 /**
- * Units on grid-Pending orders that the push does NOT already deduct anywhere,
- * per `${productId}:${gradeId ?? ''}` (fg-onhand key format).
+ * Every unit on the grid's Pending Orders tab, per `${productId}:${gradeId ?? ''}`
+ * (fg-onhand key format). This is `allGridPendingUnits`: subtracted in full from
+ * presell inbound (see netPresellInbound), with no on-hand offset.
  *
- * `alreadyDeductedAmazonSkus` = the Amazon sellerSkus whose MFN pending qty the
- * caller subtracts from on-hand (getAmazonMfnPendingBySku). Amazon MFN items on
- * those SKUs are skipped here so they are never counted twice. Everything else
- * on the Pending tab is included: Back Market, accessorial / channel-less,
- * Amazon items on SKUs not in that set, and wholesale PENDING sales orders.
+ * Includes paid Amazon MFN, Back Market, accessorial / channel-less, and
+ * wholesale PENDING sales orders. Paid Amazon MFN is included even when the
+ * caller also subtracts that qty from on-hand — both deductions apply.
+ * Amazon pending-payment (orderStatus 'Pending') and FBA (AFN) are excluded.
  *
  * Marketplace items resolve to product+grade the same way the Process Order
  * modal reserves stock (GET /api/orders/[orderId]/inventory):
@@ -74,9 +75,8 @@ export async function getAmazonMfnPendingBySku(
  *   product = Product whose sku == sellerSku, else the mapped MSKU's product.
  * Items that resolve to no product are ignored.
  */
-export async function getUndeductedGridPending(
+export async function getGridPendingUnits(
   productIds: string[],
-  alreadyDeductedAmazonSkus: Set<string>,
 ): Promise<Map<string, number>> {
   const result = new Map<string, number>()
   if (productIds.length === 0) return result
@@ -99,13 +99,12 @@ export async function getUndeductedGridPending(
       where: { sellerSku: { in: candidateSkus }, order: GRID_PENDING_ORDER_WHERE },
       select: {
         sellerSku: true, gradeId: true, quantityOrdered: true, quantityShipped: true,
-        order: { select: { orderSource: true, fulfillmentChannel: true } },
+        order: { select: { orderSource: true } },
       },
     })
-    const relevant = items.filter(it => it.sellerSku && !(
-      it.order.orderSource === 'amazon' && it.order.fulfillmentChannel === 'MFN' &&
-      alreadyDeductedAmazonSkus.has(it.sellerSku)
-    ))
+    // Every grid-Pending line counts, including paid Amazon MFN. Pending-payment
+    // and FBA are already excluded by GRID_PENDING_ORDER_WHERE.
+    const relevant = items.filter(it => it.sellerSku)
 
     if (relevant.length > 0) {
       const skus = Array.from(new Set(relevant.map(it => it.sellerSku as string)))
