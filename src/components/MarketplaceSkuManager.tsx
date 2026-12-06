@@ -100,6 +100,7 @@ interface QtyBreakdown {
   pendingOrders: number
   pendingPayment: number
   inbound: number
+  inboundPendingDeduct: number
   available: number
   maxQty: number | null
   pushing: number
@@ -379,6 +380,12 @@ function QtyBadge({ breakdown }: { breakdown: QtyBreakdown }) {
               <div className="flex justify-between gap-4">
                 <span className="text-gray-300" title="Presell units from 'Almost Here' purchase orders (per-PO % applied)">Presell Qty (inbound)</span>
                 <span className="font-mono text-sky-300">+{breakdown.inbound}</span>
+              </div>
+            )}
+            {breakdown.inboundPendingDeduct > 0 && (
+              <div className="flex justify-between gap-4">
+                <span className="text-gray-300" title="Every Pending fulfillment-grid order, deducted in full from the presell qty">Pending vs presell</span>
+                <span className="font-mono text-amber-300">-{breakdown.inboundPendingDeduct}</span>
               </div>
             )}
             <div className="flex justify-between gap-4 border-t border-gray-700 mt-1 pt-1">

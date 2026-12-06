@@ -10,6 +10,8 @@
  * Available = SUM(InventoryItem.qty in finished-goods locations for matching product/grade)
  *           - SUM(pending Amazon MFN order qty for that sellerSku)
  *           - SUM(wholesale soft-reserved qty)
+ *           + presell inbound ("Almost Here" POs) net of every Pending
+ *             fulfillment-grid order, floored at 0 (see netPresellInbound)
  *
  * Supports an optional `?source=cron` query param (used by the cron endpoint to
  * skip auth — the cron route validates CRON_SECRET itself).
@@ -28,7 +30,8 @@ import { updateListingQuantity as updateAmazonQty } from '@/lib/amazon/listings'
 import { BackMarketClient } from '@/lib/backmarket/client'
 import { decrypt } from '@/lib/crypto'
 import { getReconciledFgOnHand } from '@/lib/fg-onhand'
-import { getAlmostHereInbound } from '@/lib/inbound-onorder'
+import { getAlmostHereInbound, netPresellInbound } from '@/lib/inbound-onorder'
+import { getAmazonMfnPendingBySku, getGridPendingUnits } from '@/lib/pending-grid-orders'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -60,55 +63,57 @@ export interface BulkQuantities {
   pendingMap: Map<string, number>     // sellerSku → pending MFN order qty
   wholesaleMap: Map<string, number>   // pgKey → wholesale reserved qty
   inboundMap: Map<string, number>     // pgKey → presell inbound qty (Almost Here POs, %-weighted)
+  gridPendingMap: Map<string, number> // pgKey → all grid-Pending units (deducted in full from presell)
+}
+
+/**
+ * Remap an fg-onhand-keyed map (`${productId}:${gradeId ?? ''}`) into the push's
+ * pgKey format.
+ */
+export function remapFgKeys(src: Map<string, number>): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const [k, v] of Array.from(src.entries())) {
+    const sep = k.indexOf(':')
+    out.set(pgKey(k.slice(0, sep), k.slice(sep + 1) || null), v)
+  }
+  return out
+}
+
+/**
+ * Pending-order inputs shared by computeBulkQuantities and pushQtyForProducts:
+ * Amazon MFN pending per SKU (deducted from on-hand, including pending-payment)
+ * and every grid-Pending unit for the product+grade (deducted in full from presell).
+ */
+export async function computePendingQuantities(
+  mskus: { productId: string; marketplace: string; sellerSku: string }[],
+): Promise<Pick<BulkQuantities, 'pendingMap' | 'gridPendingMap'>> {
+  const productIds = Array.from(new Set(mskus.map(m => m.productId)))
+  const amazonSkus = Array.from(new Set(mskus.filter(m => m.marketplace === 'amazon').map(m => m.sellerSku)))
+  const [pendingMap, gridPendingFg] = await Promise.all([
+    getAmazonMfnPendingBySku(amazonSkus),
+    getGridPendingUnits(productIds),
+  ])
+  return { pendingMap, gridPendingMap: remapFgKeys(gridPendingFg) }
 }
 
 async function computeBulkQuantities(mskus: MskuWithRelations[]): Promise<BulkQuantities> {
   const productIds = Array.from(new Set(mskus.map(m => m.productId)))
-  const amazonSkus = Array.from(new Set(mskus.filter(m => m.marketplace === 'amazon').map(m => m.sellerSku)))
 
   // 1. On-hand inventory per product+grade (finished-goods only). Serial-truth for
   //    serializable products (live IN_STOCK count net of hard reserves) so we never
   //    push ghost units; counter for non-serializable.
-  const fgOnHand = await getReconciledFgOnHand(productIds)
-  const inventoryMap = new Map<string, number>()
-  for (const [k, v] of Array.from(fgOnHand.entries())) {
-    const sep = k.indexOf(':')
-    inventoryMap.set(pgKey(k.slice(0, sep), k.slice(sep + 1) || null), v)
-  }
+  const inventoryMap = remapFgKeys(await getReconciledFgOnHand(productIds))
 
   // 1b. Presell inbound per product+grade from "Almost Here" POs (already %-weighted).
   //     getAlmostHereInbound keys as `${productId}:${gradeId ?? ''}` (fg-onhand format),
   //     so remap into this route's pgKey format like the on-hand map above.
-  const inbound = await getAlmostHereInbound(productIds)
-  const inboundMap = new Map<string, number>()
-  for (const [k, v] of Array.from(inbound.entries())) {
-    const sep = k.indexOf(':')
-    inboundMap.set(pgKey(k.slice(0, sep), k.slice(sep + 1) || null), v)
-  }
+  const inboundMap = remapFgKeys(await getAlmostHereInbound(productIds))
 
-  // 2. Pending Amazon MFN order quantities by sellerSku
+  // 2. Pending Amazon MFN order quantities by sellerSku (on-hand deduction) and
+  //    every grid-Pending unit by product+grade (subtracted in full from presell).
   //    These orders haven't been processed yet (no inventory reservation),
-  //    so their qty isn't reflected in on-hand. Must subtract to prevent oversales.
-  const pendingMap = new Map<string, number>()
-  if (amazonSkus.length > 0) {
-    const pendingGroups = await prisma.orderItem.groupBy({
-      by: ['sellerSku'],
-      where: {
-        sellerSku: { in: amazonSkus },
-        order: {
-          fulfillmentChannel: 'MFN',
-          orderSource: 'amazon',
-          workflowStatus: 'PENDING',
-        },
-      },
-      _sum: { quantityOrdered: true, quantityShipped: true },
-    })
-    for (const g of pendingGroups) {
-      if (g.sellerSku) {
-        pendingMap.set(g.sellerSku, (g._sum.quantityOrdered ?? 0) - (g._sum.quantityShipped ?? 0))
-      }
-    }
-  }
+  //    so their qty isn't reflected in on-hand.
+  const { pendingMap, gridPendingMap } = await computePendingQuantities(mskus)
 
   // 3. Wholesale soft-reserved qty by product+grade (PROCESSING only, finished-goods)
   const whGroups = await prisma.salesOrderInventoryReservation.groupBy({
@@ -125,7 +130,7 @@ async function computeBulkQuantities(mskus: MskuWithRelations[]): Promise<BulkQu
     wholesaleMap.set(pgKey(g.productId, g.gradeId), g._sum.qtyReserved ?? 0)
   }
 
-  return { inventoryMap, pendingMap, wholesaleMap, inboundMap }
+  return { inventoryMap, pendingMap, wholesaleMap, inboundMap, gridPendingMap }
 }
 
 // ─── Split qty evenly across a group of SKUs ─────────────────────────────────
@@ -153,7 +158,11 @@ function computeGroupAvailable(
   const wholesaleQty = bulk.wholesaleMap.get(key) ?? 0
   // Presell inbound (Almost Here POs, already %-weighted) adds on top of real
   // availability so near-term stock can list before it physically arrives.
-  const inboundQty = bulk.inboundMap.get(key) ?? 0
+  // Every Pending-tab unit for this product+grade comes off that inbound in full.
+  const inboundQty = netPresellInbound({
+    inbound: bulk.inboundMap.get(key) ?? 0,
+    gridPending: bulk.gridPendingMap.get(key) ?? 0,
+  })
   return Math.max(0, onHand - pendingQty - wholesaleQty) + inboundQty
 }
 

@@ -13,6 +13,8 @@ import { prisma } from '@/lib/prisma'
 import {
   getBmContext,
   calculateGroupQuantities,
+  computePendingQuantities,
+  remapFgKeys,
 } from '@/app/api/marketplace-skus/push-qty/route'
 import type { BulkQuantities, SeeSawFlip } from '@/app/api/marketplace-skus/push-qty/route'
 import { updateListingQuantity as updateAmazonQty } from '@/lib/amazon/listings'
@@ -66,31 +68,14 @@ export function pushQtyForProducts(productIds: string[]): void {
 
       // Bulk compute quantities
       const allProductIds = Array.from(new Set(filtered.map(m => m.productId)))
-      const amazonSkus = Array.from(new Set(filtered.filter(m => m.marketplace === 'amazon').map(m => m.sellerSku)))
 
       // Serial-truth finished-goods on-hand (net of hard reserves) — avoids pushing
       // ghost units when the InventoryItem.qty counter has drifted high.
-      const fgOnHand = await getReconciledFgOnHand(allProductIds)
-      const inventoryMap = new Map<string, number>()
-      for (const [k, v] of Array.from(fgOnHand.entries())) {
-        const sep = k.indexOf(':')
-        inventoryMap.set(pgKey(k.slice(0, sep), k.slice(sep + 1) || null), v)
-      }
+      const inventoryMap = remapFgKeys(await getReconciledFgOnHand(allProductIds))
 
-      const pendingMap = new Map<string, number>()
-      if (amazonSkus.length > 0) {
-        const pendingGroups = await prisma.orderItem.groupBy({
-          by: ['sellerSku'],
-          where: {
-            sellerSku: { in: amazonSkus },
-            order: { fulfillmentChannel: 'MFN', orderSource: 'amazon', workflowStatus: 'PENDING' },
-          },
-          _sum: { quantityOrdered: true, quantityShipped: true },
-        })
-        for (const g of pendingGroups) {
-          if (g.sellerSku) pendingMap.set(g.sellerSku, (g._sum.quantityOrdered ?? 0) - (g._sum.quantityShipped ?? 0))
-        }
-      }
+      // Amazon MFN pending (deducted from on-hand) + every grid-Pending unit
+      // (deducted in full from presell) — shared with the push-qty route.
+      const { pendingMap, gridPendingMap } = await computePendingQuantities(filtered)
 
       const whGroups = await prisma.salesOrderInventoryReservation.groupBy({
         by: ['productId', 'gradeId'],
@@ -105,14 +90,11 @@ export function pushQtyForProducts(productIds: string[]): void {
       for (const g of whGroups) wholesaleMap.set(pgKey(g.productId, g.gradeId), g._sum.qtyReserved ?? 0)
 
       // Presell inbound per product+grade from "Almost Here" POs (already %-weighted).
-      const inbound = await getAlmostHereInbound(allProductIds)
-      const inboundMap = new Map<string, number>()
-      for (const [k, v] of Array.from(inbound.entries())) {
-        const sep = k.indexOf(':')
-        inboundMap.set(pgKey(k.slice(0, sep), k.slice(sep + 1) || null), v)
-      }
+      const inboundMap = remapFgKeys(await getAlmostHereInbound(allProductIds))
 
-      const bulk: BulkQuantities = { inventoryMap, pendingMap, wholesaleMap, inboundMap }
+      const bulk: BulkQuantities = {
+        inventoryMap, pendingMap, wholesaleMap, inboundMap, gridPendingMap,
+      }
 
       // Compute split quantities per group (+ see-saw rotation)
       const qtyMap = new Map<string, number>()
