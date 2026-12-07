@@ -34,9 +34,10 @@ const GRID_PENDING_ORDER_WHERE = {
 
 /**
  * Pending Amazon MFN order qty per sellerSku — the set the push deducts from
- * on-hand. Includes pending-payment orders (orderStatus 'Pending'), which are
- * hidden from the grid. Paid (grid-visible) Amazon MFN units are NOT removed
- * here; getGridPendingUnits counts them in full against presell as well.
+ * on-hand and, again, from presell inbound (same qty). Includes pending-payment
+ * orders (orderStatus 'Pending'), which are hidden from the grid. FBA/AFN is
+ * excluded. Paid (grid-visible) Amazon MFN units are also inside
+ * getGridPendingUnits, so they are counted in both presell terms.
  */
 export async function getAmazonMfnPendingBySku(
   amazonSkus: string[],
@@ -65,8 +66,8 @@ export async function getAmazonMfnPendingBySku(
  * presell inbound (see netPresellInbound), with no on-hand offset.
  *
  * Includes paid Amazon MFN, Back Market, accessorial / channel-less, and
- * wholesale PENDING sales orders. Paid Amazon MFN is included even when the
- * caller also subtracts that qty from on-hand — both deductions apply.
+ * wholesale PENDING sales orders. Paid Amazon MFN stays in this total even
+ * though the caller also passes that Amazon pending into netPresellInbound.
  * Amazon pending-payment (orderStatus 'Pending') and FBA (AFN) are excluded.
  *
  * Marketplace items resolve to product+grade the same way the Process Order

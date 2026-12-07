@@ -11,7 +11,8 @@
  *           - SUM(pending Amazon MFN order qty for that sellerSku)
  *           - SUM(wholesale soft-reserved qty)
  *           + presell inbound ("Almost Here" POs) net of every Pending
- *             fulfillment-grid order, floored at 0 (see netPresellInbound)
+ *             fulfillment-grid order and Amazon MFN pending, floored at 0
+ *             (see netPresellInbound)
  *
  * Supports an optional `?source=cron` query param (used by the cron endpoint to
  * skip auth — the cron route validates CRON_SECRET itself).
@@ -157,11 +158,12 @@ function computeGroupAvailable(
   }, 0)
   const wholesaleQty = bulk.wholesaleMap.get(key) ?? 0
   // Presell inbound (Almost Here POs, already %-weighted) adds on top of real
-  // availability so near-term stock can list before it physically arrives.
-  // Every Pending-tab unit for this product+grade comes off that inbound in full.
+  // availability. Grid-Pending units and the same Amazon MFN pending subtracted
+  // from on-hand above both come off that inbound, floored at 0.
   const inboundQty = netPresellInbound({
     inbound: bulk.inboundMap.get(key) ?? 0,
     gridPending: bulk.gridPendingMap.get(key) ?? 0,
+    amazonPending: pendingQty,
   })
   return Math.max(0, onHand - pendingQty - wholesaleQty) + inboundQty
 }
