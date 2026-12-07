@@ -6,7 +6,8 @@
  *   - reserved: qty reserved for unshipped orders
  *   - pendingOrders / pendingPayment: unprocessed Amazon MFN order qty across the
  *     whole product+grade group (so Back Market SKUs show it too — the push deducts it)
- *   - available: max(0, onHand - pendingOrders - pendingPayment - wholesale) + max(0, inbound - all grid pending)
+ *   - available: max(0, onHand - pendingOrders - pendingPayment - wholesale)
+ *     + max(0, inbound - all grid pending - amazonPending)
  *   - groupSize: how many active-push SKUs share this product+grade
  *   - splitPct: this SKU's effective split percentage
  *   - pushing: qty after split + maxQty cap
@@ -32,6 +33,7 @@ export interface QtyBreakdown {
   pendingPayment: number
   inbound: number // presell qty from "Almost Here" POs (already %-weighted), before pending netting
   inboundPendingDeduct: number // all grid-Pending units for this product+grade (shown when presell inbound > 0)
+  inboundAmazonPendingDeduct: number // Amazon MFN pending also taken off presell (same qty as the on-hand deduction)
   available: number
   maxQty: number | null
   pushing: number
@@ -217,11 +219,14 @@ export async function GET() {
     const pendingOrders = groupPendingOrdersMap.get(key) ?? 0
     const pendingPayment = groupPendingPaymentMap.get(key) ?? 0
     const inbound = inboundMap.get(key) ?? 0
-    // Same netting as the push (computeGroupAvailable): the full grid-Pending
-    // count comes off presell, including paid Amazon MFN, floored at 0.
+    // Same netting as the push (computeGroupAvailable). amazonPending is the
+    // on-hand Amazon deduction (paid + pending-payment) and is subtracted
+    // from presell again.
     const gridPending = gridPendingMap.get(key) ?? 0
-    const netInbound = netPresellInbound({ inbound, gridPending })
+    const amazonPending = pendingOrders + pendingPayment
+    const netInbound = netPresellInbound({ inbound, gridPending, amazonPending })
     const inboundPendingDeduct = inbound > 0 ? gridPending : 0
+    const inboundAmazonPendingDeduct = inbound > 0 ? amazonPending : 0
     const groupAvailable = Math.max(0, availableInInventory - pendingOrders - pendingPayment - wholesaleReserved) + netInbound
     const available = groupAvailable
 
@@ -260,7 +265,7 @@ export async function GET() {
       mskuId: msku.id, onHand, readyForSale: availableInInventory,
       avgUnitCost: avgUnitCostMap.get(key) ?? fbUnitCostMap.get(key) ?? null,
       avgCostCode: avgCostCodeMap.get(key) ?? fbCostCodeMap.get(key) ?? null,
-      reserved, pendingOrders, pendingPayment, inbound, inboundPendingDeduct,
+      reserved, pendingOrders, pendingPayment, inbound, inboundPendingDeduct, inboundAmazonPendingDeduct,
       available, maxQty: msku.maxQty, pushing, lowStockBuffer,
       groupSize, splitPct, isDefaultSku: msku.isDefaultSku,
     }

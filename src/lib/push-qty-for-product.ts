@@ -73,8 +73,9 @@ export function pushQtyForProducts(productIds: string[]): void {
       // ghost units when the InventoryItem.qty counter has drifted high.
       const inventoryMap = remapFgKeys(await getReconciledFgOnHand(allProductIds))
 
-      // Amazon MFN pending (deducted from on-hand) + every grid-Pending unit
-      // (deducted in full from presell) — shared with the push-qty route.
+      // Amazon MFN pending is deducted from on-hand and again from presell
+      // (same qty). Every grid-Pending unit is also deducted from presell.
+      // Shared with the push-qty route (computeGroupAvailable).
       const { pendingMap, gridPendingMap } = await computePendingQuantities(filtered)
 
       const whGroups = await prisma.salesOrderInventoryReservation.groupBy({

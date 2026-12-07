@@ -101,6 +101,7 @@ interface QtyBreakdown {
   pendingPayment: number
   inbound: number
   inboundPendingDeduct: number
+  inboundAmazonPendingDeduct: number
   available: number
   maxQty: number | null
   pushing: number
@@ -386,6 +387,12 @@ function QtyBadge({ breakdown }: { breakdown: QtyBreakdown }) {
               <div className="flex justify-between gap-4">
                 <span className="text-gray-300" title="Every Pending fulfillment-grid order, deducted in full from the presell qty">Pending vs presell</span>
                 <span className="font-mono text-amber-300">-{breakdown.inboundPendingDeduct}</span>
+              </div>
+            )}
+            {breakdown.inboundAmazonPendingDeduct > 0 && (
+              <div className="flex justify-between gap-4">
+                <span className="text-gray-300" title="Amazon MFN pending, the same qty subtracted from on-hand, also deducted from the presell qty">Amazon Pending vs presell</span>
+                <span className="font-mono text-amber-300">-{breakdown.inboundAmazonPendingDeduct}</span>
               </div>
             )}
             <div className="flex justify-between gap-4 border-t border-gray-700 mt-1 pt-1">
