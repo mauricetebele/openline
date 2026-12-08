@@ -5,15 +5,19 @@
  * Assigns serial numbers (marks them SOLD) and advances workflow → SHIPPED.
  * LOCAL ONLY — does NOT push shipment details to any marketplace.
  *
- * Body: {
- *   carrier:  string
- *   tracking: string
- *   shippingCost?: number       // optional manual shipping cost for profitability
+ * Body (either shape):
+ *   packages: Array<{ carrier: string; tracking: string; cost?: number }>  // one per package
+ *   — or legacy single-package —
+ *   carrier: string; tracking: string; shippingCost?: number
+ *
  *   assignments: Array<{
  *     orderItemId:   string
  *     serialNumbers: string[]   // one per qty (for serializable products)
  *   }>
- * }
+ *
+ * Multiple packages are stored as OrderShipmentPackage rows. The order's
+ * shipCarrier/shipTracking hold package #1 (primary for single-value readers);
+ * manualShipCost = sum of the package costs.
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
@@ -24,6 +28,12 @@ export const dynamic = 'force-dynamic'
 interface AssignmentInput {
   orderItemId: string
   serialNumbers: string[]
+}
+
+interface PackageInput {
+  carrier: string
+  tracking: string
+  cost?: number | string | null
 }
 
 export async function POST(
@@ -48,15 +58,36 @@ export async function POST(
   }
 
   const body = await req.json() as {
-    carrier: string
-    tracking: string
+    carrier?: string
+    tracking?: string
     shippingCost?: number
+    packages?: PackageInput[]
     assignments: AssignmentInput[]
   }
-  const { carrier, tracking, shippingCost, assignments = [] } = body
+  const { assignments = [] } = body
 
-  if (!carrier?.trim()) return NextResponse.json({ error: 'carrier is required' }, { status: 400 })
-  if (!tracking?.trim()) return NextResponse.json({ error: 'tracking is required' }, { status: 400 })
+  // Normalize to a packages[] list. Accept the new multi-package shape, or wrap
+  // the legacy single carrier/tracking/shippingCost (still sent by BmShipModal).
+  const rawPackages: PackageInput[] = Array.isArray(body.packages) && body.packages.length > 0
+    ? body.packages
+    : [{ carrier: body.carrier ?? '', tracking: body.tracking ?? '', cost: body.shippingCost }]
+
+  const packages: { carrier: string; tracking: string; cost: number | null }[] = []
+  for (let i = 0; i < rawPackages.length; i++) {
+    const p = rawPackages[i]
+    if (!p.carrier?.trim()) return NextResponse.json({ error: `carrier is required for package ${i + 1}` }, { status: 400 })
+    if (!p.tracking?.trim()) return NextResponse.json({ error: `tracking is required for package ${i + 1}` }, { status: 400 })
+    const costNum = p.cost == null || p.cost === '' ? null : Number(p.cost)
+    if (costNum != null && (!Number.isFinite(costNum) || costNum < 0)) {
+      return NextResponse.json({ error: `cost for package ${i + 1} must be 0 or more` }, { status: 400 })
+    }
+    packages.push({ carrier: p.carrier.trim(), tracking: p.tracking.trim(), cost: costNum })
+  }
+
+  // Primary (package #1) values for single-value readers; cost total = sum.
+  const carrier = packages[0].carrier
+  const tracking = packages[0].tracking
+  const shippingCost = packages.reduce((s, p) => s + (p.cost ?? 0), 0)
 
   // ── Validate every serial before touching the DB ──────────────────────────
   const resolvedSerials: {
@@ -152,8 +183,7 @@ export async function POST(
   // ── Build sale notes ──────────────────────────────────────────────────────
   const noteParts = [`Manual Ship — ${order.orderSource === 'backmarket' ? 'BackMarket' : 'Amazon'} Order ${order.amazonOrderId}`]
   if (order.shipToName) noteParts.push(`Buyer: ${order.shipToName}`)
-  noteParts.push(`Carrier: ${carrier.trim()}`)
-  noteParts.push(`Tracking: ${tracking.trim()}`)
+  noteParts.push(packages.map(p => `${p.carrier} ${p.tracking}`).join(' | '))
   const saleNotes = noteParts.join(' · ')
 
   // ── Apply all changes in a transaction ────────────────────────────────────
@@ -232,15 +262,28 @@ export async function POST(
     // Release inventory reservations — qty was already decremented during processing
     await tx.orderInventoryReservation.deleteMany({ where: { orderId: params.orderId } })
 
-    // Advance workflow to SHIPPED with carrier/tracking (local only)
+    // Persist one row per package (replace any prior rows for idempotency)
+    await tx.orderShipmentPackage.deleteMany({ where: { orderId: params.orderId } })
+    await tx.orderShipmentPackage.createMany({
+      data: packages.map((p, i) => ({
+        orderId: params.orderId,
+        carrier: p.carrier,
+        trackingNumber: p.tracking,
+        cost: p.cost,
+        sequence: i + 1,
+      })),
+    })
+
+    // Advance workflow to SHIPPED. shipCarrier/shipTracking hold package #1 as the
+    // primary for single-value readers; manualShipCost is the sum of package costs.
     await tx.order.update({
       where: { id: params.orderId },
       data: {
         workflowStatus: 'SHIPPED',
-        shipCarrier: carrier.trim(),
-        shipTracking: tracking.trim(),
+        shipCarrier: carrier,
+        shipTracking: tracking,
         shippedAt: new Date(),
-        ...(shippingCost != null && shippingCost > 0 ? { manualShipCost: shippingCost } : {}),
+        ...(shippingCost > 0 ? { manualShipCost: shippingCost } : {}),
       },
     })
   })
