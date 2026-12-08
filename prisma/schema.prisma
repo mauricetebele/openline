@@ -2368,6 +2368,12 @@ model StoreSettings {
   // Ask AI assistant: Anthropic API key (encrypted) + model override.
   anthropicApiKeyEnc String?
   aiModel            String?
+  // Auto-trigger for the "ShipStation Refresh" NORI action (configured on /nori).
+  // The refresh-nori cron fires frequently and only runs when enabled AND the
+  // interval has elapsed since noriAutoRefreshLastRunAt.
+  noriAutoRefreshEnabled     Boolean   @default(false)
+  noriAutoRefreshIntervalMin Int       @default(30)
+  noriAutoRefreshLastRunAt   DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
