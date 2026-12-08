@@ -71,6 +71,50 @@ export default function NoriControlPanel() {
   const inFlightRef = useRef(false)
   const rerunRef = useRef(false)
 
+  // ── Auto-refresh timer config (persisted in StoreSettings) ──────────────────
+  const [autoEnabled, setAutoEnabled] = useState(false)
+  const [intervalMin, setIntervalMin] = useState('30')
+  const [lastRunAt, setLastRunAt] = useState<string | null>(null)
+  const [cfgLoaded, setCfgLoaded] = useState(false)
+  const [savingCfg, setSavingCfg] = useState(false)
+  const [cfgMsg, setCfgMsg] = useState<Result | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    fetch('/api/store-settings', { cache: 'no-store' })
+      .then(r => r.json())
+      .then((s: { noriAutoRefreshEnabled?: boolean; noriAutoRefreshIntervalMin?: number; noriAutoRefreshLastRunAt?: string | null }) => {
+        if (!alive) return
+        setAutoEnabled(!!s.noriAutoRefreshEnabled)
+        if (s.noriAutoRefreshIntervalMin != null) setIntervalMin(String(s.noriAutoRefreshIntervalMin))
+        setLastRunAt(s.noriAutoRefreshLastRunAt ?? null)
+      })
+      .catch(() => {})
+      .finally(() => { if (alive) setCfgLoaded(true) })
+    return () => { alive = false }
+  }, [])
+
+  async function saveConfig(next: { enabled: boolean; interval: string }) {
+    const parsed = Math.max(1, Math.round(Number(next.interval) || 0))
+    setSavingCfg(true); setCfgMsg(null)
+    try {
+      const res = await fetch('/api/store-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ noriAutoRefreshEnabled: next.enabled, noriAutoRefreshIntervalMin: parsed }),
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const s = await res.json()
+      setAutoEnabled(!!s.noriAutoRefreshEnabled)
+      setIntervalMin(String(s.noriAutoRefreshIntervalMin ?? parsed))
+      setCfgMsg({ kind: 'success', message: next.enabled ? `Auto-refresh on — every ${parsed} min` : 'Auto-refresh off' })
+    } catch (e) {
+      setCfgMsg({ kind: 'error', message: e instanceof Error ? e.message : 'Failed to save' })
+    } finally {
+      setSavingCfg(false)
+    }
+  }
+
   const loadRequests = useCallback(async (): Promise<void> => {
     if (inFlightRef.current) {
       // A fetch already in flight may predate the latest change — run again after it.
@@ -171,6 +215,56 @@ export default function NoriControlPanel() {
             </button>
           )
         })}
+      </div>
+
+      {/* Auto-refresh timer for ShipStation Refresh */}
+      <div className="rounded-md border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+        <label className="flex items-center gap-2 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={autoEnabled}
+            disabled={!cfgLoaded || savingCfg}
+            onChange={e => { const v = e.target.checked; setAutoEnabled(v); void saveConfig({ enabled: v, interval: intervalMin }) }}
+            className="h-4 w-4 rounded border-gray-300 text-amazon-blue focus:ring-amazon-blue"
+          />
+          <span className="text-sm font-medium text-gray-800 dark:text-gray-100">Auto-refresh ShipStation</span>
+          {savingCfg && <Loader2 size={13} className="animate-spin text-gray-400" />}
+        </label>
+
+        {autoEnabled && (
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <span className="text-sm text-gray-600 dark:text-gray-300">Every</span>
+            <input
+              type="number"
+              min={1}
+              value={intervalMin}
+              onChange={e => setIntervalMin(e.target.value)}
+              className="w-20 h-8 rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2 text-sm text-right focus:outline-none focus:ring-1 focus:ring-amazon-blue"
+            />
+            <span className="text-sm text-gray-600 dark:text-gray-300">minutes</span>
+            <button
+              type="button"
+              onClick={() => void saveConfig({ enabled: true, interval: intervalMin })}
+              disabled={savingCfg || !cfgLoaded}
+              className="h-8 px-3 rounded-md text-white text-sm font-medium bg-amazon-blue hover:bg-blue-700 disabled:opacity-50"
+            >
+              Save
+            </button>
+            {lastRunAt && (
+              <span data-no-translate className="text-xs text-gray-400">
+                last run {new Date(lastRunAt).toLocaleString()}
+              </span>
+            )}
+          </div>
+        )}
+
+        <p className="text-xs text-gray-400 pl-6">Automatically turns off daily at 6:00 PM Eastern.</p>
+
+        {cfgMsg && (
+          <p className={clsx('text-xs pl-6', cfgMsg.kind === 'success' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400')}>
+            {cfgMsg.message}
+          </p>
+        )}
       </div>
 
       {result && (

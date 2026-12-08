@@ -28,6 +28,9 @@ export async function GET() {
       primaryColor: '#14284B',
       accentColor: '#007ACC',
       defaultPrinter: null,
+      noriAutoRefreshEnabled: false,
+      noriAutoRefreshIntervalMin: 30,
+      noriAutoRefreshLastRunAt: null,
     })
   }
 
@@ -39,11 +42,19 @@ export async function PUT(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await req.json()
-  const { storeName, logoBase64, phone, email, addressLine, city, state, zip, thankYouMsg, primaryColor, accentColor, defaultPrinter } = body
+  const { storeName, logoBase64, phone, email, addressLine, city, state, zip, thankYouMsg, primaryColor, accentColor, defaultPrinter, noriAutoRefreshEnabled, noriAutoRefreshIntervalMin } = body
 
   // Validate logo size
   if (logoBase64 && typeof logoBase64 === 'string' && logoBase64.length > MAX_LOGO_BYTES) {
     return NextResponse.json({ error: 'Logo is too large. Max 500 KB.' }, { status: 400 })
+  }
+
+  // NORI auto-refresh interval: clamp to a sane minimum of 1 minute.
+  const noriInterval = noriAutoRefreshIntervalMin !== undefined
+    ? Math.max(1, Math.round(Number(noriAutoRefreshIntervalMin)))
+    : undefined
+  if (noriInterval !== undefined && !Number.isFinite(noriInterval)) {
+    return NextResponse.json({ error: 'noriAutoRefreshIntervalMin must be a number' }, { status: 400 })
   }
 
   const settings = await prisma.storeSettings.upsert({
@@ -62,6 +73,8 @@ export async function PUT(req: NextRequest) {
       primaryColor: primaryColor ?? '#14284B',
       accentColor: accentColor ?? '#007ACC',
       defaultPrinter: defaultPrinter ?? null,
+      ...(noriAutoRefreshEnabled !== undefined && { noriAutoRefreshEnabled: !!noriAutoRefreshEnabled }),
+      ...(noriInterval !== undefined && { noriAutoRefreshIntervalMin: noriInterval }),
     },
     update: {
       ...(storeName !== undefined && { storeName }),
@@ -76,6 +89,8 @@ export async function PUT(req: NextRequest) {
       ...(primaryColor !== undefined && { primaryColor }),
       ...(accentColor !== undefined && { accentColor }),
       ...(defaultPrinter !== undefined && { defaultPrinter }),
+      ...(noriAutoRefreshEnabled !== undefined && { noriAutoRefreshEnabled: !!noriAutoRefreshEnabled }),
+      ...(noriInterval !== undefined && { noriAutoRefreshIntervalMin: noriInterval }),
     },
   })
 
