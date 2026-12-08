@@ -5,7 +5,7 @@ import {
   Download, Link2, CheckCircle2, Truck, Settings, FlaskConical, ClipboardCheck,
   MapPin, Printer, RotateCcw, Hash, XCircle, ExternalLink, Phone, FileText, Eye,
   AlertTriangle, Pencil, Tag, History, ChevronDown, ChevronUp, Ban, ShieldCheck, ScanLine, Clock, GripVertical,
-  Loader2, Scale, Leaf,
+  Loader2, Scale, Leaf, Plus,
 } from 'lucide-react'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { clsx } from 'clsx'
@@ -2363,13 +2363,24 @@ function UnserializeModal({ order, onClose, onUnserialized }: {
 function ManualShipModal({ order, onClose, onShipped }: {
   order: Order; onClose: () => void; onShipped: () => void
 }) {
-  const [carrier, setCarrier]           = useState('')
-  const [tracking, setTracking]         = useState('')
-  const [shippingCost, setShippingCost] = useState('')
+  // One row per package: carrier + tracking # + its own cost.
+  const [packages, setPackages] = useState<{ carrier: string; tracking: string; cost: string }[]>([
+    { carrier: '', tracking: '', cost: '' },
+  ])
   const [submitting, setSubmitting]     = useState(false)
   const [submitErr, setSubmitErr]       = useState<string | null>(null)
 
-  const canSubmit = carrier.trim() && tracking.trim()
+  const canSubmit = packages.every(p => p.carrier.trim() && p.tracking.trim())
+
+  function updatePkg(idx: number, field: 'carrier' | 'tracking' | 'cost', value: string) {
+    setPackages(prev => prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p)))
+  }
+  function addPkg() {
+    setPackages(prev => [...prev, { carrier: '', tracking: '', cost: '' }])
+  }
+  function removePkg(idx: number) {
+    setPackages(prev => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)))
+  }
 
   async function handleSubmit() {
     if (!canSubmit) return
@@ -2378,7 +2389,13 @@ function ManualShipModal({ order, onClose, onShipped }: {
       const res = await fetch(`/api/orders/${order.id}/manual-ship`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ carrier: carrier.trim(), tracking: tracking.trim(), ...(shippingCost ? { shippingCost: parseFloat(shippingCost) } : {}) }),
+        body: JSON.stringify({
+          packages: packages.map(p => ({
+            carrier: p.carrier.trim(),
+            tracking: p.tracking.trim(),
+            ...(p.cost.trim() ? { cost: parseFloat(p.cost) } : {}),
+          })),
+        }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error ?? `${res.status}`)
@@ -2408,41 +2425,66 @@ function ManualShipModal({ order, onClose, onShipped }: {
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] font-medium text-gray-600 mb-1">Carrier <span className="text-red-500">*</span></label>
-                  <input
-                    type="text"
-                    value={carrier}
-                    onChange={e => setCarrier(e.target.value)}
-                    placeholder="e.g. UPS, FedEx, USPS…"
-                    className="w-full h-8 rounded border border-gray-300 px-2 text-xs focus:outline-none focus:ring-1 focus:ring-orange-500"
-                  />
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider">Packages / Tracking #s</label>
+                  <button
+                    type="button"
+                    onClick={addPkg}
+                    className="flex items-center gap-1 text-[11px] font-medium text-orange-600 hover:text-orange-700"
+                  >
+                    <Plus size={12} /> Add tracking #
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-[10px] font-medium text-gray-600 mb-1">Tracking Number <span className="text-red-500">*</span></label>
-                  <input
-                    type="text"
-                    value={tracking}
-                    onChange={e => setTracking(e.target.value)}
-                    placeholder="Tracking number…"
-                    className="w-full h-8 rounded border border-gray-300 px-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-orange-500"
-                  />
-                </div>
-              </div>
-              <div className="w-1/2">
-                <label className="block text-[10px] font-medium text-gray-600 mb-1">Shipping Cost</label>
-                <div className="relative">
-                  <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={shippingCost}
-                    onChange={e => setShippingCost(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full h-8 rounded border border-gray-300 pl-5 pr-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-orange-500"
-                  />
+                <div className="space-y-2">
+                  {packages.map((p, idx) => (
+                    <div key={idx} className="flex items-end gap-2">
+                      <div className="flex-1">
+                        {idx === 0 && <label className="block text-[10px] font-medium text-gray-600 mb-1">Carrier <span className="text-red-500">*</span></label>}
+                        <input
+                          type="text"
+                          value={p.carrier}
+                          onChange={e => updatePkg(idx, 'carrier', e.target.value)}
+                          placeholder="e.g. UPS, FedEx, USPS…"
+                          className="w-full h-8 rounded border border-gray-300 px-2 text-xs focus:outline-none focus:ring-1 focus:ring-orange-500"
+                        />
+                      </div>
+                      <div className="flex-1">
+                        {idx === 0 && <label className="block text-[10px] font-medium text-gray-600 mb-1">Tracking # <span className="text-red-500">*</span></label>}
+                        <input
+                          type="text"
+                          value={p.tracking}
+                          onChange={e => updatePkg(idx, 'tracking', e.target.value)}
+                          placeholder="Tracking number…"
+                          className="w-full h-8 rounded border border-gray-300 px-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-orange-500"
+                        />
+                      </div>
+                      <div className="w-24">
+                        {idx === 0 && <label className="block text-[10px] font-medium text-gray-600 mb-1">Cost</label>}
+                        <div className="relative">
+                          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400">$</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={p.cost}
+                            onChange={e => updatePkg(idx, 'cost', e.target.value)}
+                            placeholder="0.00"
+                            className="w-full h-8 rounded border border-gray-300 pl-5 pr-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-orange-500"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removePkg(idx)}
+                        disabled={packages.length <= 1}
+                        title="Remove tracking #"
+                        className="h-8 w-8 shrink-0 flex items-center justify-center rounded text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-gray-400"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
               <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">

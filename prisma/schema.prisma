@@ -633,6 +633,7 @@ model Order {
   items                     OrderItem[]
   reservations              OrderInventoryReservation[]
   label                     OrderLabel?
+  packages                  OrderShipmentPackage[]
   serialAssignments         OrderSerialAssignment[]
   labelBatchItems           LabelBatchItem[]
   serialHistory             SerialHistory[]
@@ -732,6 +733,25 @@ model OrderLabel {
 
   @@index([trackingNumber])
   @@map("order_labels")
+}
+
+// ─── Order Shipment Packages ──────────────────────────────────────────────────
+// Per-package tracking for MANUAL shipments (one row per package). The order's
+// shipCarrier/shipTracking hold package #1 as the "primary" for all single-value
+// readers; manualShipCost holds the sum of package costs.
+
+model OrderShipmentPackage {
+  id             String   @id @default(cuid())
+  orderId        String
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  carrier        String
+  trackingNumber String
+  cost           Decimal? @db.Decimal(12, 2)
+  sequence       Int // 1-based package number within the order
+  createdAt      DateTime @default(now())
+
+  @@index([orderId])
+  @@map("order_shipment_packages")
 }
 
 // ─── Order Serial Assignments ─────────────────────────────────────────────────

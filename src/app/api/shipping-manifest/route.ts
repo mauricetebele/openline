@@ -80,6 +80,11 @@ export async function GET(req: NextRequest) {
             createdAt: true,
           },
         },
+        // Per-package manual-ship tracking — one manifest row per package.
+        packages: {
+          select: { carrier: true, trackingNumber: true, sequence: true },
+          orderBy: { sequence: 'asc' },
+        },
       },
       orderBy: [
         { shippedAt: 'desc' },
@@ -171,26 +176,44 @@ export async function GET(req: NextRequest) {
   }
 
   const rows = [
-    ...orders.map((o) => {
-      const tracking = o.label?.trackingNumber || o.shipTracking || null
-      const rawCarrier = o.label?.carrier || o.shipCarrier || null
-      const carrier = resolveCarrier(rawCarrier, tracking)
-      return {
-        id: o.id,
-        // Accessorial (accessory-shipment) orders use an ACC- order id — surface
-        // them as their own source so the manifest can badge them distinctly.
-        source: (o.amazonOrderId?.startsWith('ACC-') ? 'accessorial' : 'marketplace') as 'marketplace' | 'accessorial',
+    ...orders.flatMap((o) => {
+      const source = (o.amazonOrderId?.startsWith('ACC-') ? 'accessorial' : 'marketplace') as 'marketplace' | 'accessorial'
+      const base = {
+        source,
         olmNumber: o.olmNumber,
-        amazonOrderId: o.amazonOrderId,
         orderSource: o.orderSource,
         orderRef: null as string | null,
         customerName: null as string | null,
-        carrier,
-        carrierNorm: normalizeCarrier(carrier),
         serviceCode: o.label?.serviceCode || o.shipmentServiceLevel || null,
         shipDate: o.label?.createdAt || o.shippedAt || null,
-        trackingNumber: tracking,
       }
+      // Manual multi-package ship → one row per package, with a piece suffix
+      // (e.g. "114-…-7784268 1/2") on the order id when there's more than one.
+      if (o.packages.length > 0) {
+        const n = o.packages.length
+        return o.packages.map((pkg) => {
+          const carrier = resolveCarrier(pkg.carrier, pkg.trackingNumber)
+          return {
+            ...base,
+            id: `${o.id}:${pkg.sequence}`,
+            amazonOrderId: n > 1 ? `${o.amazonOrderId} ${pkg.sequence}/${n}` : o.amazonOrderId,
+            carrier,
+            carrierNorm: normalizeCarrier(carrier),
+            trackingNumber: pkg.trackingNumber,
+          }
+        })
+      }
+      // Single tracking (bought label or legacy manual ship) → one row, as before.
+      const tracking = o.label?.trackingNumber || o.shipTracking || null
+      const carrier = resolveCarrier(o.label?.carrier || o.shipCarrier || null, tracking)
+      return [{
+        ...base,
+        id: o.id,
+        amazonOrderId: o.amazonOrderId,
+        carrier,
+        carrierNorm: normalizeCarrier(carrier),
+        trackingNumber: tracking,
+      }]
     }),
     ...wholesaleOrders.flatMap((so) => {
       const ref = so.invoiceNumber ?? so.orderNumber
