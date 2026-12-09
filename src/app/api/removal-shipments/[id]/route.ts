@@ -76,14 +76,24 @@ export async function GET(
     include: { createdBy: { select: { name: true } } },
   })
   const caseCountByItem = new Map<string, number>()
+  // Most-recent matching case number per item (rawCases is createdAt desc), used to
+  // label the "REMOVAL CASE #X Created" state on the Process modal.
+  const caseNumberByItem = new Map<string, number>()
   const claimed = new Set<string>()
   for (const c of rawCases) {
-    if (c.removalShipmentItemId) caseCountByItem.set(c.removalShipmentItemId, (caseCountByItem.get(c.removalShipmentItemId) ?? 0) + 1)
+    if (c.removalShipmentItemId) {
+      caseCountByItem.set(c.removalShipmentItemId, (caseCountByItem.get(c.removalShipmentItemId) ?? 0) + 1)
+      if (!caseNumberByItem.has(c.removalShipmentItemId)) caseNumberByItem.set(c.removalShipmentItemId, c.caseNumber)
+    }
   }
   for (const c of rawCases) {
     if (c.removalShipmentItemId) continue
     const item = shipment.items.find(it => it.fnsku === c.fnsku && !claimed.has(it.id))
-    if (item) { claimed.add(item.id); caseCountByItem.set(item.id, (caseCountByItem.get(item.id) ?? 0) + 1) }
+    if (item) {
+      claimed.add(item.id)
+      caseCountByItem.set(item.id, (caseCountByItem.get(item.id) ?? 0) + 1)
+      if (!caseNumberByItem.has(item.id)) caseNumberByItem.set(item.id, c.caseNumber)
+    }
   }
 
   // Attribute receipts to line items: directly by removalShipmentItemId, else by
@@ -134,6 +144,7 @@ export async function GET(
       remainingQty: Math.max(0, item.quantity - receivedCount),
       lpnNumber: itemLpnMap.get(item.id) ?? claimLpnByItem.get(item.id) ?? null,
       hasCase: (caseCountByItem.get(item.id) ?? 0) > 0,
+      caseNumber: caseNumberByItem.get(item.id) ?? null,
       noUnitToReceiveQty: item.noUnitToReceiveQty,
     }
   })
