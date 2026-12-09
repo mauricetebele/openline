@@ -18,6 +18,7 @@ interface ShipmentItem {
   remainingQty: number
   lpnNumber: string | null
   hasCase: boolean
+  caseNumber: number | null
   noUnitToReceiveQty: number
 }
 
@@ -177,12 +178,18 @@ export default function ProcessShipmentModal({ shipmentId, trackingNumber, onClo
                                 Receive
                               </button>
                             )}
-                            <button
-                              onClick={() => setCaseItem(item)}
-                              className="px-3 py-1 text-[11px] font-semibold text-white bg-amber-600 rounded hover:bg-amber-700"
-                            >
-                              Create Case
-                            </button>
+                            {item.hasCase ? (
+                              <span className="px-3 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded whitespace-nowrap">
+                                REMOVAL CASE #{item.caseNumber ?? '—'} Created
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => setCaseItem(item)}
+                                className="px-3 py-1 text-[11px] font-semibold text-white bg-amber-600 rounded hover:bg-amber-700"
+                              >
+                                Create Case
+                              </button>
+                            )}
                             {!done && item.hasCase && (
                               <button
                                 onClick={() => handleNoUnit(item)}
