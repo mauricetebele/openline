@@ -1,7 +1,8 @@
 'use client'
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
-import { Search, AlertCircle, X, Upload, Trash2, Save, Loader2, Download, FilePlus2, CheckCircle2, Archive, ArchiveRestore, Pencil } from 'lucide-react'
+import { Search, AlertCircle, X, Upload, Trash2, Save, Loader2, Download, FilePlus2, CheckCircle2, Archive, ArchiveRestore, Pencil, FileDown } from 'lucide-react'
+import { downloadImagesAsPdf } from '@/lib/removal-images-pdf'
 
 interface ImageAttachment {
   url: string
@@ -291,6 +292,10 @@ function RemovalCaseDetailModal({
   const [showCaseModal, setShowCaseModal] = useState(false)
   const [showResolveModal, setShowResolveModal] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  // Image selection → "Download PDF" (one image per page). Indices into rc.images;
+  // cleared whenever the image list changes so indices can't go stale.
+  const [selectedImages, setSelectedImages] = useState<Set<number>>(new Set())
+  const [generatingPdf, setGeneratingPdf] = useState(false)
 
   const fetchCase = useCallback(async () => {
     setLoading(true)
@@ -384,6 +389,7 @@ function RemovalCaseDetailModal({
       }
       const updated = await patchRes.json()
       setRc({ ...updated, images: Array.isArray(updated.images) ? updated.images : [] })
+      setSelectedImages(new Set())
       onUpdated()
     } catch (err) {
       console.error('Image upload error:', err)
@@ -409,10 +415,41 @@ function RemovalCaseDetailModal({
       }
       const updated = await res.json()
       setRc({ ...updated, images: Array.isArray(updated.images) ? updated.images : [] })
+      setSelectedImages(new Set())
       onUpdated()
     } catch (err) {
       console.error('Image delete error:', err)
       setError(err instanceof Error ? err.message : 'Delete failed')
+    }
+  }
+
+  const toggleImage = (idx: number) => {
+    setSelectedImages((prev) => {
+      const next = new Set(prev)
+      if (next.has(idx)) next.delete(idx)
+      else next.add(idx)
+      return next
+    })
+  }
+
+  const toggleAllImages = () => {
+    setSelectedImages((prev) =>
+      rc && prev.size < rc.images.length ? new Set(rc.images.map((_, i) => i)) : new Set(),
+    )
+  }
+
+  const handleDownloadPdf = async () => {
+    if (!rc || selectedImages.size === 0) return
+    setGeneratingPdf(true)
+    setError(null)
+    try {
+      const imgs = rc.images.filter((_, i) => selectedImages.has(i))
+      await downloadImagesAsPdf(imgs, `removal-case-${rc.caseNumber}-images.pdf`)
+    } catch (err) {
+      console.error('Image PDF error:', err)
+      setError(err instanceof Error ? err.message : 'Failed to generate PDF')
+    } finally {
+      setGeneratingPdf(false)
     }
   }
 
@@ -565,29 +602,57 @@ function RemovalCaseDetailModal({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Images</label>
-                  <button
-                    onClick={() => fileRef.current?.click()}
-                    disabled={uploading}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300 disabled:opacity-50"
-                  >
-                    {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
-                    Upload
-                  </button>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    onChange={handleUpload}
-                  />
+                  <div className="flex items-center gap-2">
+                    {rc.images.length > 0 && (
+                      <>
+                        <button
+                          onClick={toggleAllImages}
+                          className="text-xs font-medium text-amazon-blue hover:underline"
+                        >
+                          {selectedImages.size < rc.images.length ? 'Select all' : 'Clear'}
+                        </button>
+                        <button
+                          onClick={handleDownloadPdf}
+                          disabled={selectedImages.size === 0 || generatingPdf}
+                          title="Download selected images as a PDF (one per page)"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300 disabled:opacity-50"
+                        >
+                          {generatingPdf ? <Loader2 size={12} className="animate-spin" /> : <FileDown size={12} />}
+                          Download PDF{selectedImages.size > 0 ? ` (${selectedImages.size})` : ''}
+                        </button>
+                      </>
+                    )}
+                    <button
+                      onClick={() => fileRef.current?.click()}
+                      disabled={uploading}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300 disabled:opacity-50"
+                    >
+                      {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+                      Upload
+                    </button>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={handleUpload}
+                    />
+                  </div>
                 </div>
                 {rc.images.length === 0 ? (
                   <p className="text-xs text-gray-400">No images uploaded</p>
                 ) : (
                   <div className="grid grid-cols-3 gap-2">
                     {rc.images.map((img, i) => (
-                      <div key={i} className="relative group rounded-md overflow-hidden border dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
+                      <div key={i} className={`relative group rounded-md overflow-hidden border bg-gray-50 dark:bg-gray-800 ${selectedImages.has(i) ? 'border-amazon-blue ring-1 ring-amazon-blue' : 'dark:border-gray-700'}`}>
+                        <input
+                          type="checkbox"
+                          checked={selectedImages.has(i)}
+                          onChange={() => toggleImage(i)}
+                          title="Select for PDF"
+                          className="absolute top-1 left-1 z-10 h-4 w-4 rounded border-gray-300 text-amazon-blue focus:ring-amazon-blue cursor-pointer"
+                        />
                         <a href={img.url} target="_blank" rel="noopener noreferrer">
                           <img
                             src={img.url}
