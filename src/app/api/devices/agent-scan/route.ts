@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { enrichAppleScan, type RawAppleScan } from '@/lib/devices/apple-enrich'
+import { linkDiagnosticToInventory } from '@/lib/devices/link-diagnostic'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,6 +65,9 @@ export async function POST(req: NextRequest) {
         scannedByUserId: tokenRow.userId,
       },
     })
+    // Propagate battery health to the matching inventory unit + log a history
+    // record of the reading (best-effort; never breaks the scan).
+    await linkDiagnosticToInventory(diagnostic, tokenRow.userId)
     await prisma.deviceAgentToken.update({ where: { id: tokenRow.id }, data: { lastSeenAt: new Date() } }).catch(() => {})
     return NextResponse.json({ diagnostic })
   } catch (e) {

@@ -11,6 +11,7 @@ import { Prisma } from '@prisma/client'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { enrichAppleScan, type RawAppleScan } from '@/lib/devices/apple-enrich'
+import { linkDiagnosticToInventory } from '@/lib/devices/link-diagnostic'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,6 +44,10 @@ export async function POST(req: NextRequest) {
       scannedByUserId: user.dbId,
     },
   })
+
+  // Propagate battery health to the matching inventory unit + log a history
+  // record of the reading (best-effort; never breaks the scan).
+  await linkDiagnosticToInventory(diagnostic, user.dbId)
 
   return NextResponse.json({ diagnostic })
 }

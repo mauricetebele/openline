@@ -77,6 +77,7 @@ const EVENT_LABEL: Record<string, string> = {
   MANUAL_REMOVE:  'Manual Inventory Remove',
   REPAIR_SHIPPED: 'Shipped to Repair Vendor',
   REPAIR_RETURNED: 'Returned from Repair Vendor',
+  DIAGNOSTIC_SCAN: 'Diagnostics Check',
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
