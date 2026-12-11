@@ -1748,6 +1748,7 @@ enum SerialEventType {
   LEGACY_RMA_RECEIPT
   REPAIR_SHIPPED
   REPAIR_RETURNED
+  DIAGNOSTIC_SCAN
 }
 
 // ─── RMA (Return Merchandise Authorization) ───────────────────────────────────
