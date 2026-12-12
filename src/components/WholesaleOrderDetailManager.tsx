@@ -59,6 +59,7 @@ interface Order {
   invoiceNumber?: string; invoicedAt?: string
   shipCarrier?: string; shipTracking?: string; shippedAt?: string
   actualShippingCost?: number
+  wholesaleLabels?: { id: string; trackingNumber: string; shipmentId: string; serviceLabel?: string; createdAt: string }[]
 }
 
 export default function WholesaleOrderDetailManager({ id }: { id: string }) {
@@ -488,6 +489,22 @@ export default function WholesaleOrderDetailManager({ id }: { id: string }) {
                   )}
                 </div>
               </div>
+
+              {/* Multi-piece shipments: list every box's tracking number (master above is just the first). */}
+              {order.wholesaleLabels && order.wholesaleLabels.length > 1 && (
+                <div className="mt-4">
+                  <p className="text-xs text-gray-400 mb-1.5">All Tracking Numbers · {order.wholesaleLabels.length} pieces</p>
+                  <div className="flex flex-col gap-1">
+                    {order.wholesaleLabels.map((l, i) => (
+                      <div key={l.id} className="flex items-center gap-2 text-sm">
+                        <span className="inline-flex items-center justify-center min-w-[3.25rem] px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-600">Box {i + 1}</span>
+                        <span className="font-mono font-medium text-gray-700">{l.trackingNumber}</span>
+                        {l.serviceLabel && <span className="text-xs text-gray-400">{l.serviceLabel}</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Live tracking status */}
               {trackingStatus && (

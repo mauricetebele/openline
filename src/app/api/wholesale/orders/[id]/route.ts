@@ -50,7 +50,17 @@ export async function GET(
   })
 
   if (!order) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  return NextResponse.json(order)
+
+  // Per-piece tracking for multi-box shipments (ReturnLabel has only a scalar
+  // salesOrderId, no relation — so it's a separate query). SalesOrder.shipTracking
+  // holds just the master; this exposes every box's tracking number.
+  const wholesaleLabels = await prisma.returnLabel.findMany({
+    where: { salesOrderId: params.id, labelType: 'WHOLESALE', voided: false },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, trackingNumber: true, shipmentId: true, serviceLabel: true, createdAt: true },
+  })
+
+  return NextResponse.json({ ...order, wholesaleLabels })
 }
 
 export async function PUT(
