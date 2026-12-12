@@ -3027,7 +3027,9 @@ model ProcessReturnUnit {
   returnId     String
   return       ProcessReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
   serialNumber String
-  grade        String?        // cosmetic grade label (e.g. "A")
+  grade        String?        // processor's qualitative grade (A/B/C/D/Damaged)
+  functioning  String?        // processor's functional check: YES | NO | NA
+  issueNote    String?  @db.Text // free-text issue description when functioning = NO
   serialExists Boolean        @default(false) // snapshot at submit
   sku          String?        // snapshot SKU when the serial existed
   createdAt    DateTime       @default(now())
