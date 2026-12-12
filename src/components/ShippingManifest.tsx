@@ -119,8 +119,23 @@ function statusBadge(info: TrackingResult | undefined, loading: boolean) {
   )
 }
 
+// The manifest filters by Eastern (warehouse) calendar day, NOT UTC — otherwise
+// an afternoon EST shipment lands on the next UTC day and "Today" misses it.
+function easternToday(): string {
+  // en-CA formats as YYYY-MM-DD.
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date())
+}
+function ymdMinusDays(ymd: string, days: number): string {
+  // Noon UTC keeps whole-day stepping safe across DST; we only use the date part.
+  const d = new Date(ymd + 'T12:00:00Z')
+  d.setUTCDate(d.getUTCDate() - days)
+  return d.toISOString().slice(0, 10)
+}
+
 export default function ShippingManifest() {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = easternToday()
 
   const [startDate, setStartDate] = useState(today)
   const [endDate, setEndDate] = useState(today)
@@ -225,9 +240,7 @@ export default function ShippingManifest() {
   }, [rows])
 
   function setQuickRange(daysBack: number) {
-    const from = new Date()
-    from.setDate(from.getDate() - daysBack)
-    setStartDate(from.toISOString().slice(0, 10))
+    setStartDate(ymdMinusDays(today, daysBack))
     setEndDate(today)
   }
 
@@ -239,9 +252,7 @@ export default function ShippingManifest() {
   ]
 
   function isQuickActive(days: number) {
-    const from = new Date()
-    from.setDate(from.getDate() - days)
-    return startDate === from.toISOString().slice(0, 10) && endDate === today
+    return startDate === ymdMinusDays(today, days) && endDate === today
   }
 
   return (
