@@ -34,6 +34,16 @@ function resolveCarrier(rawCarrier: string | null, tracking: string | null): str
   return rawCarrier
 }
 
+/** UTC offset (e.g. "-05:00" EST / "-04:00" EDT) for a YYYY-MM-DD in Eastern time. */
+function easternOffset(ymd: string): string {
+  const d = new Date(`${ymd}T12:00:00Z`) // noon UTC — unambiguous for the date's offset
+  const name = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', timeZoneName: 'longOffset',
+  }).formatToParts(d).find(p => p.type === 'timeZoneName')?.value ?? 'GMT-05:00'
+  const m = name.match(/GMT([+-]\d{2}:\d{2})/)
+  return m ? m[1] : '-05:00'
+}
+
 export async function GET(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -46,8 +56,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'startDate and endDate are required' }, { status: 400 })
   }
 
-  const start = new Date(startDate + 'T00:00:00.000Z')
-  const end = new Date(endDate + 'T23:59:59.999Z')
+  // Filter dates are America/New_York (warehouse) calendar days, converted to the
+  // correct UTC instants — DST-aware, per-date — so an afternoon-EST shipment
+  // isn't pushed onto the next UTC day. (shippedAt/label.createdAt are UTC.)
+  const start = new Date(`${startDate}T00:00:00.000${easternOffset(startDate)}`)
+  const end = new Date(`${endDate}T23:59:59.999${easternOffset(endDate)}`)
 
   const [orders, wholesaleOrders, vendorLabels, fbaShipments, repairOrders] = await Promise.all([
     prisma.order.findMany({
