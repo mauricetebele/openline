@@ -1366,8 +1366,37 @@ function BackMarketSection() {
   const [updatedAt, setUpdatedAt]   = useState<string | null>(null)
   const [apiKey, setApiKey]         = useState('')
   const [saving, setSaving]         = useState(false)
+  const [testing, setTesting]       = useState(false)
+  const [testMsg, setTestMsg]       = useState<{ ok: boolean; text: string } | null>(null)
 
   useEffect(() => { fetchStatus() }, [])
+
+  async function test() {
+    setTesting(true); setTestMsg(null)
+    try {
+      const res = await fetch('/api/backmarket/credentials/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      })
+      const d = await res.json()
+      if (d.ok) {
+        const base = `Connected to Back Market — orders API reachable${typeof d.orders === 'number' ? ` (${d.orders} open order${d.orders === 1 ? '' : 's'} on page 1)` : ''}.`
+        setTestMsg({
+          ok: true,
+          text: d.listingsDisabled
+            ? `${base} Note: the stock/listings API is DISABLED for this account (Back Market 403) — quantity & price pushes won't work until re-enabled (partner-support@backmarket.com).`
+            : base,
+        })
+      } else {
+        setTestMsg({ ok: false, text: d.error ?? 'Connection failed' })
+      }
+    } catch (e) {
+      setTestMsg({ ok: false, text: e instanceof Error ? e.message : 'Connection failed' })
+    } finally {
+      setTesting(false)
+    }
+  }
 
   async function fetchStatus() {
     const res = await fetch('/api/backmarket/credentials')
@@ -1441,10 +1470,25 @@ function BackMarketSection() {
               required
             />
           </div>
-          <button type="submit" className="btn-primary" disabled={saving}>
-            <RefreshCw size={14} className={saving ? 'animate-spin' : ''} />
-            {saving ? 'Saving…' : configured ? 'Update Key' : 'Save Key'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button type="submit" className="btn-primary" disabled={saving}>
+              <RefreshCw size={14} className={saving ? 'animate-spin' : ''} />
+              {saving ? 'Saving…' : configured ? 'Update Key' : 'Save Key'}
+            </button>
+            <button
+              type="button"
+              onClick={test}
+              disabled={testing || (!configured && !apiKey.trim())}
+              className="h-9 px-4 rounded-md border border-gray-300 text-gray-700 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
+            >
+              {testing ? 'Testing…' : 'Test Connection'}
+            </button>
+          </div>
+          {testMsg && (
+            <div className={`text-xs rounded-md px-3 py-2 ${testMsg.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+              {testMsg.text}
+            </div>
+          )}
         </form>
       </div>
 
