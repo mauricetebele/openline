@@ -294,17 +294,31 @@ export async function getBmContext(mskus: MskuWithRelations[]) {
 
   const hasBM = mskus.some((m) => m.marketplace === 'backmarket')
   if (hasBM) {
-    const cred = await prisma.backMarketCredential.findFirst({ where: { isActive: true } })
-    if (cred) {
-      const apiKey = decrypt(cred.apiKeyEnc)
-      bmClient = new BackMarketClient(apiKey)
-      const bmListings = await bmClient.fetchAllPages<{ sku: string; listing_id?: number }>(
-        '/listings',
-      )
-      bmListingsCache = new Map()
-      for (const l of bmListings) {
-        if (l.sku && l.listing_id) bmListingsCache.set(l.sku, l.listing_id)
+    // Back Market must NEVER be able to break Amazon/other-channel syncing. If the
+    // BM listings fetch fails (e.g. a 403 "feature disabled for your account"),
+    // skip BM (its SKUs error individually in the push loop) and continue — rather
+    // than throwing out of here and aborting the entire push run.
+    try {
+      const cred = await prisma.backMarketCredential.findFirst({ where: { isActive: true } })
+      if (cred) {
+        const apiKey = decrypt(cred.apiKeyEnc)
+        const client = new BackMarketClient(apiKey)
+        const bmListings = await client.fetchAllPages<{ sku: string; listing_id?: number }>(
+          '/listings',
+        )
+        bmListingsCache = new Map()
+        for (const l of bmListings) {
+          if (l.sku && l.listing_id) bmListingsCache.set(l.sku, l.listing_id)
+        }
+        bmClient = client
       }
+    } catch (err) {
+      console.error(
+        '[push-qty] Back Market listings fetch failed — skipping BM, continuing with other channels:',
+        err instanceof Error ? err.message : err,
+      )
+      bmClient = null
+      bmListingsCache = null
     }
   }
 
