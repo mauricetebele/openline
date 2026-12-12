@@ -5873,7 +5873,7 @@ export default function UnshippedOrders() {
 
   const [search, setSearch]               = useState('')
   const [page, setPage]                   = useState(1)
-  const [pageSize, setPageSize]           = useState(50)
+  const [pageSize, setPageSize]           = useState(500)
   const [fetchKey, setFetchKey]           = useState(0)
   const [sortBy, setSortBy]               = useState('purchaseDate')
   const [sortDir, setSortDir]             = useState<'asc' | 'desc'>('desc')
