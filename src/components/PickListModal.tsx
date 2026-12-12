@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect, useMemo } from 'react'
-import { X, Printer, Loader2, MapPin } from 'lucide-react'
+import { X, Printer, Loader2, MapPin, Mail } from 'lucide-react'
+import { toast } from 'sonner'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -339,6 +340,25 @@ export default function PickListModal({ orderIds, showLocations, onClose }: Prop
     printViaIframe(html)
   }
 
+  const [emailing, setEmailing] = useState(false)
+  async function handleEmail() {
+    setEmailing(true)
+    try {
+      const res = await fetch('/api/orders/pick-list/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderIds, showLocations }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok || !d.ok) throw new Error(d.error ?? 'Failed to email pick list')
+      toast.success(`Pick list emailed to ${d.to}`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to email pick list')
+    } finally {
+      setEmailing(false)
+    }
+  }
+
   return (
     <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center overflow-y-auto py-8 px-4">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl">
@@ -365,6 +385,14 @@ export default function PickListModal({ orderIds, showLocations, onClose }: Prop
               className="flex items-center gap-2 bg-amazon-blue text-white text-sm font-medium px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-50"
             >
               <Printer size={14} /> Print / Save PDF
+            </button>
+            <button
+              onClick={handleEmail}
+              disabled={loading || !!error || emailing}
+              title="Email the pick list (PDF) to the warehouse address"
+              className="flex items-center gap-2 bg-gray-700 text-white text-sm font-medium px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-50"
+            >
+              {emailing ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />} {emailing ? 'Emailing…' : 'Email Pick List'}
             </button>
             <button onClick={onClose} className="p-2 rounded-lg hover:bg-gray-100 text-gray-500">
               <X size={16} />
