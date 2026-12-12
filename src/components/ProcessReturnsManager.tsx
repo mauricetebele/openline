@@ -13,10 +13,38 @@ const OUTCOMES = [
 ] as const
 const outcomeMeta = (v: string | null) => OUTCOMES.find(o => o.value === v)
 
+// Processor's qualitative return grade — free-form A/B/C/D/Damaged entered when a
+// serial validates. This is NOT the internal grade; the administrator sets the
+// real disposition grade once the return is received.
+const RETURN_GRADES = [
+  { value: 'A',       badge: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300',   sel: 'bg-green-600 border-green-600 text-white' },
+  { value: 'B',       badge: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300',           sel: 'bg-sky-600 border-sky-600 text-white' },
+  { value: 'C',       badge: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300',   sel: 'bg-amber-500 border-amber-500 text-white' },
+  { value: 'D',       badge: 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300', sel: 'bg-orange-600 border-orange-600 text-white' },
+  { value: 'Damaged', badge: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',           sel: 'bg-red-600 border-red-600 text-white' },
+] as const
+const gradeMeta = (v: string | null | undefined) => RETURN_GRADES.find(g => g.value === v)
+
+function ReturnGradeChip({ grade }: { grade: string | null | undefined }) {
+  const m = gradeMeta(grade)
+  if (!m) return null
+  return <span className={clsx('inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide', m.badge)}>{grade}</span>
+}
+
+// Processor's functional check (asked after a grade is chosen).
+const FUNCTIONING = [
+  { value: 'YES', label: 'Yes',            chip: 'Functioning',     badge: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300', sel: 'bg-green-600 border-green-600 text-white' },
+  { value: 'NO',  label: 'No',             chip: 'Not functioning', badge: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',         sel: 'bg-red-600 border-red-600 text-white' },
+  { value: 'NA',  label: 'Not Applicable', chip: 'Function N/A',     badge: 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300',        sel: 'bg-gray-500 border-gray-500 text-white' },
+] as const
+const functioningMeta = (v: string | null | undefined) => FUNCTIONING.find(f => f.value === v)
+
 interface Unit {
   id: string
   serialNumber: string
   grade: string | null
+  functioning: string | null // YES | NO | NA
+  issueNote: string | null
   serialExists: boolean
   sku: string | null
 }
@@ -43,7 +71,6 @@ interface ProcessReturn {
   // Serial-vs-order match for single-unit Amazon returns (server-computed).
   match?: { eligible: boolean; matched: boolean; orderId: string | null; internalOrderId: string | null }
 }
-interface Grade { id: string; grade: string }
 
 const CARRIERS = ['UPS', 'FedEx', 'USPS', 'DHL', 'OnTrac', 'Amazon']
 
@@ -57,22 +84,24 @@ interface FormUnit {
   key: string
   serial: string
   grade: string
+  functioning: '' | 'YES' | 'NO' | 'NA'
+  issueNote: string
   status: 'idle' | 'checking' | 'exists' | 'missing'
   sku: string | null
 }
 let unitKey = 0
-const blankUnit = (): FormUnit => ({ key: `u${++unitKey}`, serial: '', grade: '', status: 'idle', sku: null })
+const blankUnit = (): FormUnit => ({ key: `u${++unitKey}`, serial: '', grade: '', functioning: '', issueNote: '', status: 'idle', sku: null })
 
 // Reusable form for creating a new return OR resuming an unfinished ("Not Yet
 // Completed") draft. "Resume Later" saves the current partial state so the
 // processor can move on and continue it afterward; "Submit" finalizes it.
-function ReturnFormModal({ grades, existing, onClose, onSaved }: { grades: Grade[]; existing?: ProcessReturn | null; onClose: () => void; onSaved: () => void }) {
+function ReturnFormModal({ existing, onClose, onSaved }: { existing?: ProcessReturn | null; onClose: () => void; onSaved: () => void }) {
   const [trackingNumber, setTrackingNumber] = useState(existing?.trackingNumber ?? '')
   const [carrier, setCarrier] = useState(existing?.carrier ?? '')
   const [note, setNote] = useState(existing?.note ?? '')
   const [units, setUnits] = useState<FormUnit[]>(() =>
     existing && existing.units.length
-      ? existing.units.map(u => ({ key: `u${++unitKey}`, serial: u.serialNumber, grade: u.grade ?? '', status: (u.serialExists ? 'exists' : 'missing') as FormUnit['status'], sku: u.sku }))
+      ? existing.units.map(u => ({ key: `u${++unitKey}`, serial: u.serialNumber, grade: u.grade ?? '', functioning: (u.functioning ?? '') as FormUnit['functioning'], issueNote: u.issueNote ?? '', status: (u.serialExists ? 'exists' : 'missing') as FormUnit['status'], sku: u.sku }))
       : [blankUnit()])
   const [saving, setSaving] = useState<'submit' | 'resume' | null>(null)
   const debounceRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
@@ -81,7 +110,9 @@ function ReturnFormModal({ grades, existing, onClose, onSaved }: { grades: Grade
     setUnits(prev => prev.map(u => u.key === key ? { ...u, ...over } : u))
 
   function onSerialChange(key: string, val: string) {
-    patchUnit(key, { serial: val, status: val.trim() ? 'checking' : 'idle', sku: null })
+    // Reset grade + functional check when the serial changes — they only apply
+    // to the specific validated serial currently entered.
+    patchUnit(key, { serial: val, status: val.trim() ? 'checking' : 'idle', sku: null, grade: '', functioning: '', issueNote: '' })
     clearTimeout(debounceRef.current[key])
     if (!val.trim()) return
     debounceRef.current[key] = setTimeout(async () => {
@@ -110,7 +141,12 @@ function ReturnFormModal({ grades, existing, onClose, onSaved }: { grades: Grade
     try {
       const payload = {
         trackingNumber, carrier, note, completed: finalize,
-        units: units.filter(u => u.serial.trim()).map(u => ({ serialNumber: u.serial.trim(), grade: u.grade || null })),
+        units: units.filter(u => u.serial.trim()).map(u => ({
+          serialNumber: u.serial.trim(),
+          grade: u.grade || null,
+          functioning: u.functioning || null,
+          issueNote: u.functioning === 'NO' ? (u.issueNote.trim() || null) : null,
+        })),
       }
       const res = await fetch(existing ? `/api/process-returns/${existing.id}` : '/api/process-returns', {
         method: existing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
@@ -173,15 +209,49 @@ function ReturnFormModal({ grades, existing, onClose, onSaved }: { grades: Grade
                       {u.status === 'exists' && u.sku && <p className="text-[11px] text-green-600 dark:text-green-400 mt-0.5 font-mono">{u.sku}</p>}
                       {u.status === 'missing' && <p className="text-[11px] text-red-500 mt-0.5">Not in system — will still be staged</p>}
                     </div>
-                    <select value={u.grade} onChange={e => patchUnit(u.key, { grade: e.target.value })}
-                      className="w-24 text-xs border border-gray-300 dark:border-white/15 rounded-md px-1.5 py-1.5 bg-white dark:bg-gray-800 text-gray-900 dark:text-white shrink-0">
-                      <option value="">Grade…</option>
-                      {grades.map(g => <option key={g.id} value={g.grade}>{g.grade}</option>)}
-                    </select>
                     {units.length > 1 && (
                       <button onClick={() => setUnits(prev => prev.filter(x => x.key !== u.key))} className="text-gray-300 hover:text-red-500 shrink-0"><Trash2 size={14} /></button>
                     )}
                   </div>
+                  {/* Grade + functional check — only after the serial validates successfully */}
+                  {u.status === 'exists' && (
+                    <div className="mt-2 space-y-2 pl-7">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">How does the unit look?</span>
+                        {RETURN_GRADES.map(g => (
+                          <button key={g.value} type="button"
+                            onClick={() => patchUnit(u.key, { grade: u.grade === g.value ? '' : g.value })}
+                            className={clsx('px-2 py-1 rounded-md border text-[11px] font-bold transition-colors',
+                              u.grade === g.value ? g.sel : 'border-gray-300 dark:border-white/15 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10')}>
+                            {g.value}
+                          </button>
+                        ))}
+                      </div>
+                      {/* Functional check — only after a grade is chosen */}
+                      {u.grade && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Does the unit seem to be functioning normally?</span>
+                          {FUNCTIONING.map(f => (
+                            <button key={f.value} type="button"
+                              onClick={() => patchUnit(u.key, { functioning: u.functioning === f.value ? '' : f.value, issueNote: f.value === 'NO' ? u.issueNote : '' })}
+                              className={clsx('px-2 py-1 rounded-md border text-[11px] font-semibold transition-colors',
+                                u.functioning === f.value ? f.sel : 'border-gray-300 dark:border-white/15 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10')}>
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {/* Issue description — only when marked not functioning */}
+                      {u.functioning === 'NO' && (
+                        <div>
+                          <label className="block text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">What is wrong with the item?</label>
+                          <textarea value={u.issueNote} onChange={e => patchUnit(u.key, { issueNote: e.target.value })} rows={2}
+                            placeholder="Describe the issue…"
+                            className="w-full text-sm border-2 border-red-300 dark:border-red-700/60 rounded-md px-2.5 py-1.5 bg-white dark:bg-gray-800 text-gray-900 dark:text-white resize-none" />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -298,16 +368,25 @@ function DetailModal({ ret, onClose, onUpdated, onEdit }: { ret: ProcessReturn; 
               </button>
             </div>
             <div className="rounded-lg border border-gray-200 dark:border-white/10 divide-y divide-gray-100 dark:divide-white/5">
-              {ret.units.map((u, i) => (
-                <div key={u.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
-                  <span className="text-gray-400 w-4">{i + 1}</span>
-                  <span className="font-mono text-gray-800 dark:text-gray-200 flex-1">{u.serialNumber}</span>
-                  {u.serialExists
-                    ? <span className="inline-flex items-center gap-1 text-green-600 dark:text-green-400 font-mono">{u.sku ?? 'in system'}</span>
-                    : <span className="text-red-500">not in system</span>}
-                  <span className="text-gray-500 w-14 text-right">{u.grade ? `Gr ${u.grade}` : '—'}</span>
-                </div>
-              ))}
+              {ret.units.map((u, i) => {
+                const fm = functioningMeta(u.functioning)
+                return (
+                  <div key={u.id} className="px-3 py-1.5 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="text-gray-400 w-4">{i + 1}</span>
+                      <span className="font-mono text-gray-800 dark:text-gray-200 flex-1">{u.serialNumber}</span>
+                      {u.serialExists
+                        ? <span className="inline-flex items-center gap-1 text-green-600 dark:text-green-400 font-mono">{u.sku ?? 'in system'}</span>
+                        : <span className="text-red-500">not in system</span>}
+                      {fm && <span className={clsx('inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold', fm.badge)}>{fm.chip}</span>}
+                      {gradeMeta(u.grade) ? <ReturnGradeChip grade={u.grade} /> : <span className="text-gray-400">—</span>}
+                    </div>
+                    {u.functioning === 'NO' && u.issueNote && (
+                      <p className="mt-1 ml-6 text-[11px] text-red-600 dark:text-red-400"><span className="font-semibold">Issue:</span> {u.issueNote}</p>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           </div>
 
@@ -383,7 +462,6 @@ function DetailModal({ ret, onClose, onUpdated, onEdit }: { ret: ProcessReturn; 
 
 export default function ProcessReturnsManager() {
   const [returns, setReturns] = useState<ProcessReturn[]>([])
-  const [grades, setGrades] = useState<Grade[]>([])
   const [loading, setLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
   const [resume, setResume] = useState<ProcessReturn | null>(null)
@@ -470,7 +548,6 @@ export default function ProcessReturnsManager() {
   }, [])
 
   useEffect(() => { load() }, [load])
-  useEffect(() => { fetch('/api/grades').then(r => r.json()).then(d => setGrades(d.data ?? d ?? [])).catch(() => {}) }, [])
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -578,7 +655,11 @@ export default function ProcessReturnsManager() {
                     {r.units.length === 0 ? <span className="text-gray-300 dark:text-gray-600">—</span> : (
                       <div className="flex flex-col gap-0.5">
                         {r.units.map(u => (
-                          <span key={u.id} className="font-mono text-gray-700 dark:text-gray-300 whitespace-nowrap">{u.serialNumber}</span>
+                          <span key={u.id} className="flex items-center gap-1.5 whitespace-nowrap">
+                            <span className="font-mono text-gray-700 dark:text-gray-300">{u.serialNumber}</span>
+                            <ReturnGradeChip grade={u.grade} />
+                            {u.functioning === 'NO' && <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300">Not functioning</span>}
+                          </span>
                         ))}
                       </div>
                     )}
@@ -627,8 +708,8 @@ export default function ProcessReturnsManager() {
         )}
       </div>
 
-      {showCreate && <ReturnFormModal grades={grades} onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); load() }} />}
-      {resume && <ReturnFormModal grades={grades} existing={resume} onClose={() => setResume(null)} onSaved={() => { setResume(null); load() }} />}
+      {showCreate && <ReturnFormModal onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); load() }} />}
+      {resume && <ReturnFormModal existing={resume} onClose={() => setResume(null)} onSaved={() => { setResume(null); load() }} />}
       {detail && <DetailModal ret={detail} onClose={() => setDetail(null)} onEdit={(r) => { setDetail(null); setResume(r) }} onUpdated={(r) => { setDetail(r); setReturns(prev => prev.map(x => x.id === r.id ? r : x)) }} />}
     </div>
   )

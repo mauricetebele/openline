@@ -38,10 +38,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const rawUnits: unknown[] = Array.isArray(body?.units) ? body.units : []
     const units = rawUnits
       .map(u => {
-        const uu = u as { serialNumber?: unknown; grade?: unknown }
+        const uu = u as { serialNumber?: unknown; grade?: unknown; functioning?: unknown; issueNote?: unknown }
+        const functioning = uu.functioning === 'YES' || uu.functioning === 'NO' || uu.functioning === 'NA' ? uu.functioning : null
         return {
           serialNumber: String(uu.serialNumber ?? '').trim(),
           grade: uu.grade != null && String(uu.grade).trim() ? String(uu.grade).trim() : null,
+          functioning,
+          issueNote: functioning === 'NO' && typeof uu.issueNote === 'string' && uu.issueNote.trim() ? uu.issueNote.trim() : null,
         }
       })
       .filter(u => u.serialNumber)
@@ -79,6 +82,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
               return {
                 serialNumber: u.serialNumber,
                 grade: u.grade,
+                functioning: u.functioning,
+                issueNote: u.issueNote,
                 serialExists: hit,
                 sku: hit ? bySerial.get(u.serialNumber.toUpperCase()) ?? null : null,
               }
