@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { ClipboardCheck, MapPin, RefreshCcw, AlertCircle, X, Truck, Plus, Trash2, ExternalLink, Package, Mail, Pencil, Check } from 'lucide-react'
+import { ClipboardCheck, MapPin, RefreshCcw, AlertCircle, X, Truck, Plus, Trash2, ExternalLink, Mail, Pencil, Check } from 'lucide-react'
 import { generateInvoicePDF } from '@/lib/generate-wholesale-invoice'
 import EmailDocumentModal from '@/components/EmailDocumentModal'
 
@@ -69,10 +69,10 @@ export default function WholesaleOrderDetailManager({ id }: { id: string }) {
   const [transitioning, setTransitioning] = useState(false)
   const [showProcessModal, setShowProcessModal] = useState(false)
   const [showInvoiceModal, setShowInvoiceModal] = useState(false)
-  const [trackingStatus, setTrackingStatus] = useState<{
-    status: string | null; carrier: string; trackingUrl: string
+  const [trackingStatus, setTrackingStatus] = useState<Record<string, {
+    status: string | null; carrier: string; trackingNumber: string; trackingUrl: string
     deliveredAt: string | null; estimatedDelivery: string | null; error?: string
-  } | null>(null)
+  }>>({})
   const [trackingLoading, setTrackingLoading] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [emailModal, setEmailModal] = useState(false)
@@ -97,18 +97,30 @@ export default function WholesaleOrderDetailManager({ id }: { id: string }) {
 
   useEffect(() => { load() }, [load])
 
+  // Track ALL pieces: one lookup per tracking number (every box of a multi-piece
+  // shipment), falling back to the master tracking for single-piece orders.
   const fetchTracking = useCallback(async () => {
+    if (!order) return
+    const list = order.wholesaleLabels && order.wholesaleLabels.length
+      ? order.wholesaleLabels.map(l => l.trackingNumber)
+      : (order.shipTracking ? [order.shipTracking] : [])
+    if (!list.length) return
     setTrackingLoading(true)
     try {
-      const res = await fetch(`/api/wholesale/orders/${id}/tracking`)
-      const data = await res.json()
-      setTrackingStatus(data)
-    } catch {
-      toast.error('Failed to fetch tracking status')
+      const entries = await Promise.all(list.map(async (tn) => {
+        try {
+          const res = await fetch(`/api/wholesale/orders/${id}/tracking?tracking=${encodeURIComponent(tn)}`)
+          const data = await res.json()
+          return [tn, data] as const
+        } catch {
+          return [tn, { trackingNumber: tn, status: null, carrier: '', trackingUrl: '', deliveredAt: null, estimatedDelivery: null, error: 'Failed to fetch' }] as const
+        }
+      }))
+      setTrackingStatus(Object.fromEntries(entries))
     } finally {
       setTrackingLoading(false)
     }
-  }, [id])
+  }, [id, order])
 
   async function transition(newStatus: string) {
     setTransitioning(true)
@@ -420,7 +432,7 @@ export default function WholesaleOrderDetailManager({ id }: { id: string }) {
                     className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-xs font-medium hover:bg-blue-100 disabled:opacity-50 transition-colors"
                   >
                     <RefreshCcw size={11} className={trackingLoading ? 'animate-spin' : ''} />
-                    {trackingLoading ? 'Checking…' : 'Check Status'}
+                    {trackingLoading ? 'Checking…' : 'Track All'}
                   </button>
                 )}
               </div>
@@ -490,72 +502,46 @@ export default function WholesaleOrderDetailManager({ id }: { id: string }) {
                 </div>
               </div>
 
-              {/* Multi-piece shipments: list every box's tracking number (master above is just the first). */}
-              {order.wholesaleLabels && order.wholesaleLabels.length > 1 && (
-                <div className="mt-4">
-                  <p className="text-xs text-gray-400 mb-1.5">All Tracking Numbers · {order.wholesaleLabels.length} pieces</p>
-                  <div className="flex flex-col gap-1">
-                    {order.wholesaleLabels.map((l, i) => (
-                      <div key={l.id} className="flex items-center gap-2 text-sm">
-                        <span className="inline-flex items-center justify-center min-w-[3.25rem] px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-600">Box {i + 1}</span>
-                        <span className="font-mono font-medium text-gray-700">{l.trackingNumber}</span>
-                        {l.serviceLabel && <span className="text-xs text-gray-400">{l.serviceLabel}</span>}
-                      </div>
-                    ))}
+              {/* Per-piece tracking + live status (one row per box; master for single-piece). */}
+              {(() => {
+                const pieces = order.wholesaleLabels && order.wholesaleLabels.length
+                  ? order.wholesaleLabels.map(l => ({ tn: l.trackingNumber, label: l.serviceLabel }))
+                  : (order.shipTracking ? [{ tn: order.shipTracking, label: undefined as string | undefined }] : [])
+                if (pieces.length === 0) return null
+                const multi = pieces.length > 1
+                return (
+                  <div className="mt-4">
+                    <p className="text-xs text-gray-400 mb-1.5">{multi ? `All Tracking Numbers · ${pieces.length} pieces` : 'Tracking'}</p>
+                    <div className="rounded-lg border border-gray-100 divide-y divide-gray-50">
+                      {pieces.map((p, i) => {
+                        const st = trackingStatus[p.tn]
+                        return (
+                          <div key={p.tn} className="flex items-center gap-2 flex-wrap px-3 py-2 text-sm">
+                            {multi && <span className="inline-flex items-center justify-center min-w-[3.25rem] px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-600">Box {i + 1}</span>}
+                            <span className="font-mono font-medium text-gray-700">{p.tn}</span>
+                            {p.label && <span className="text-xs text-gray-400">{p.label}</span>}
+                            {st?.status && <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700">{st.status}</span>}
+                            {st?.deliveredAt && (
+                              <span className="text-xs font-medium text-green-700">Delivered {new Date(st.deliveredAt).toLocaleDateString()}</span>
+                            )}
+                            {!st?.deliveredAt && st?.estimatedDelivery && (
+                              <span className="text-xs text-gray-500">Est. {new Date(st.estimatedDelivery).toLocaleDateString()}</span>
+                            )}
+                            {st?.error && (
+                              <span className="inline-flex items-center gap-1 text-xs text-amber-600"><AlertCircle size={11} /> {st.error}</span>
+                            )}
+                            {st?.trackingUrl && (
+                              <a href={st.trackingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-xs text-blue-600 hover:text-blue-800 font-medium ml-auto">
+                                Track{st.carrier ? ` ${st.carrier}` : ''} <ExternalLink size={10} />
+                              </a>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
-
-              {/* Live tracking status */}
-              {trackingStatus && (
-                <div className="rounded-lg border border-blue-100 bg-blue-50/50 p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Package size={13} className="text-blue-600" />
-                      <span className="text-xs font-semibold text-blue-800 uppercase">Tracking Status</span>
-                    </div>
-                    {trackingStatus.trackingUrl && (
-                      <a
-                        href={trackingStatus.trackingUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 font-medium"
-                      >
-                        Track on {trackingStatus.carrier} <ExternalLink size={10} />
-                      </a>
-                    )}
-                  </div>
-                  {trackingStatus.status ? (
-                    <div className="grid grid-cols-3 gap-3">
-                      <div>
-                        <p className="text-xs text-blue-600/70">Status</p>
-                        <p className="font-semibold text-gray-900 text-sm">{trackingStatus.status}</p>
-                      </div>
-                      {trackingStatus.deliveredAt && (
-                        <div>
-                          <p className="text-xs text-blue-600/70">Delivered</p>
-                          <p className="font-medium text-green-700 text-sm">
-                            {new Date(trackingStatus.deliveredAt).toLocaleDateString()} {new Date(trackingStatus.deliveredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </p>
-                        </div>
-                      )}
-                      {!trackingStatus.deliveredAt && trackingStatus.estimatedDelivery && (
-                        <div>
-                          <p className="text-xs text-blue-600/70">Est. Delivery</p>
-                          <p className="font-medium text-gray-700 text-sm">
-                            {new Date(trackingStatus.estimatedDelivery).toLocaleDateString()}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  ) : trackingStatus.error ? (
-                    <div className="flex items-start gap-2">
-                      <AlertCircle size={13} className="text-amber-500 shrink-0 mt-0.5" />
-                      <p className="text-xs text-amber-700">{trackingStatus.error}</p>
-                    </div>
-                  ) : null}
-                </div>
-              )}
+                )
+              })()}
 
               {order.serialAssignments && order.serialAssignments.length > 0 && (
                 <div>
