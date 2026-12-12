@@ -28,6 +28,7 @@ export async function GET() {
       primaryColor: '#14284B',
       accentColor: '#007ACC',
       defaultPrinter: null,
+      warehouseEmail: null,
       noriAutoRefreshEnabled: false,
       noriAutoRefreshIntervalMin: 30,
       noriAutoRefreshLastRunAt: null,
@@ -42,7 +43,7 @@ export async function PUT(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await req.json()
-  const { storeName, logoBase64, phone, email, addressLine, city, state, zip, thankYouMsg, primaryColor, accentColor, defaultPrinter, noriAutoRefreshEnabled, noriAutoRefreshIntervalMin } = body
+  const { storeName, logoBase64, phone, email, addressLine, city, state, zip, thankYouMsg, primaryColor, accentColor, defaultPrinter, warehouseEmail, noriAutoRefreshEnabled, noriAutoRefreshIntervalMin } = body
 
   // Validate logo size
   if (logoBase64 && typeof logoBase64 === 'string' && logoBase64.length > MAX_LOGO_BYTES) {
@@ -73,6 +74,7 @@ export async function PUT(req: NextRequest) {
       primaryColor: primaryColor ?? '#14284B',
       accentColor: accentColor ?? '#007ACC',
       defaultPrinter: defaultPrinter ?? null,
+      warehouseEmail: warehouseEmail ?? null,
       ...(noriAutoRefreshEnabled !== undefined && { noriAutoRefreshEnabled: !!noriAutoRefreshEnabled }),
       ...(noriInterval !== undefined && { noriAutoRefreshIntervalMin: noriInterval }),
     },
@@ -89,6 +91,7 @@ export async function PUT(req: NextRequest) {
       ...(primaryColor !== undefined && { primaryColor }),
       ...(accentColor !== undefined && { accentColor }),
       ...(defaultPrinter !== undefined && { defaultPrinter }),
+      ...(warehouseEmail !== undefined && { warehouseEmail: warehouseEmail || null }),
       ...(noriAutoRefreshEnabled !== undefined && { noriAutoRefreshEnabled: !!noriAutoRefreshEnabled }),
       ...(noriInterval !== undefined && { noriAutoRefreshIntervalMin: noriInterval }),
     },

@@ -1516,6 +1516,7 @@ function StoreSettingsSection() {
   const [state, setState] = useState('')
   const [zip, setZip] = useState('')
   const [thankYouMsg, setThankYouMsg] = useState('Thank you for shopping with us!')
+  const [warehouseEmail, setWarehouseEmail] = useState('')
   const [primaryColor, setPrimaryColor] = useState('#14284B')
   const [accentColor, setAccentColor] = useState('#007ACC')
   const safeHex = (v: string, fb: string) => /^#[0-9A-Fa-f]{6}$/.test(v) ? v : fb
@@ -1539,6 +1540,7 @@ function StoreSettingsSection() {
         setState(data.state ?? '')
         setZip(data.zip ?? '')
         setThankYouMsg(data.thankYouMsg ?? '')
+        setWarehouseEmail(data.warehouseEmail ?? '')
         setPrimaryColor(data.primaryColor ?? '#14284B')
         setAccentColor(data.accentColor ?? '#007ACC')
         if (data.logoBase64) { setLogoPreview(data.logoBase64); setLogoBase64(data.logoBase64) }
@@ -1567,7 +1569,7 @@ function StoreSettingsSection() {
       const res = await fetch('/api/store-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ storeName, logoBase64, phone, email, addressLine, city, state, zip, thankYouMsg, primaryColor: safeHex(primaryColor, '#14284B'), accentColor: safeHex(accentColor, '#007ACC') }),
+        body: JSON.stringify({ storeName, logoBase64, phone, email, addressLine, city, state, zip, thankYouMsg, warehouseEmail, primaryColor: safeHex(primaryColor, '#14284B'), accentColor: safeHex(accentColor, '#007ACC') }),
       })
       if (!res.ok) throw new Error((await res.json()).error)
       toast.success('Store settings saved!')
@@ -1657,6 +1659,11 @@ function StoreSettingsSection() {
           <label className="label">Thank You Message</label>
           <input className="input" value={thankYouMsg} onChange={e => setThankYouMsg(e.target.value)} placeholder="Thank you for shopping with us!" />
           <p className="text-[10px] text-gray-400 mt-1">Appears at the bottom of invoices.</p>
+        </div>
+        <div>
+          <label className="label">Warehouse Email (Pick Lists)</label>
+          <input className="input" type="email" value={warehouseEmail} onChange={e => setWarehouseEmail(e.target.value)} placeholder="warehouse@openline.us" />
+          <p className="text-[10px] text-gray-400 mt-1">Recipient for emailed pick lists.</p>
         </div>
 
         {/* Invoice Color Theme */}
