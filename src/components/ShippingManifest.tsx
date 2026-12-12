@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Loader2, Search, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
@@ -143,6 +143,10 @@ export default function ShippingManifest() {
   const [loading, setLoading] = useState(false)
   const [trackingMap, setTrackingMap] = useState<Record<string, TrackingResult>>({})
   const [trackingLoading, setTrackingLoading] = useState<Set<string>>(new Set())
+  // Mirror of trackingMap read inside the tracking effect without making it a
+  // dependency (which would retrigger the pull every time a result comes back).
+  const trackingMapRef = useRef(trackingMap)
+  trackingMapRef.current = trackingMap
 
   // Filters
   const [channelFilter, setChannelFilter] = useState<'all' | 'marketplace' | 'wholesale' | 'vendorRMA' | 'fba' | 'repair' | 'accessorial'>('all')
@@ -167,6 +171,34 @@ export default function ShippingManifest() {
     }
     return true
   })
+
+  // Trackable (UPS/FedEx) numbers for the CURRENTLY-FILTERED shipments — the only
+  // ones we pull live tracking for. Excludes the notScannedOnly filter (it depends
+  // on tracking results) and pagination, so narrowing channel/carrier/marketplace/
+  // search shrinks the pull. Memoized so results arriving don't retrigger it.
+  const trackTargets = useMemo(() => {
+    const nums = rows.filter((r) => {
+      if (channelFilter !== 'all' && r.source !== channelFilter) return false
+      if (carrierFilter && (r.carrierNorm || '') !== carrierFilter) return false
+      if (marketplaceFilter) {
+        if (r.source === 'wholesale') return marketplaceFilter === 'wholesale'
+        if ((r.orderSource || 'amazon') !== marketplaceFilter) return false
+      }
+      if (q) {
+        const hay = [r.orderRef, r.customerName, r.trackingNumber, r.carrier, r.amazonOrderId, r.olmNumber]
+          .filter(Boolean).join(' ').toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+      .map((r) => r.trackingNumber)
+      .filter((tn): tn is string => {
+        if (!tn) return false
+        const c = detectCarrier(tn)
+        return c === 'UPS' || c === 'FEDEX'
+      })
+    return Array.from(new Set(nums))
+  }, [rows, channelFilter, carrierFilter, marketplaceFilter, q])
 
   // Pagination
   const [page, setPage] = useState(0)
@@ -194,41 +226,40 @@ export default function ShippingManifest() {
   // Fetch on mount (today's orders)
   useEffect(() => { fetchOrders() }, [fetchOrders])
 
-  // After rows load, batch-fetch UPS + FedEx tracking
+  // Batch-fetch UPS + FedEx tracking for ONLY the currently-filtered shipments,
+  // and only for numbers not already fetched — so narrowing the filter (or a
+  // narrow date range) keeps the pull small instead of hitting every shipment.
   useEffect(() => {
-    if (rows.length === 0) return
+    if (trackTargets.length === 0) return
+    const cached = trackingMapRef.current
+    const toFetch = trackTargets.filter((tn) => !(tn in cached))
+    if (toFetch.length === 0) return
 
-    const trackable = rows
-      .map((r) => r.trackingNumber)
-      .filter((tn): tn is string => {
-        if (!tn) return false
-        const c = detectCarrier(tn)
-        return c === 'UPS' || c === 'FEDEX'
-      })
-
-    const unique = Array.from(new Set(trackable))
-    if (unique.length === 0) return
-
-    // Process in batches of 20
     const batches: string[][] = []
-    for (let i = 0; i < unique.length; i += 20) {
-      batches.push(unique.slice(i, i + 20))
+    for (let i = 0; i < toFetch.length; i += 20) {
+      batches.push(toFetch.slice(i, i + 20))
     }
 
-    setTrackingLoading(new Set(unique))
+    setTrackingLoading((prev) => {
+      const next = new Set(prev)
+      toFetch.forEach((tn) => next.add(tn))
+      return next
+    })
 
-    // Process batches sequentially to avoid overwhelming UPS API
+    let cancelled = false
     ;(async () => {
       for (const batch of batches) {
+        if (cancelled) return
         try {
           const res = await fetch('/api/ups/batch-track', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ trackingNumbers: batch }),
           })
-          if (!res.ok) continue
-          const data: { results: Record<string, TrackingResult> } = await res.json()
-          setTrackingMap((prev) => ({ ...prev, ...data.results }))
+          if (res.ok) {
+            const data: { results: Record<string, TrackingResult> } = await res.json()
+            if (!cancelled) setTrackingMap((prev) => ({ ...prev, ...data.results }))
+          }
         } catch { /* ignore */ }
         setTrackingLoading((prev) => {
           const next = new Set(prev)
@@ -237,7 +268,9 @@ export default function ShippingManifest() {
         })
       }
     })()
-  }, [rows])
+
+    return () => { cancelled = true }
+  }, [trackTargets])
 
   function setQuickRange(daysBack: number) {
     setStartDate(ymdMinusDays(today, daysBack))
