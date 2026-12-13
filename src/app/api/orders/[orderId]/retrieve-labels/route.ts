@@ -22,7 +22,7 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: { orderId: string } },
 ) {
   const user = await getAuthUser()
@@ -52,6 +52,11 @@ export async function POST(
 
   // Notify grokbot if a webhook is configured. The uploader POSTs labels back to
   // /api/orders/[orderId]/upload-label as it retrieves them.
+  // Absolute URL grokbot can POST labels to (prefer configured app URL, else
+  // derive from the incoming request origin).
+  const base = (process.env.APP_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).replace(/\/$/, '')
+  const uploadUrl = `${base}/api/orders/${order.id}/upload-label`
+
   const webhook = process.env.GROKBOT_LABEL_WEBHOOK_URL
   let dispatched = false
   if (webhook) {
@@ -67,7 +72,7 @@ export async function POST(
           amazonOrderId: order.amazonOrderId,
           accountId: order.accountId,
           totalQty,
-          uploadUrl: `/api/orders/${order.id}/upload-label`,
+          uploadUrl,
         }),
       })
       dispatched = res.ok

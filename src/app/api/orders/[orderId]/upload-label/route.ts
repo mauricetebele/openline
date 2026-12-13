@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { reformatPdfTo4x6, mergeLabelPdfs } from '@/lib/labels/reformat-4x6'
+import { timingSafeEqual } from 'crypto'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -26,12 +27,28 @@ export const runtime = 'nodejs'
 const totalQtyOf = (items: { quantityOrdered: number }[]) =>
   items.reduce((s, i) => s + (i.quantityOrdered ?? 0), 0)
 
+/** True if the request carries the grokbot service token (constant-time). */
+function hasServiceToken(req: NextRequest): boolean {
+  const expected = process.env.GROKBOT_API_TOKEN
+  if (!expected) return false
+  const header = req.headers.get('authorization') ?? ''
+  const token = header.startsWith('Bearer ') ? header.slice(7) : ''
+  if (!token) return false
+  const a = Buffer.from(token), b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/** Authorize via logged-in session OR the grokbot service token. */
+async function authorize(req: NextRequest): Promise<boolean> {
+  if (hasServiceToken(req)) return true
+  return !!(await getAuthUser())
+}
+
 export async function POST(
   req: NextRequest,
   { params }: { params: { orderId: string } },
 ) {
-  const user = await getAuthUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!(await authorize(req))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const order = await prisma.order.findUnique({
     where: { id: params.orderId },
@@ -110,11 +127,10 @@ export async function POST(
 }
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: { orderId: string } },
 ) {
-  const user = await getAuthUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!(await authorize(req))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const order = await prisma.order.findUnique({
     where: { id: params.orderId },
