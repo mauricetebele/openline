@@ -5,7 +5,7 @@ import {
   Download, Link2, CheckCircle2, Truck, Settings, FlaskConical, ClipboardCheck,
   MapPin, Printer, RotateCcw, Hash, XCircle, ExternalLink, Phone, FileText, Eye,
   AlertTriangle, Pencil, Tag, History, ChevronDown, ChevronUp, Ban, ShieldCheck, ScanLine, Clock, GripVertical,
-  Loader2, Scale, Leaf, Plus,
+  Loader2, Scale, Leaf, Plus, Upload, Trash2,
 } from 'lucide-react'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { clsx } from 'clsx'
@@ -6044,6 +6044,197 @@ function trackingStatusBadge(info: TrackingResult | undefined, loading: boolean)
   )
 }
 
+// ─── UploadLabelsModal ────────────────────────────────────────────────────────
+// Upload manually-purchased shipping labels (e.g. Amazon "Buy Shipping") for an
+// unshipped order. Each uploaded PDF = 1 label; the server reformats it to 4×6.
+// When uploads reach the order's total qty, the order auto-advances to Awaiting
+// Verification, where the warehouse prints them. Also hosts the grokbot
+// "Retrieve from Amazon" trigger, which shows a live "(X of N uploaded)" spinner.
+
+interface UploadProgress { totalQty: number; uploaded: number; finalized: boolean; uploads: { id: string; sequence: number; trackingNumber: string | null; createdAt: string }[] }
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
+    r.onerror = () => reject(new Error('Could not read file'))
+    r.readAsDataURL(file)
+  })
+}
+
+function UploadLabelsModal({ order, onClose, onFinalized }: { order: Order; onClose: () => void; onFinalized: () => void }) {
+  const [prog, setProg] = useState<UploadProgress | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [retrieving, setRetrieving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const totalQty = prog?.totalQty ?? order.items.reduce((s, i) => s + i.quantityOrdered, 0)
+  const uploaded = prog?.uploaded ?? 0
+
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/orders/${order.id}/upload-label`)
+      if (r.ok) setProg(await r.json())
+    } catch { /* ignore */ }
+  }, [order.id])
+
+  useEffect(() => { load() }, [load])
+
+  async function uploadOne(file: File): Promise<{ finalized: boolean } | null> {
+    const labelData = await fileToBase64(file)
+    const r = await fetch(`/api/orders/${order.id}/upload-label`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ labelData }),
+    })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) { throw new Error(d.error ?? 'Upload failed') }
+    return d
+  }
+
+  async function handleFiles(files: FileList | null) {
+    if (!files || files.length === 0) return
+    setBusy(true); setErr(null)
+    let finalized = false
+    try {
+      for (const file of Array.from(files)) {
+        if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+          throw new Error(`${file.name} is not a PDF`)
+        }
+        const res = await uploadOne(file)
+        if (res?.finalized) finalized = true
+        await load()
+      }
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Upload failed') }
+    finally {
+      setBusy(false)
+      if (fileRef.current) fileRef.current.value = ''
+      if (finalized) { toast.success('All labels uploaded — order moved to Awaiting Verification'); onFinalized() }
+    }
+  }
+
+  // Grokbot trigger: ask the bot to retrieve the labels from Amazon and upload
+  // them, then poll progress so the button shows a live "(X of N uploaded)".
+  async function triggerRetrieve() {
+    setRetrieving(true); setErr(null)
+    try {
+      const r = await fetch(`/api/orders/${order.id}/retrieve-labels`, { method: 'POST' })
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error ?? 'Could not start retrieval') }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not start retrieval')
+      setRetrieving(false)
+      return
+    }
+    // Poll until all labels have landed (or 3 min timeout).
+    const started = Date.now()
+    const poll = async () => {
+      await load()
+      const r = await fetch(`/api/orders/${order.id}/upload-label`)
+      if (r.ok) {
+        const d: UploadProgress = await r.json()
+        setProg(d)
+        if (d.finalized || d.uploaded >= d.totalQty) {
+          setRetrieving(false)
+          toast.success('Labels retrieved — order moved to Awaiting Verification')
+          onFinalized()
+          return
+        }
+      }
+      if (Date.now() - started > 180_000) { setRetrieving(false); setErr('Retrieval timed out — try again or upload manually.'); return }
+      setTimeout(poll, 2500)
+    }
+    setTimeout(poll, 2500)
+  }
+
+  async function removeUpload(id: string) {
+    setBusy(true)
+    try {
+      await fetch(`/api/orders/${order.id}/upload-label?uploadId=${encodeURIComponent(id)}`, { method: 'DELETE' })
+      await load()
+    } catch { /* ignore */ } finally { setBusy(false) }
+  }
+
+  const complete = uploaded >= totalQty && totalQty > 0
+  const statusText = `${uploaded} of ${totalQty} label${totalQty === 1 ? '' : 's'} uploaded`
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-md flex flex-col max-h-[90vh]" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-5 py-3 border-b shrink-0">
+          <div>
+            <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-2"><Upload size={15} className="text-indigo-600" /> Upload Shipping Labels</h3>
+            <p className="text-xs text-gray-500 font-mono mt-0.5">{order.amazonOrderId}</p>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={15} /></button>
+        </div>
+
+        <div className="px-5 py-4 space-y-4 overflow-y-auto">
+          {/* Progress */}
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="font-medium text-gray-600">{statusText}</span>
+              {complete && <span className="inline-flex items-center gap-1 text-green-700 font-semibold"><CheckCircle2 size={12} /> Complete</span>}
+            </div>
+            <div className="h-2 rounded-full bg-gray-200 overflow-hidden">
+              <div className={clsx('h-full rounded-full transition-all', complete ? 'bg-emerald-500' : 'bg-indigo-500')}
+                style={{ width: `${totalQty > 0 ? Math.min(100, (uploaded / totalQty) * 100) : 0}%` }} />
+            </div>
+            <p className="text-[11px] text-gray-400 mt-1.5">Each PDF is one label and is auto-reformatted to 4×6. When all {totalQty} are in, the order moves to Awaiting Verification to print.</p>
+          </div>
+
+          {err && <div className="flex items-start gap-2 p-2.5 rounded bg-red-50 border border-red-200 text-red-700 text-xs"><AlertCircle size={12} className="shrink-0 mt-0.5" />{err}</div>}
+
+          {!complete && (
+            <>
+              {/* Grokbot retrieve trigger */}
+              <button onClick={triggerRetrieve} disabled={retrieving || busy}
+                className="w-full h-10 rounded-lg bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-2 hover:bg-indigo-700 disabled:opacity-60">
+                {retrieving
+                  ? <><RefreshCcw size={13} className="animate-spin" /> Retrieving… ({statusText})</>
+                  : <><Download size={13} /> Retrieve labels from Amazon</>}
+              </button>
+
+              {/* Manual upload */}
+              <div>
+                <input ref={fileRef} type="file" accept="application/pdf" multiple hidden
+                  onChange={e => handleFiles(e.target.files)} />
+                <button onClick={() => fileRef.current?.click()} disabled={busy || retrieving}
+                  className="w-full h-10 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 text-xs font-medium flex items-center justify-center gap-2 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-60">
+                  {busy ? <><RefreshCcw size={13} className="animate-spin" /> Uploading…</> : <><Upload size={13} /> Upload label PDF(s) manually</>}
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* Uploaded list */}
+          {prog && prog.uploads.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Uploaded labels</p>
+              {prog.uploads.map(u => (
+                <div key={u.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-gray-100 bg-white text-xs">
+                  <FileText size={13} className="text-indigo-500 shrink-0" />
+                  <span className="text-gray-700">Label {u.sequence}</span>
+                  {u.trackingNumber && <span className="font-mono text-gray-400 truncate">{u.trackingNumber}</span>}
+                  {!complete && (
+                    <button onClick={() => removeUpload(u.id)} disabled={busy} title="Remove"
+                      className="ml-auto text-gray-300 hover:text-red-500 disabled:opacity-40"><Trash2 size={12} /></button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t shrink-0 flex justify-end">
+          <button onClick={onClose} className="px-3 py-1.5 text-xs text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50">
+            {complete ? 'Done' : 'Close'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function UnshippedOrders() {
@@ -6102,6 +6293,7 @@ export default function UnshippedOrders() {
   const [labelOrder, setLabelOrder]       = useState<Order | null>(null)
   const [processOrder, setProcessOrder]   = useState<Order | null>(null)
   const [verifyOrder, setVerifyOrder]     = useState<Order | null>(null)
+  const [uploadLabelsOrder, setUploadLabelsOrder] = useState<Order | null>(null)
 
   // Unprocess / cancel / reinstate state
   const [unprocessingId, setUnprocessingId]       = useState<string | null>(null)
@@ -7639,6 +7831,7 @@ export default function UnshippedOrders() {
         />
       )}
       {verifyOrder  && <VerifyOrderModal  order={verifyOrder}  onClose={() => setVerifyOrder(null)}  onVerified={() => { setVerifyOrder(null); setFetchKey(k => k + 1) }} />}
+      {uploadLabelsOrder && <UploadLabelsModal order={uploadLabelsOrder} onClose={() => setUploadLabelsOrder(null)} onFinalized={() => { setUploadLabelsOrder(null); setFetchKey(k => k + 1) }} />}
       {shipByItemData && (
         <ShipByItemModal
           order={shipByItemData.order}
@@ -9039,6 +9232,12 @@ export default function UnshippedOrders() {
                               </>
                             )
                           })()}
+                          {/* Upload manually-purchased (Buy Shipping) labels → reformat to 4×6 */}
+                          <button onClick={() => setUploadLabelsOrder(order)}
+                            title="Upload shipping labels (e.g. bought via Amazon Buy Shipping)"
+                            className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
+                            <Upload size={10} /> Labels
+                          </button>
                           <button onClick={() => handleUnprocess(order)} disabled={isUnprocessing} title="Unprocess — release inventory reservation"
                             className="inline-flex items-center justify-center h-6 w-6 rounded text-[10px] text-gray-400 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40 transition-colors">
                             {isUnprocessing ? <RefreshCcw size={10} className="animate-spin" /> : <RotateCcw size={10} />}

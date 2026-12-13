@@ -18,7 +18,7 @@ const nextConfig = {
   experimental: {
     // @anthropic-ai/sdk: Next 14.1's server bundling mangles a regex in the SDK
     // ("Range out of order in character class") — load it from node_modules instead.
-    serverComponentsExternalPackages: ['@prisma/client', 'firebase-admin', 'xlsx', '@anthropic-ai/sdk'],
+    serverComponentsExternalPackages: ['@prisma/client', 'firebase-admin', 'xlsx', '@anthropic-ai/sdk', 'pdfjs-dist'],
   },
   webpack: (config) => {
     const path = require('path')
