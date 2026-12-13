@@ -54,7 +54,7 @@ function playTone(success: boolean) {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type ActiveTab = 'pending' | 'unshipped' | 'awaiting' | 'shipped' | 'cancelled'
+type ActiveTab = 'pending' | 'unshipped' | 'awaiting' | 'shipped' | 'cancelled' | 'batches'
 
 interface OrderItem {
   id: string; orderItemId: string; asin: string | null; sellerSku: string | null
@@ -5473,6 +5473,197 @@ const ITEM_STATUS_CONFIG: Record<string, { label: string; bg: string; text: stri
   FAILED:    { label: 'Error',      bg: 'bg-red-50',    text: 'text-red-700', icon: 'x' },
 }
 
+// ─── ShippingBatchesView ─────────────────────────────────────────────────────
+// Live "Shipping Batches" tab: lists label batches with real-time progress.
+// Actively-processing batches (PENDING/RUNNING) are pinned to the top with a
+// progress bar and per-order status; completed/failed batches follow as history.
+
+interface BatchListEntry {
+  id: string
+  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'
+  isTest: boolean
+  totalOrders: number
+  completed: number
+  failed: number
+  createdAt: string
+  completedAt: string | null
+  items: { id: string; orderId: string; status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'; error: string | null; order: { amazonOrderId: string; olmNumber: number | null } }[]
+}
+
+const BATCH_STATUS_PILL: Record<BatchListEntry['status'], { label: string; cls: string }> = {
+  PENDING:   { label: 'Queued',     cls: 'bg-gray-100 text-gray-600' },
+  RUNNING:   { label: 'Processing', cls: 'bg-indigo-100 text-indigo-700' },
+  COMPLETED: { label: 'Completed',  cls: 'bg-emerald-100 text-emerald-700' },
+  FAILED:    { label: 'Failed',     cls: 'bg-red-100 text-red-700' },
+}
+
+function fmtBatchTime(iso: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  return isNaN(d.getTime()) ? '—' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+function BatchCard({ b, expanded, onToggle, onResume, resuming }: {
+  b: BatchListEntry; expanded: boolean; onToggle: () => void; onResume: () => void; resuming: boolean
+}) {
+  const isActive = b.status === 'PENDING' || b.status === 'RUNNING'
+  const done = b.completed + b.failed
+  const pill = BATCH_STATUS_PILL[b.status]
+  return (
+    <div className={clsx('rounded-lg border bg-white', isActive ? 'border-indigo-200 shadow-sm' : 'border-gray-200')}>
+      <div className="flex items-center gap-2 px-3 py-2">
+        {b.status === 'RUNNING' ? <RefreshCcw size={14} className="animate-spin text-indigo-500 shrink-0" />
+          : b.status === 'COMPLETED' ? <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
+          : b.status === 'FAILED' ? <XCircle size={14} className="text-red-500 shrink-0" />
+          : <Clock size={14} className="text-gray-400 shrink-0" />}
+        <span className={clsx('text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full', pill.cls)}>{pill.label}</span>
+        {b.isTest && <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-600"><FlaskConical size={10} /> Test</span>}
+        <span className="text-[11px] text-gray-500">{fmtBatchTime(b.createdAt)}</span>
+        <span className="ml-auto text-xs font-semibold tabular-nums text-gray-700">
+          {done}/{b.totalOrders}
+          {b.failed > 0 && <span className="text-red-600"> · {b.failed} failed</span>}
+        </span>
+        <button onClick={onToggle} className="p-0.5 text-gray-400 hover:text-gray-700">
+          {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+        </button>
+      </div>
+      <div className="px-3 pb-2">
+        <BatchProgressBar items={b.items as unknown as LabelBatchItemStatus[]} completed={b.completed} failed={b.failed} total={b.totalOrders} />
+      </div>
+      {isActive && (
+        <div className="px-3 pb-2 flex items-center gap-2">
+          <button onClick={onResume} disabled={resuming}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-50">
+            <RefreshCcw size={11} className={clsx(resuming && 'animate-spin')} /> {resuming ? 'Resuming…' : 'Resume / unstick'}
+          </button>
+          <span className="text-[10px] text-gray-400">Batches continue automatically; use this only if one looks stalled.</span>
+        </div>
+      )}
+      {!isActive && b.status === 'COMPLETED' && (
+        <div className="px-3 pb-2">
+          <a href={`/api/orders/label-batch/${b.id}/labels`} target="_blank" rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:text-emerald-900">
+            <Printer size={11} /> Download labels PDF
+          </a>
+        </div>
+      )}
+      {expanded && (
+        <div className="border-t border-gray-100 max-h-72 overflow-y-auto divide-y divide-gray-50">
+          {b.items.map(it => {
+            const cfg = ITEM_STATUS_CONFIG[it.status]
+            return (
+              <div key={it.id} className="flex items-center gap-2 px-3 py-1.5 text-[11px]">
+                <span className="shrink-0">
+                  {cfg?.icon === 'spin' ? <Loader2 size={12} className="animate-spin text-blue-500" />
+                    : cfg?.icon === 'check' ? <CheckCircle2 size={12} className="text-green-500" />
+                    : cfg?.icon === 'x' ? <XCircle size={12} className="text-red-500" />
+                    : <Clock size={12} className="text-gray-300" />}
+                </span>
+                <span className="font-mono text-gray-600 shrink-0">{it.order.olmNumber ? `OLM-${it.order.olmNumber}` : it.order.amazonOrderId}</span>
+                <span className={clsx('ml-auto shrink-0 font-medium', cfg?.text ?? 'text-gray-500')}>{cfg?.label ?? it.status}</span>
+                {it.error && <span className="text-red-500 truncate max-w-[40%]" title={it.error}>{it.error}</span>}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ShippingBatchesView({ onActiveCount }: { onActiveCount: (n: number) => void }) {
+  const [batches, setBatches] = useState<BatchListEntry[]>([])
+  const [loading, setLoading] = useState(true)
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [resuming, setResuming] = useState<string | null>(null)
+
+  const load = useCallback(() => {
+    fetch('/api/orders/label-batch')
+      .then(r => (r.ok ? r.json() : []))
+      .then((data: BatchListEntry[]) => {
+        const list = Array.isArray(data) ? data : []
+        setBatches(list)
+        onActiveCount(list.filter(b => b.status === 'PENDING' || b.status === 'RUNNING').length)
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }, [onActiveCount])
+
+  useEffect(() => {
+    load()
+    const id = setInterval(load, 3000)
+    return () => clearInterval(id)
+  }, [load])
+
+  const resume = async (batchId: string) => {
+    setResuming(batchId)
+    try {
+      await fetch('/api/orders/label-batch/continue', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ batchId }),
+      })
+    } catch { /* best-effort */ } finally {
+      load()
+      setTimeout(() => setResuming(null), 1500)
+    }
+  }
+
+  const toggle = (id: string) => setExpanded(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  })
+
+  const active = batches.filter(b => b.status === 'PENDING' || b.status === 'RUNNING')
+  const recent = batches.filter(b => b.status === 'COMPLETED' || b.status === 'FAILED').slice(0, 30)
+
+  return (
+    <div className="flex-1 overflow-auto bg-gray-50 px-4 py-4">
+      {loading && batches.length === 0 ? (
+        <div className="flex items-center justify-center gap-2 text-sm text-gray-500 py-16">
+          <Loader2 size={16} className="animate-spin" /> Loading shipping batches…
+        </div>
+      ) : batches.length === 0 ? (
+        <div className="text-center py-16">
+          <Tag size={28} className="mx-auto text-gray-300 mb-2" />
+          <p className="text-sm font-medium text-gray-600">No shipping batches yet.</p>
+          <p className="text-xs text-gray-400 mt-0.5">Label batches you run from the Unshipped tab will appear here with live progress.</p>
+        </div>
+      ) : (
+        <div className="max-w-3xl mx-auto space-y-4">
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">Active</h3>
+              {active.length > 0 && <span className="text-[10px] font-semibold text-indigo-600">{active.length} processing</span>}
+            </div>
+            {active.length === 0 ? (
+              <p className="text-xs text-gray-400 italic">No batches currently processing.</p>
+            ) : (
+              <div className="space-y-2">
+                {active.map(b => (
+                  <BatchCard key={b.id} b={b} expanded={expanded.has(b.id)} onToggle={() => toggle(b.id)}
+                    onResume={() => resume(b.id)} resuming={resuming === b.id} />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {recent.length > 0 && (
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">Recent</h3>
+              <div className="space-y-2">
+                {recent.map(b => (
+                  <BatchCard key={b.id} b={b} expanded={expanded.has(b.id)} onToggle={() => toggle(b.id)}
+                    onResume={() => resume(b.id)} resuming={resuming === b.id} />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── LabelBatchModal ─────────────────────────────────────────────────────────
 
 interface LabelBatchModalProps {
@@ -5782,6 +5973,7 @@ const TAB_LABELS: Record<ActiveTab, string> = {
   unshipped: 'Unshipped Orders',
   awaiting:  'Awaiting Verification',
   shipped:   'Shipped Orders',
+  batches:   'Shipping Batches',
   cancelled: 'Cancelled Orders',
 }
 
@@ -5790,6 +5982,7 @@ const EMPTY_MESSAGES: Record<ActiveTab, { title: string; sub: string }> = {
   unshipped: { title: 'No unshipped orders.',             sub: 'Process pending orders to reserve inventory and move them here.' },
   awaiting:  { title: 'No orders awaiting verification.', sub: 'Orders move here after a shipping label is purchased.' },
   shipped:   { title: 'No shipped orders found.',         sub: 'Orders move here after serialization and verification.' },
+  batches:   { title: 'No shipping batches.',             sub: 'Label batches you run will appear here with live progress.' },
   cancelled: { title: 'No cancelled orders.',             sub: 'Cancelled orders will appear here.' },
 }
 
@@ -6058,6 +6251,8 @@ export default function UnshippedOrders() {
   const [activeBatchId,    setActiveBatchId]    = useState<string | null>(null)
   const [showBatchConfirm, setShowBatchConfirm] = useState(false)
   const [showBatchHistory, setShowBatchHistory] = useState(false)
+  // Live count of actively-processing label batches, for the tab badge.
+  const [activeBatchCount, setActiveBatchCount] = useState(0)
 
 
   // BackMarket confirm order state
@@ -6140,6 +6335,12 @@ export default function UnshippedOrders() {
 
   useEffect(() => {
     if (!selectedAccountId) return
+    // The "Shipping Batches" tab is not an orders view — it renders its own
+    // live batch-progress panel, so skip the marketplace orders fetch.
+    if (activeTab === 'batches') {
+      setOrders([]); setPagination({ page: 1, pageSize: 50, total: 0, totalPages: 0 }); setLoading(false); setFetchError(null)
+      return
+    }
     // When filtering to wholesale only, skip the marketplace orders fetch entirely
     if (filterChannel === 'wholesale') {
       setOrders([]); setPagination({ page: 1, pageSize: 50, total: 0, totalPages: 0 }); setLoading(false); setFetchError(null)
@@ -6180,6 +6381,22 @@ export default function UnshippedOrders() {
       .then(d => { if (d) setTabCounts(d) })
       .catch(() => {})
   }, [selectedAccountId, fetchKey, filterChannel])
+
+  // Poll the active (PENDING/RUNNING) label-batch count for the tab badge.
+  // Fast while viewing the Batches tab, slower otherwise, so an in-flight batch
+  // is visible at a glance from any tab.
+  useEffect(() => {
+    let stopped = false
+    const tick = () => {
+      fetch('/api/orders/label-batch/active-count')
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (!stopped && d && typeof d.active === 'number') setActiveBatchCount(d.active) })
+        .catch(() => {})
+    }
+    tick()
+    const interval = setInterval(tick, activeTab === 'batches' ? 4000 : 20000)
+    return () => { stopped = true; clearInterval(interval) }
+  }, [activeTab, fetchKey])
 
   // Wholesale orders fetch — runs in parallel with the marketplace orders fetch
   useEffect(() => {
@@ -8101,15 +8318,19 @@ export default function UnshippedOrders() {
           const count =
             tab === 'pending'   ? tabCounts?.pending :
             tab === 'unshipped' ? tabCounts?.unshipped :
-            tab === 'awaiting'  ? tabCounts?.awaiting : undefined
+            tab === 'awaiting'  ? tabCounts?.awaiting :
+            tab === 'batches'   ? (activeBatchCount || undefined) : undefined
+          const batchActive = tab === 'batches' && activeBatchCount > 0
           return (
             <button key={tab} onClick={() => setActiveTab(tab)}
               className={clsx('flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap',
                 activeTab === tab ? 'border-amazon-blue text-amazon-blue' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300')}>
+              {batchActive && <RefreshCcw size={11} className="animate-spin text-indigo-500 shrink-0" />}
               {TAB_LABELS[tab]}
               {count !== undefined && count > 0 && (
                 <span className={clsx('rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none',
-                  activeTab === tab ? 'bg-amazon-blue text-white' : 'bg-gray-100 text-gray-600')}>
+                  batchActive ? 'bg-indigo-500 text-white'
+                  : activeTab === tab ? 'bg-amazon-blue text-white' : 'bg-gray-100 text-gray-600')}>
                   {count}
                 </span>
               )}
@@ -8200,7 +8421,11 @@ export default function UnshippedOrders() {
         ) : null
       })()}
 
+      {/* Shipping Batches — live label-batch progress (not an orders table) */}
+      {activeTab === 'batches' && <ShippingBatchesView onActiveCount={setActiveBatchCount} />}
+
       {/* Table */}
+      {activeTab !== 'batches' && (
       <div ref={scrollRef} className={clsx('flex-1 overflow-auto dark:bg-gray-900', dragging && 'cursor-ns-resize select-none')}>
         <table className="w-full text-xs dark:text-gray-200">
           <thead className="sticky top-0 bg-slate-50/95 backdrop-blur border-b border-slate-200 z-10">
@@ -8952,9 +9177,10 @@ export default function UnshippedOrders() {
           </tbody>
         </table>
       </div>
+      )}
 
       {/* Pagination */}
-      {(pagination.totalPages > 1 || pagination.total > 0) && (
+      {activeTab !== 'batches' && (pagination.totalPages > 1 || pagination.total > 0) && (
         <div className="flex items-center justify-between px-4 py-2 border-t bg-white text-xs text-gray-500">
           <div className="flex items-center gap-3">
             <span>{pagination.total} order{pagination.total !== 1 ? 's' : ''}</span>
