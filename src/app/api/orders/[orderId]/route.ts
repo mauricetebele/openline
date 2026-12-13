@@ -21,6 +21,10 @@ export async function GET(
         orderBy: { orderItemId: 'asc' },
       },
       label: true,
+      packages: {
+        orderBy: { sequence: 'asc' },
+        select: { id: true, carrier: true, trackingNumber: true, cost: true, sequence: true },
+      },
       serialAssignments: {
         include: {
           inventorySerial: {
@@ -129,6 +133,31 @@ export async function GET(
     safetReimbursement: decimal(r.safetReimbursement),
   }))
   const refundsIssued = refundsIssuedRaw.map((r) => ({ ...r, amount: Number(r.amount) }))
+  // Per-box shipment packages — convert Decimal cost to a number for the client.
+  const packages = order.packages.map((p) => ({ ...p, cost: decimal(p.cost) }))
 
-  return NextResponse.json({ data: { ...order, sickwChecks, mfnReturns, freeReplacements, refundsIssued } })
+  return NextResponse.json({ data: { ...order, packages, sickwChecks, mfnReturns, freeReplacements, refundsIssued } })
+}
+
+/** PATCH — update per-order fields (currently just internal notes). */
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: Promise<{ orderId: string }> },
+) {
+  const user = await getAuthUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { orderId } = await params
+  const body = await req.json().catch(() => ({}))
+  if (!('internalNotes' in body)) {
+    return NextResponse.json({ error: 'Nothing to update' }, { status: 400 })
+  }
+  const internalNotes = typeof body.internalNotes === 'string' ? (body.internalNotes.trim() || null) : null
+
+  const updated = await prisma.order.update({
+    where:  { id: orderId },
+    data:   { internalNotes },
+    select: { id: true, internalNotes: true },
+  })
+  return NextResponse.json({ data: updated })
 }

@@ -627,6 +627,7 @@ model Order {
   appliedPackagePreset      PackagePreset?              @relation(fields: [appliedPackagePresetId], references: [id], onDelete: SetNull)
   ssOrderId                 Int?
   customerPo                String?
+  internalNotes             String?                     @db.Text
   shipCarrier               String?
   shipTracking              String?
   shippedAt                 DateTime?
