@@ -204,7 +204,7 @@ export async function GET(
     MarketplaceFacilitatorTax: 'Marketplace Facilitator Tax', ProductTax: 'Product Tax',
     ShippingTax: 'Shipping Tax', FBAInventoryReimbursement: 'FBA Reimbursement',
     SAFETReimbursement: 'SAFE-T Reimbursement', PostageBilling_Postage: 'Postage',
-    Other: 'Other',
+    AmazonFees: 'Amazon Fees', FBAFees: 'FBA Fees', Other: 'Other',
   }
   type Node = { breakdownType?: string | null; breakdowns?: Node[] | null; breakdownAmount?: { currencyAmount?: number | null } | null }
   const flattenBreakdowns = (nodes: unknown): { label: string; amount: number }[] => {
