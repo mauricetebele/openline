@@ -635,6 +635,7 @@ model Order {
   reservations              OrderInventoryReservation[]
   label                     OrderLabel?
   packages                  OrderShipmentPackage[]
+  labelUploads              OrderLabelUpload[]
   serialAssignments         OrderSerialAssignment[]
   labelBatchItems           LabelBatchItem[]
   serialHistory             SerialHistory[]
@@ -734,6 +735,24 @@ model OrderLabel {
 
   @@index([trackingNumber])
   @@map("order_labels")
+}
+
+// ─── Order Label Uploads ──────────────────────────────────────────────────────
+// Manually-uploaded shipping labels (e.g. bought via Amazon "Buy Shipping"),
+// each reformatted to a 4×6 thermal page and stored as one row per label/unit.
+// When the number of uploads reaches the order's total quantity, the labels are
+// merged into the order's OrderLabel and the order advances to verification.
+model OrderLabelUpload {
+  id             String   @id @default(cuid())
+  orderId        String
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  labelData      String   @db.Text // base64-encoded reformatted 4×6 single-page PDF
+  trackingNumber String?
+  sequence       Int
+  createdAt      DateTime @default(now())
+
+  @@index([orderId])
+  @@map("order_label_uploads")
 }
 
 // ─── Order Shipment Packages ──────────────────────────────────────────────────
