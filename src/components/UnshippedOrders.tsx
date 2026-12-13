@@ -6069,7 +6069,8 @@ function trackingStatusBadge(info: TrackingResult | undefined, loading: boolean)
 
 interface UploadedLabelRow {
   id: string; sequence: number; trackingNumber: string | null; carrier: string | null
-  fileName: string | null; source: string | null; requestId: string | null; createdAt: string
+  fileName: string | null; source: string | null; requestId: string | null
+  cost: number | null; createdAt: string
 }
 interface RetrieveRequestRow { id: string; status: string; result: string | null; createdAt: string; updatedAt: string }
 interface LabelSlotState {
@@ -6191,10 +6192,24 @@ function UploadLabelsModal({ order, onClose, onFinalized, onUploadedChange }: {
     } catch { /* ignore */ } finally { setBusy(false) }
   }
 
+  async function saveCost(uploadId: string, raw: string) {
+    const cost = raw.trim() === '' ? null : Number(raw)
+    if (cost != null && isNaN(cost)) return
+    try {
+      await fetch(`/api/orders/${order.id}/upload-label/${encodeURIComponent(uploadId)}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cost }),
+      })
+      await load()
+    } catch { /* ignore */ }
+  }
+
   const complete = (uploaded >= totalQty && totalQty > 0) || !!st?.finalized
   const statusText = `${uploaded} of ${totalQty} label${totalQty === 1 ? '' : 's'} uploaded`
   const labelUrl = (id: string, download = false) =>
     `/api/orders/${order.id}/upload-label/${encodeURIComponent(id)}${download ? '?download=1' : ''}`
+  const totalCost = st ? st.labels.reduce((s, u) => s + (u.cost ?? 0), 0) : 0
+  const hasAnyCost = !!st && st.labels.some(u => u.cost != null)
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
@@ -6287,6 +6302,16 @@ function UploadLabelsModal({ order, onClose, onFinalized, onUploadedChange }: {
                       {u.fileName ? <span data-no-translate>{u.fileName} · </span> : null}{new Date(u.createdAt).toLocaleString()}
                     </div>
                   </div>
+                  {/* Per-label shipping cost */}
+                  <div className="flex items-center gap-0.5 shrink-0 mt-0.5" title="Shipping cost for this label">
+                    <span className="text-gray-400 text-[11px]">$</span>
+                    <input
+                      type="number" step="0.01" min="0" placeholder="0.00"
+                      defaultValue={u.cost ?? ''} key={`${u.id}-${u.cost ?? ''}`}
+                      onBlur={e => { const v = e.target.value.trim() === '' ? null : Number(e.target.value); if (v !== u.cost) saveCost(u.id, e.target.value) }}
+                      className="w-14 h-6 rounded border border-gray-300 px-1 text-right text-[11px] focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                    />
+                  </div>
                   <a href={labelUrl(u.id)} target="_blank" rel="noopener noreferrer" title="View 4×6 label"
                     className="text-gray-400 hover:text-indigo-600 mt-0.5"><Eye size={12} /></a>
                   <a href={labelUrl(u.id, true)} title="Download 4×6 label"
@@ -6297,6 +6322,12 @@ function UploadLabelsModal({ order, onClose, onFinalized, onUploadedChange }: {
                   )}
                 </div>
               ))}
+              {hasAnyCost && (
+                <div className="flex justify-between px-2.5 pt-1 text-xs font-semibold text-gray-700">
+                  <span>Total label cost</span>
+                  <span className="tabular-nums">${totalCost.toFixed(2)}</span>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -755,6 +755,7 @@ model OrderLabelUpload {
   contentHash    String? // sha256 (hex) of the ORIGINAL uploaded bytes — dedupe key
   requestId      String? // NoriRequest.id when uploaded by Nori (retrieve_labels)
   source         String? // 'manual' | 'nori'
+  cost           Decimal? @db.Decimal(12, 2) // shipping cost paid for this label
 
   @@index([orderId])
   @@index([orderId, contentHash])

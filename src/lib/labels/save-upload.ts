@@ -32,6 +32,8 @@ export interface LabelInput {
   bytes: Uint8Array
   trackingNumber?: string | null
   carrier?: string | null
+  /** Shipping cost paid for this label, if known. */
+  cost?: number | null
 }
 
 export type SkipCode = 'duplicate' | 'qty_full' | 'unsupported' | 'invalid' | 'not_unshipped'
@@ -47,6 +49,7 @@ export interface LabelUploadRow {
   contentHash: string | null
   source: string | null
   requestId: string | null
+  cost: number | null
   createdAt: Date
 }
 
@@ -61,18 +64,20 @@ export interface SaveLabelsResult {
 
 export const LABEL_ROW_SELECT = {
   id: true, sequence: true, fileName: true, trackingNumber: true, carrier: true,
-  contentHash: true, source: true, requestId: true, createdAt: true,
+  contentHash: true, source: true, requestId: true, cost: true, createdAt: true,
 } as const
 
 export const totalQtyOf = (items: { quantityOrdered: number | null }[]) =>
   items.reduce((s, i) => s + (i.quantityOrdered ?? 0), 0)
 
-export function listLabelUploads(orderId: string): Promise<LabelUploadRow[]> {
-  return prisma.orderLabelUpload.findMany({
+export async function listLabelUploads(orderId: string): Promise<LabelUploadRow[]> {
+  const rows = await prisma.orderLabelUpload.findMany({
     where: { orderId },
     orderBy: { sequence: 'asc' },
     select: LABEL_ROW_SELECT,
   })
+  // Decimal → number for JSON.
+  return rows.map(r => ({ ...r, cost: r.cost != null ? Number(r.cost) : null }))
 }
 
 type FileKind = 'pdf' | 'png' | 'jpeg'
@@ -103,6 +108,7 @@ interface Prepared {
   fileName: string | null
   trackingNumber: string | null
   carrier: string | null
+  cost: number | null
   contentHash: string
   labelData: string // base64 reformatted 4×6 PDF
 }
@@ -135,6 +141,7 @@ export async function saveLabelUploads(
     const fileName = clean(input.fileName)
     const trackingNumber = clean(input.trackingNumber)
     const carrier = clean(input.carrier)
+    const cost = input.cost != null && !isNaN(Number(input.cost)) ? Number(input.cost) : null
     if (!input.bytes || input.bytes.length === 0) {
       skipped.push({ fileName, reason: 'Empty file', code: 'invalid' }); continue
     }
@@ -156,7 +163,7 @@ export async function saveLabelUploads(
     try {
       const pdf = kind === 'pdf' ? input.bytes : await imageToPdf(input.bytes, kind)
       const out = await reformatPdfTo4x6(pdf)
-      prepared.push({ fileName, trackingNumber, carrier, contentHash, labelData: Buffer.from(out).toString('base64') })
+      prepared.push({ fileName, trackingNumber, carrier, cost, contentHash, labelData: Buffer.from(out).toString('base64') })
       seenHash.add(contentHash)
       if (trk) seenTrk.add(trk)
       room--
@@ -203,7 +210,7 @@ export async function saveLabelUploads(
         data: {
           orderId, labelData: p.labelData, trackingNumber: p.trackingNumber, sequence,
           fileName: p.fileName, carrier: p.carrier, contentHash: p.contentHash,
-          requestId, source: opts.source,
+          requestId, source: opts.source, cost: p.cost,
         },
       })
       usedSeq.add(sequence); hashes.add(p.contentHash); if (trk) trks.add(trk)
@@ -216,24 +223,42 @@ export async function saveLabelUploads(
     const uploads = await tx.orderLabelUpload.findMany({
       where: { orderId },
       orderBy: { sequence: 'asc' },
-      select: { labelData: true, trackingNumber: true },
+      select: { labelData: true, trackingNumber: true, carrier: true, cost: true, sequence: true },
     })
     const mergedB64 = Buffer.from(await mergeLabelPdfs(uploads.map(u => u.labelData))).toString('base64')
     const trackings = uploads.map(u => u.trackingNumber).filter(Boolean) as string[]
     const labelTracking = trackings.length ? Array.from(new Set(trackings)).join(', ') : (order.shipTracking || 'MANUAL UPLOAD')
+    const costs = uploads.map(u => (u.cost != null ? Number(u.cost) : null)).filter((c): c is number => c != null)
+    const totalCost = costs.length ? costs.reduce((s, c) => s + c, 0) : null
 
     await tx.orderLabel.upsert({
       where:  { orderId },
       create: {
         orderId, trackingNumber: labelTracking, labelData: mergedB64,
-        labelFormat: 'pdf', carrier: 'Amazon Buy Shipping', isTest: false,
+        labelFormat: 'pdf', carrier: 'Amazon Buy Shipping', isTest: false, shipmentCost: totalCost,
       },
       update: {
         trackingNumber: labelTracking, labelData: mergedB64, labelFormat: 'pdf',
-        carrier: 'Amazon Buy Shipping',
+        carrier: 'Amazon Buy Shipping', shipmentCost: totalCost,
       },
     })
-    await tx.order.update({ where: { id: orderId }, data: { workflowStatus: 'AWAITING_VERIFICATION' } })
+    // Per-label packages (tracking + cost) so they show in the order view's
+    // "All Tracking & Label Costs" section and the manifest. Rebuild from the
+    // uploads (the source of truth for these orders).
+    await tx.orderShipmentPackage.deleteMany({ where: { orderId, sequence: { in: uploads.map(u => u.sequence) } } })
+    for (const u of uploads) {
+      if (!u.trackingNumber) continue
+      await tx.orderShipmentPackage.create({
+        data: {
+          orderId, carrier: u.carrier || 'Amazon Buy Shipping',
+          trackingNumber: u.trackingNumber, cost: u.cost ?? null, sequence: u.sequence,
+        },
+      })
+    }
+    await tx.order.update({
+      where: { id: orderId },
+      data: { workflowStatus: 'AWAITING_VERIFICATION', manualShipCost: totalCost },
+    })
     return { saved, finalized: true }
   }, { timeout: 30_000, maxWait: 10_000 })
 
