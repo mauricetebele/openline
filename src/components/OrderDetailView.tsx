@@ -101,6 +101,7 @@ interface FullOrder {
   customerPo?: string | null; shippedAt?: string | null; shipCarrier?: string | null; shipTracking?: string | null
   internalNotes?: string | null
   packages?: ShipmentPackage[]
+  amazonTransactions?: AmazonTxn[]
 }
 interface ShipmentPackage {
   id: string; carrier: string; trackingNumber: string; cost: number | null; sequence: number
@@ -431,6 +432,18 @@ const BM_KEY_LABEL: Record<string, string> = {
   dp_adjustment_fee: 'Adjustment (−)', dp_adjustment_fee_refund: 'Adjustment reversal',
 }
 const bmMoney = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+type AmazonTxn = {
+  id: string; transactionType: string; transactionStatus: string
+  postedDate: string; totalAmount: number; currency: string; description: string | null
+}
+// Friendly labels for Amazon transaction types (mirrors the transactions list route).
+const AMZ_TXN_LABEL: Record<string, string> = {
+  Shipment: 'Order Payment', Refund: 'Refund', ChargebackRefund: 'Chargeback Refund',
+  GuaranteeClaimRefund: 'A-to-z Claim Refund', ServiceFee: 'Service Fee',
+  Adjustment: 'Adjustment', MiscellaneousLedgerAdjustment: 'Ledger Adjustment',
+  Transfer: 'Transfer', FBAInventoryReimbursement: 'FBA Reimbursement',
+}
 
 export default function OrderDetailView({ orderId }: { orderId: string }) {
   const router = useRouter()
@@ -773,6 +786,26 @@ export default function OrderDetailView({ orderId }: { orderId: string }) {
                 <div className="border-t border-gray-200 dark:border-white/10 mt-1 pt-1 flex justify-between text-[11px] font-bold">
                   <span className="text-gray-700 dark:text-gray-300">Net Payout</span>
                   <span className="text-gray-900 dark:text-white tabular-nums">{bmMoney(bmEntries.reduce((s, e) => s + e.amount, 0))}</span>
+                </div>
+              </div>
+            </Section>
+          )}
+
+          {/* Amazon Financials — all Finances-API transactions tied to this order */}
+          {order.orderSource === 'amazon' && order.amazonTransactions && order.amazonTransactions.length > 0 && (
+            <Section title="Amazon Financials" icon={<Landmark size={12} />}>
+              <div className="space-y-0.5">
+                {order.amazonTransactions.map((t) => (
+                  <div key={t.id} className="flex justify-between gap-2 text-[11px] py-0.5">
+                    <span className="text-gray-500 dark:text-gray-400 truncate" title={`${t.description ?? t.transactionType} · ${t.transactionStatus} · ${fmtD(t.postedDate)}`}>
+                      {AMZ_TXN_LABEL[t.transactionType] ?? t.transactionType}
+                    </span>
+                    <span className={clsx('tabular-nums shrink-0', t.totalAmount < 0 ? 'text-red-600' : 'text-green-700')}>{bmMoney(t.totalAmount)}</span>
+                  </div>
+                ))}
+                <div className="border-t border-gray-200 dark:border-white/10 mt-1 pt-1 flex justify-between text-[11px] font-bold">
+                  <span className="text-gray-700 dark:text-gray-300">Net</span>
+                  <span className="text-gray-900 dark:text-white tabular-nums">{bmMoney(order.amazonTransactions.reduce((s, t) => s + t.totalAmount, 0))}</span>
                 </div>
               </div>
             </Section>

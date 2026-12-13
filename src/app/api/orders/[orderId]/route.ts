@@ -86,7 +86,7 @@ export async function GET(
 
   // Amazon-native return authorization + replacement + issued-refund data. These
   // models have no FK to Order — they're keyed by the Amazon order ID string.
-  const [mfnReturnsRaw, freeReplacements, refundsIssuedRaw] = order.orderSource === 'amazon'
+  const [mfnReturnsRaw, freeReplacements, refundsIssuedRaw, amazonTxnsRaw] = order.orderSource === 'amazon'
     ? await Promise.all([
         prisma.mFNReturn.findMany({
           where: { orderId: order.amazonOrderId, accountId: order.accountId },
@@ -100,8 +100,15 @@ export async function GET(
           where: { orderId: order.id },
           orderBy: { createdAt: 'desc' },
         }),
+        // All Amazon financial transactions tied to this order (keyed by the
+        // Amazon order id string; no FK to Order).
+        prisma.amazonTransaction.findMany({
+          where: { orderId: order.amazonOrderId, accountId: order.accountId },
+          orderBy: { postedDate: 'desc' },
+          select: { id: true, transactionType: true, transactionStatus: true, postedDate: true, totalAmount: true, currency: true, description: true },
+        }),
       ])
-    : [[], [], []]
+    : [[], [], [], []]
 
   // Resolve any still-in-flight seller-initiated refunds: a record is saved as
   // IN_QUEUE at submit time and only becomes SUCCESS/ERROR once Amazon processes
@@ -135,8 +142,9 @@ export async function GET(
   const refundsIssued = refundsIssuedRaw.map((r) => ({ ...r, amount: Number(r.amount) }))
   // Per-box shipment packages — convert Decimal cost to a number for the client.
   const packages = order.packages.map((p) => ({ ...p, cost: decimal(p.cost) }))
+  const amazonTransactions = amazonTxnsRaw.map((t) => ({ ...t, totalAmount: Number(t.totalAmount) }))
 
-  return NextResponse.json({ data: { ...order, packages, sickwChecks, mfnReturns, freeReplacements, refundsIssued } })
+  return NextResponse.json({ data: { ...order, packages, sickwChecks, mfnReturns, freeReplacements, refundsIssued, amazonTransactions } })
 }
 
 /** PATCH — update per-order fields (currently just internal notes). */
