@@ -108,18 +108,30 @@ interface ShipmentPackage {
 
 // ─── Section card helper ───────────────────────────────────────────────────────
 
-function Section({ title, icon, children, check }: {
+function Section({ title, icon, children, check, collapsible, defaultOpen = true }: {
   title: string; icon?: React.ReactNode; children: React.ReactNode; check?: boolean
+  collapsible?: boolean; defaultOpen?: boolean
 }) {
+  const [open, setOpen] = useState(defaultOpen)
+  const expanded = collapsible ? open : true
   return (
     <div className="rounded-lg border border-gray-200 dark:border-white/10 overflow-hidden">
-      <div className="px-4 py-2 bg-gray-50 dark:bg-white/5 border-b border-gray-200 dark:border-white/10">
+      <div
+        className={clsx(
+          'px-4 py-2 bg-gray-50 dark:bg-white/5',
+          expanded && 'border-b border-gray-200 dark:border-white/10',
+          collapsible && 'cursor-pointer select-none',
+        )}
+        onClick={collapsible ? () => setOpen(o => !o) : undefined}
+      >
         <h3 className="text-[11px] font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wider flex items-center gap-1.5">
+          {collapsible && <ChevronRight size={12} className={clsx('text-gray-400 transition-transform', expanded && 'rotate-90')} />}
           {icon}{title}
           {check && <CheckCircle2 size={15} className="text-green-600 shrink-0" aria-label="yes" />}
+          {collapsible && !expanded && <span className="ml-auto text-[10px] font-medium text-amazon-blue normal-case tracking-normal">Expand</span>}
         </h3>
       </div>
-      <div className="px-4 py-3">{children}</div>
+      {expanded && <div className="px-4 py-3">{children}</div>}
     </div>
   )
 }
@@ -872,24 +884,21 @@ export default function OrderDetailView({ orderId }: { orderId: string }) {
             </Section>
           ) : null}
 
-          {/* All tracking numbers + per-label cost (multi-box shipments) */}
+          {/* All tracking numbers + per-label cost (multi-box shipments) — collapsed by default */}
           {order.packages && order.packages.length > 1 && (
-            <Section title={`All Tracking & Label Costs · ${order.packages.length} boxes`} icon={<Truck size={12} />}>
+            <Section title={`All Tracking & Label Costs · ${order.packages.length} boxes`} icon={<Truck size={12} />} collapsible defaultOpen={false}>
               <div className="divide-y divide-gray-100 dark:divide-white/5">
                 {order.packages.map((p) => (
-                  <div key={p.id} className="py-2">
-                    <div className="flex items-center gap-2 flex-wrap text-xs">
-                      <span className="inline-flex items-center justify-center min-w-[3rem] px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300">Box {p.sequence}</span>
-                      <span className="text-gray-500">{p.carrier}</span>
-                      <span className="font-mono font-medium text-gray-900 dark:text-white break-all">{p.trackingNumber}</span>
-                      <span className="ml-auto font-medium text-gray-900 dark:text-white">{p.cost != null ? `$${p.cost.toFixed(2)}` : '—'}</span>
-                    </div>
-                    {!order.label?.isTest && <ShipmentTracking tracking={p.trackingNumber} />}
+                  <div key={p.id} className="flex items-center gap-2 py-1 text-xs">
+                    <span className="text-gray-400 w-8 shrink-0">#{p.sequence}</span>
+                    <a href={trackingHref(p.trackingNumber)} target="_blank" rel="noopener noreferrer"
+                       className="font-mono text-amazon-blue hover:underline break-all">{p.trackingNumber}</a>
+                    <span className="ml-auto shrink-0 font-medium text-gray-900 dark:text-white">{p.cost != null ? `$${p.cost.toFixed(2)}` : '—'}</span>
                   </div>
                 ))}
               </div>
-              <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10 flex justify-between text-xs font-semibold text-gray-900 dark:text-white">
-                <span>Total shipping ({order.packages.length} labels)</span>
+              <div className="mt-1.5 pt-1.5 border-t border-gray-200 dark:border-white/10 flex justify-between text-xs font-semibold text-gray-900 dark:text-white">
+                <span>Total · {order.packages.length} labels</span>
                 <span>${order.packages.reduce((s, p) => s + (p.cost ?? 0), 0).toFixed(2)}</span>
               </div>
             </Section>
