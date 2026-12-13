@@ -99,6 +99,11 @@ interface FullOrder {
   marketplaceRMAs: RMA[]; sickwChecks: SickwCheck[]
   mfnReturns?: MfnReturn[]; freeReplacements?: FreeReplacement[]; refundsIssued?: RefundIssued[]
   customerPo?: string | null; shippedAt?: string | null; shipCarrier?: string | null; shipTracking?: string | null
+  internalNotes?: string | null
+  packages?: ShipmentPackage[]
+}
+interface ShipmentPackage {
+  id: string; carrier: string; trackingNumber: string; cost: number | null; sequence: number
 }
 
 // ─── Section card helper ───────────────────────────────────────────────────────
@@ -428,6 +433,29 @@ export default function OrderDetailView({ orderId }: { orderId: string }) {
   const [showRefundModal, setShowRefundModal] = useState(false)
   const [trackingBusy, setTrackingBusy] = useState<string | null>(null)
   const [pullingReturns, setPullingReturns] = useState(false)
+  const [notesDraft, setNotesDraft] = useState('')
+  const [notesSaving, setNotesSaving] = useState(false)
+  const [notesSaved, setNotesSaved] = useState(false)
+
+  // Keep the notes textarea in sync with the loaded order.
+  useEffect(() => { setNotesDraft(order?.internalNotes ?? '') }, [order?.internalNotes])
+
+  async function saveNotes() {
+    setNotesSaving(true); setNotesSaved(false)
+    try {
+      const res = await fetch(`/api/orders/${orderId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ internalNotes: notesDraft }),
+      })
+      if (!res.ok) throw new Error('Failed to save')
+      const j = await res.json()
+      setOrder(prev => prev ? { ...prev, internalNotes: j.data.internalNotes } : prev)
+      setNotesSaved(true)
+      setTimeout(() => setNotesSaved(false), 2000)
+    } catch { /* ignore */ }
+    finally { setNotesSaving(false) }
+  }
 
   useEffect(() => {
     fetch(`/api/orders/${orderId}`)
@@ -843,6 +871,50 @@ export default function OrderDetailView({ orderId }: { orderId: string }) {
               {order.shipTracking && <ShipmentTracking tracking={order.shipTracking} />}
             </Section>
           ) : null}
+
+          {/* All tracking numbers + per-label cost (multi-box shipments) */}
+          {order.packages && order.packages.length > 1 && (
+            <Section title={`All Tracking & Label Costs · ${order.packages.length} boxes`} icon={<Truck size={12} />}>
+              <div className="divide-y divide-gray-100 dark:divide-white/5">
+                {order.packages.map((p) => (
+                  <div key={p.id} className="py-2">
+                    <div className="flex items-center gap-2 flex-wrap text-xs">
+                      <span className="inline-flex items-center justify-center min-w-[3rem] px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300">Box {p.sequence}</span>
+                      <span className="text-gray-500">{p.carrier}</span>
+                      <span className="font-mono font-medium text-gray-900 dark:text-white break-all">{p.trackingNumber}</span>
+                      <span className="ml-auto font-medium text-gray-900 dark:text-white">{p.cost != null ? `$${p.cost.toFixed(2)}` : '—'}</span>
+                    </div>
+                    {!order.label?.isTest && <ShipmentTracking tracking={p.trackingNumber} />}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10 flex justify-between text-xs font-semibold text-gray-900 dark:text-white">
+                <span>Total shipping ({order.packages.length} labels)</span>
+                <span>${order.packages.reduce((s, p) => s + (p.cost ?? 0), 0).toFixed(2)}</span>
+              </div>
+            </Section>
+          )}
+
+          {/* Internal Notes */}
+          <Section title="Internal Notes" icon={<FileText size={12} />}>
+            <textarea
+              value={notesDraft}
+              onChange={e => setNotesDraft(e.target.value)}
+              rows={3}
+              placeholder="Internal notes about this order (not shown to the customer)…"
+              className="w-full text-sm rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-2.5 py-2 resize-y focus:outline-none focus:ring-1 focus:ring-amazon-blue"
+            />
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                onClick={saveNotes}
+                disabled={notesSaving || notesDraft === (order.internalNotes ?? '')}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium bg-amazon-blue text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {notesSaving ? 'Saving…' : 'Save Notes'}
+              </button>
+              {notesSaved && <span className="text-xs text-green-600 dark:text-green-400">Saved</span>}
+            </div>
+          </Section>
 
           {/* Serialized Units */}
           {order.serialAssignments.length > 0 && (
