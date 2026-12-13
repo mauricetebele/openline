@@ -6051,7 +6051,7 @@ function trackingStatusBadge(info: TrackingResult | undefined, loading: boolean)
 // Verification, where the warehouse prints them. Also hosts the grokbot
 // "Retrieve from Amazon" trigger, which shows a live "(X of N uploaded)" spinner.
 
-interface UploadProgress { totalQty: number; uploaded: number; finalized: boolean; uploads: { id: string; sequence: number; trackingNumber: string | null; createdAt: string }[] }
+interface UploadProgress { totalQty: number; uploaded: number; totalCost: number | null; finalized: boolean; uploads: { id: string; sequence: number; trackingNumber: string | null; cost: number | null; createdAt: string }[] }
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -6154,7 +6154,20 @@ function UploadLabelsModal({ order, onClose, onFinalized }: { order: Order; onCl
     } catch { /* ignore */ } finally { setBusy(false) }
   }
 
+  async function saveCost(uploadId: string, raw: string) {
+    const cost = raw.trim() === '' ? null : Number(raw)
+    if (cost != null && isNaN(cost)) return
+    try {
+      await fetch(`/api/orders/${order.id}/upload-label`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uploadId, cost }),
+      })
+      await load()
+    } catch { /* ignore */ }
+  }
+
   const complete = uploaded >= totalQty && totalQty > 0
+  const totalCost = prog?.totalCost ?? null
   const statusText = `${uploaded} of ${totalQty} label${totalQty === 1 ? '' : 's'} uploaded`
 
   return (
@@ -6213,14 +6226,30 @@ function UploadLabelsModal({ order, onClose, onFinalized }: { order: Order; onCl
               {prog.uploads.map(u => (
                 <div key={u.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-gray-100 bg-white text-xs">
                   <FileText size={13} className="text-indigo-500 shrink-0" />
-                  <span className="text-gray-700">Label {u.sequence}</span>
+                  <span className="text-gray-700 shrink-0">Label {u.sequence}</span>
                   {u.trackingNumber && <span className="font-mono text-gray-400 truncate">{u.trackingNumber}</span>}
-                  {!complete && (
-                    <button onClick={() => removeUpload(u.id)} disabled={busy} title="Remove"
-                      className="ml-auto text-gray-300 hover:text-red-500 disabled:opacity-40"><Trash2 size={12} /></button>
-                  )}
+                  {/* Per-label shipping cost */}
+                  <div className="ml-auto flex items-center gap-1 shrink-0">
+                    <span className="text-gray-400">$</span>
+                    <input
+                      type="number" step="0.01" min="0" placeholder="0.00"
+                      defaultValue={u.cost ?? ''}
+                      onBlur={e => { if ((e.target.value.trim() === '' ? null : Number(e.target.value)) !== u.cost) saveCost(u.id, e.target.value) }}
+                      className="w-16 h-6 rounded border border-gray-300 px-1.5 text-right text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                    />
+                    {!complete && (
+                      <button onClick={() => removeUpload(u.id)} disabled={busy} title="Remove"
+                        className="text-gray-300 hover:text-red-500 disabled:opacity-40"><Trash2 size={12} /></button>
+                    )}
+                  </div>
                 </div>
               ))}
+              {totalCost != null && (
+                <div className="flex justify-between px-2.5 pt-1 text-xs font-semibold text-gray-700">
+                  <span>Total label cost</span>
+                  <span className="tabular-nums">${totalCost.toFixed(2)}</span>
+                </div>
+              )}
             </div>
           )}
         </div>

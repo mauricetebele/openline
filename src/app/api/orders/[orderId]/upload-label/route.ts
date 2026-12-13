@@ -63,6 +63,8 @@ export async function POST(
   const rawLabel: string | undefined = typeof body.labelData === 'string' ? body.labelData : undefined
   const trackingNumber: string | null =
     typeof body.trackingNumber === 'string' && body.trackingNumber.trim() ? body.trackingNumber.trim() : null
+  const cost: number | null =
+    body.cost != null && !isNaN(Number(body.cost)) ? Number(body.cost) : null
   if (!rawLabel) return NextResponse.json({ error: 'labelData (base64 PDF) is required' }, { status: 400 })
 
   const totalQty = totalQtyOf(order.items)
@@ -86,44 +88,107 @@ export async function POST(
   }
 
   await prisma.orderLabelUpload.create({
-    data: { orderId: order.id, labelData: reformatted, trackingNumber, sequence: existing + 1 },
+    data: { orderId: order.id, labelData: reformatted, trackingNumber, cost, sequence: existing + 1 },
   })
   const uploaded = existing + 1
 
-  // Finalize when every label is in: merge → OrderLabel → advance to verification.
+  // Finalize when every label is in: merge → OrderLabel (+ per-label packages &
+  // costs) → advance to verification.
   let finalized = false
   if (uploaded >= totalQty) {
-    const uploads = await prisma.orderLabelUpload.findMany({
-      where: { orderId: order.id },
-      orderBy: { sequence: 'asc' },
-      select: { labelData: true, trackingNumber: true },
-    })
-    const mergedBytes = await mergeLabelPdfs(uploads.map(u => u.labelData))
-    const mergedB64 = Buffer.from(mergedBytes).toString('base64')
-    const trackings = uploads.map(u => u.trackingNumber).filter(Boolean) as string[]
-    const labelTracking = trackings.length ? Array.from(new Set(trackings)).join(', ') : (order.shipTracking || 'MANUAL UPLOAD')
-
-    await prisma.$transaction([
-      prisma.orderLabel.upsert({
-        where:  { orderId: order.id },
-        create: {
-          orderId: order.id, trackingNumber: labelTracking, labelData: mergedB64,
-          labelFormat: 'pdf', carrier: 'Amazon Buy Shipping', isTest: false,
-        },
-        update: {
-          trackingNumber: labelTracking, labelData: mergedB64, labelFormat: 'pdf',
-          carrier: 'Amazon Buy Shipping',
-        },
-      }),
-      prisma.order.update({
-        where: { id: order.id },
-        data: { workflowStatus: 'AWAITING_VERIFICATION' },
-      }),
-    ])
+    await finalizeUploads(order.id, order.shipTracking)
     finalized = true
   }
 
   return NextResponse.json({ uploaded, totalQty, finalized })
+}
+
+/**
+ * Merge the uploaded 4×6 labels into the order's OrderLabel, create one
+ * OrderShipmentPackage per label that has a tracking number (so per-label
+ * tracking + cost show in the order view / manifest), roll the per-label costs
+ * up to the label + order totals, and advance the order to verification.
+ */
+async function finalizeUploads(orderId: string, shipTracking: string | null) {
+  const uploads = await prisma.orderLabelUpload.findMany({
+    where: { orderId },
+    orderBy: { sequence: 'asc' },
+    select: { labelData: true, trackingNumber: true, cost: true, sequence: true },
+  })
+  const mergedBytes = await mergeLabelPdfs(uploads.map(u => u.labelData))
+  const mergedB64 = Buffer.from(mergedBytes).toString('base64')
+  const trackings = uploads.map(u => u.trackingNumber).filter(Boolean) as string[]
+  const labelTracking = trackings.length ? Array.from(new Set(trackings)).join(', ') : (shipTracking || 'MANUAL UPLOAD')
+  const costs = uploads.map(u => (u.cost != null ? Number(u.cost) : null)).filter((c): c is number => c != null)
+  const totalCost = costs.length ? costs.reduce((s, c) => s + c, 0) : null
+
+  await prisma.$transaction([
+    prisma.orderLabel.upsert({
+      where:  { orderId },
+      create: {
+        orderId, trackingNumber: labelTracking, labelData: mergedB64,
+        labelFormat: 'pdf', carrier: 'Amazon Buy Shipping', isTest: false, shipmentCost: totalCost,
+      },
+      update: {
+        trackingNumber: labelTracking, labelData: mergedB64, labelFormat: 'pdf',
+        carrier: 'Amazon Buy Shipping', shipmentCost: totalCost,
+      },
+    }),
+    // Rebuild the per-label packages from the uploads (uploads are the source of
+    // truth for these orders).
+    prisma.orderShipmentPackage.deleteMany({ where: { orderId, carrier: 'Amazon Buy Shipping' } }),
+    ...uploads
+      .filter(u => u.trackingNumber)
+      .map(u => prisma.orderShipmentPackage.create({
+        data: { orderId, carrier: 'Amazon Buy Shipping', trackingNumber: u.trackingNumber!, cost: u.cost ?? null, sequence: u.sequence },
+      })),
+    prisma.order.update({
+      where: { id: orderId },
+      data: { workflowStatus: 'AWAITING_VERIFICATION', manualShipCost: totalCost },
+    }),
+  ])
+}
+
+/** PATCH — set/edit the shipping cost of one uploaded label. */
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: { orderId: string } },
+) {
+  if (!(await authorize(req))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const body = await req.json().catch(() => ({}))
+  const uploadId: string | undefined = typeof body.uploadId === 'string' ? body.uploadId : undefined
+  if (!uploadId) return NextResponse.json({ error: 'uploadId is required' }, { status: 400 })
+  const cost: number | null = body.cost != null && !isNaN(Number(body.cost)) ? Number(body.cost) : null
+
+  const upd = await prisma.orderLabelUpload.updateMany({
+    where: { id: uploadId, orderId: params.orderId },
+    data:  { cost },
+  })
+  if (upd.count === 0) return NextResponse.json({ error: 'Label not found' }, { status: 404 })
+
+  // If the order already finalized, re-sync the per-label package cost + totals.
+  const order = await prisma.order.findUnique({ where: { id: params.orderId }, select: { workflowStatus: true } })
+  if (order && order.workflowStatus !== 'PROCESSING') {
+    const uploads = await prisma.orderLabelUpload.findMany({
+      where: { orderId: params.orderId }, orderBy: { sequence: 'asc' },
+      select: { trackingNumber: true, cost: true, sequence: true },
+    })
+    const costs = uploads.map(u => (u.cost != null ? Number(u.cost) : null)).filter((c): c is number => c != null)
+    const totalCost = costs.length ? costs.reduce((s, c) => s + c, 0) : null
+    const ops = [
+      prisma.orderLabel.updateMany({ where: { orderId: params.orderId }, data: { shipmentCost: totalCost } }),
+      prisma.order.update({ where: { id: params.orderId }, data: { manualShipCost: totalCost } }),
+      ...uploads.filter(u => u.trackingNumber).map(u =>
+        prisma.orderShipmentPackage.updateMany({
+          where: { orderId: params.orderId, sequence: u.sequence, carrier: 'Amazon Buy Shipping' },
+          data:  { cost: u.cost ?? null },
+        })),
+    ]
+    await prisma.$transaction(ops)
+  }
+
+  return NextResponse.json({ ok: true })
 }
 
 export async function GET(
@@ -138,14 +203,17 @@ export async function GET(
   })
   if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
 
-  const uploads = await prisma.orderLabelUpload.findMany({
+  const rows = await prisma.orderLabelUpload.findMany({
     where: { orderId: order.id },
     orderBy: { sequence: 'asc' },
-    select: { id: true, sequence: true, trackingNumber: true, createdAt: true },
+    select: { id: true, sequence: true, trackingNumber: true, cost: true, createdAt: true },
   })
+  const uploads = rows.map(u => ({ ...u, cost: u.cost != null ? Number(u.cost) : null }))
+  const costs = uploads.map(u => u.cost).filter((c): c is number => c != null)
   return NextResponse.json({
     totalQty: totalQtyOf(order.items),
     uploaded: uploads.length,
+    totalCost: costs.length ? costs.reduce((s, c) => s + c, 0) : null,
     finalized: order.workflowStatus !== 'PROCESSING',
     workflowStatus: order.workflowStatus,
     uploads,
