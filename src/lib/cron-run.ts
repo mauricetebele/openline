@@ -99,6 +99,7 @@ export const CRON_REGISTRY: CronDef[] = [
   { name: 'listing-uptime',           schedule: '15,45 * * * *', description: 'Record Amazon listing uptime' },
   { name: 'refresh-nori',             schedule: '* * * * *',     description: 'Auto ShipStation Refresh (NORI) — fires per the /nori interval when enabled' },
   { name: 'disable-nori',             schedule: '0 22,23 * * *', description: 'Turn NORI auto-refresh off daily at 6 PM ET' },
+  { name: 'resume-label-batches',     schedule: '* * * * *',     description: 'Resume any stalled/unfinished label batch (server-side)' },
 ]
 
 // Next fire time (UTC, ms) for a 5-field cron expression, stepping minute-by-minute.

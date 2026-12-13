@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { reapStuckLabelBatches } from '@/lib/label-batch'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +15,11 @@ export async function GET(
 ) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  // Force-fail only genuinely-stalled batches (no progress for 20 min); active
+  // ones keep running via server-side resume. Done before reading so the
+  // response reflects the post-reap state.
+  await reapStuckLabelBatches()
 
   const batch = await prisma.labelBatch.findUnique({
     where: { id: params.batchId },
@@ -28,27 +34,6 @@ export async function GET(
   })
 
   if (!batch) return NextResponse.json({ error: 'Batch not found' }, { status: 404 })
-
-  // Auto-close if stuck RUNNING for over 5 minutes
-  if (batch.status === 'RUNNING' && batch.createdAt < new Date(Date.now() - 10 * 60 * 1000)) {
-    const timedOut = await prisma.labelBatchItem.updateMany({
-      where: { batchId: batch.id, status: { in: ['PENDING', 'RUNNING'] } },
-      data:  { status: 'FAILED', error: 'Batch timed out' },
-    })
-    await prisma.labelBatch.update({
-      where: { id: batch.id },
-      data:  { status: 'COMPLETED', completedAt: new Date(), failed: { increment: timedOut.count } },
-    })
-    batch.status = 'COMPLETED'
-    batch.failed += timedOut.count
-    batch.completedAt = new Date()
-    for (const item of batch.items) {
-      if (item.status === 'PENDING' || item.status === 'RUNNING') {
-        item.status = 'FAILED'
-        item.error = 'Batch timed out'
-      }
-    }
-  }
 
   return NextResponse.json({
     id:          batch.id,
