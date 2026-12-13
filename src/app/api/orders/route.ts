@@ -162,6 +162,8 @@ export async function GET(req: NextRequest) {
           appliedPackagePreset: {
             select: { id: true, name: true },
           },
+          // Row "Labels X/N" badge (uploaded Buy Shipping labels).
+          _count: { select: { labelUploads: true } },
         },
       }),
     ])

@@ -750,8 +750,14 @@ model OrderLabelUpload {
   trackingNumber String?
   sequence       Int
   createdAt      DateTime @default(now())
+  fileName       String? // original uploaded file name
+  carrier        String? // carrier reported by the uploader (e.g. "UPS")
+  contentHash    String? // sha256 (hex) of the ORIGINAL uploaded bytes — dedupe key
+  requestId      String? // NoriRequest.id when uploaded by Nori (retrieve_labels)
+  source         String? // 'manual' | 'nori'
 
   @@index([orderId])
+  @@index([orderId, contentHash])
   @@map("order_label_uploads")
 }
 
@@ -3559,9 +3565,11 @@ model NoriRequest {
   action    String
   status    String   @default("pending") // pending | done | error
   result    String?  @db.Text
+  orderId   String? // Amazon order id (e.g. 112-1234567-1234567) for order-scoped actions (retrieve_labels)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([createdAt])
+  @@index([orderId])
   @@map("nori_requests")
 }

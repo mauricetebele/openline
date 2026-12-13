@@ -20,7 +20,11 @@ const ACTIONS: ActionDef[] = [
   { action: 'shipstation_refresh', label: 'ShipStation Refresh', icon: RefreshCcw },
 ]
 
-const ACTION_LABELS: Record<string, string> = Object.fromEntries(ACTIONS.map(a => [a.action, a.label]))
+const ACTION_LABELS: Record<string, string> = {
+  ...Object.fromEntries(ACTIONS.map(a => [a.action, a.label])),
+  // Order-scoped action (triggered from the Unshipped orders "Labels" modal, no button here).
+  retrieve_labels: 'Retrieve labels',
+}
 
 const SUCCESS_MESSAGE = 'Request sent to Nori, results will show up in your Grok Bot chat'
 const FALLBACK_ERROR = 'Failed to send request to Nori'
@@ -38,6 +42,7 @@ interface NoriRequestRow {
   action: string
   status: string // pending | done | error
   result: string | null
+  orderId?: string | null // Amazon order id for order-scoped actions (retrieve_labels)
   createdAt: string
   updatedAt: string
 }
@@ -311,6 +316,7 @@ export default function NoriControlPanel() {
                     <div className="min-w-0">
                       <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
                         {label ? t(label) : r.action}
+                        {r.orderId && <span data-no-translate className="font-mono"> · {r.orderId}</span>}
                       </span>
                       <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">
                         {new Date(r.createdAt).toLocaleString()}

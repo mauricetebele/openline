@@ -19,6 +19,7 @@ import PickListModal from '@/components/PickListModal'
 import ShipByItemModal from '@/components/ShipByItemModal'
 import WholesaleShippingLabelModal from '@/components/WholesaleShippingLabelModal'
 import SickwCheckButton from '@/components/SickwCheckButton'
+import { canHaveUploadedLabels } from '@/lib/labels/eligibility'
 
 // ─── Scanner confirmation tone (Web Audio API) ──────────────────────────────
 let _audioCtx: AudioContext | null = null
@@ -122,6 +123,7 @@ interface Order {
   weightDimsEnteredAt?: string | null
   pleaseSerialize?: boolean
   pleaseSerializeAt?: string | null
+  _count?: { labelUploads?: number }
 }
 
 // BackMarket "mystery"/quality-control orders ship to their audit facility at
@@ -2957,11 +2959,13 @@ function SectionCard({ title, icon, children, action }: {
 }
 
 function OrderDetailModal({
-  order, onClose, onSkuChanged,
+  order, onClose, onSkuChanged, onOpenLabels,
 }: {
   order: Order
   onClose: () => void
   onSkuChanged?: (itemId: string, newSku: string | null, newTitle: string | null | undefined) => void
+  /** Opens the shipping-labels (upload / Nori retrieve) modal for this order. */
+  onOpenLabels?: () => void
 }) {
   const [addr, setAddr] = useState({
     shipToName: order.shipToName, shipToAddress1: order.shipToAddress1,
@@ -3174,6 +3178,17 @@ function OrderDetailModal({
               )}
             </div>
           </div>
+
+          {onOpenLabels && canHaveUploadedLabels(order) && (
+            <button onClick={onOpenLabels}
+              title="Shipping labels — retrieve from Amazon (Nori) or upload Buy Shipping labels"
+              className="shrink-0 inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
+              <Upload size={12} /> Labels
+              {(order._count?.labelUploads ?? 0) > 0 && (
+                <span className="tabular-nums">{order._count?.labelUploads}/{order.items.reduce((s, i) => s + i.quantityOrdered, 0)}</span>
+              )}
+            </button>
+          )}
 
           <button onClick={handleClose} className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors">
             <X size={16} />
@@ -6046,12 +6061,24 @@ function trackingStatusBadge(info: TrackingResult | undefined, loading: boolean)
 
 // ─── UploadLabelsModal ────────────────────────────────────────────────────────
 // Upload manually-purchased shipping labels (e.g. Amazon "Buy Shipping") for an
-// unshipped order. Each uploaded PDF = 1 label; the server reformats it to 4×6.
-// When uploads reach the order's total qty, the order auto-advances to Awaiting
-// Verification, where the warehouse prints them. Also hosts the grokbot
-// "Retrieve from Amazon" trigger, which shows a live "(X of N uploaded)" spinner.
+// unshipped Amazon MFN order. Each uploaded file (PDF/PNG/JPEG) = 1 label; the
+// server reformats it to 4×6. When uploads reach the order's total qty, the order
+// auto-advances to Awaiting Verification, where the warehouse prints them. Also
+// hosts the Nori "Retrieve from Amazon" trigger (Nori action 'retrieve_labels'),
+// showing the request's pending / done / error state like the Nori panel.
 
-interface UploadProgress { totalQty: number; uploaded: number; finalized: boolean; uploads: { id: string; sequence: number; trackingNumber: string | null; createdAt: string }[] }
+interface UploadedLabelRow {
+  id: string; sequence: number; trackingNumber: string | null; carrier: string | null
+  fileName: string | null; source: string | null; requestId: string | null; createdAt: string
+}
+interface RetrieveRequestRow { id: string; status: string; result: string | null; createdAt: string; updatedAt: string }
+interface LabelSlotState {
+  totalQty: number; uploaded: number; finalized: boolean; workflowStatus: string
+  request: RetrieveRequestRow | null; labels: UploadedLabelRow[]
+}
+
+const RETRIEVE_POLL_MS = 3_000
+const RETRIEVE_STALE_MS = 15 * 60_000 // matches the server-side dedupe window
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -6062,88 +6089,98 @@ function fileToBase64(file: File): Promise<string> {
   })
 }
 
-function UploadLabelsModal({ order, onClose, onFinalized }: { order: Order; onClose: () => void; onFinalized: () => void }) {
-  const [prog, setProg] = useState<UploadProgress | null>(null)
+function UploadLabelsModal({ order, onClose, onFinalized, onUploadedChange }: {
+  order: Order; onClose: () => void; onFinalized: () => void; onUploadedChange?: (uploaded: number) => void
+}) {
+  const [st, setSt] = useState<LabelSlotState | null>(null)
   const [busy, setBusy] = useState(false)
-  const [retrieving, setRetrieving] = useState(false)
+  const [starting, setStarting] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const wasFinalizedRef = useRef<boolean | null>(null)
 
-  const totalQty = prog?.totalQty ?? order.items.reduce((s, i) => s + i.quantityOrdered, 0)
-  const uploaded = prog?.uploaded ?? 0
+  const totalQty = st?.totalQty ?? order.items.reduce((s, i) => s + i.quantityOrdered, 0)
+  const uploaded = st?.uploaded ?? 0
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch(`/api/orders/${order.id}/upload-label`)
-      if (r.ok) setProg(await r.json())
+      const r = await fetch(`/api/orders/${order.id}/retrieve-labels`, { cache: 'no-store' })
+      if (r.ok) setSt(await r.json())
     } catch { /* ignore */ }
   }, [order.id])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { void load() }, [load])
 
-  async function uploadOne(file: File): Promise<{ finalized: boolean } | null> {
+  // Keep the row's "Labels X/N" count in sync.
+  useEffect(() => { if (st) onUploadedChange?.(st.uploaded) }, [st?.uploaded]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Order finalized while the modal is open → toast + close/refresh.
+  useEffect(() => {
+    if (!st) return
+    if (wasFinalizedRef.current === false && st.finalized) {
+      toast.success('All labels in — order moved to Awaiting Verification')
+      onFinalized()
+    }
+    wasFinalizedRef.current = st.finalized
+  }, [st, onFinalized])
+
+  const req = st?.request ?? null
+  const reqAge = req ? Date.now() - new Date(req.createdAt).getTime() : 0
+  const reqStale = req?.status === 'pending' && reqAge > RETRIEVE_STALE_MS
+  const retrieving = (req?.status === 'pending' && !reqStale && !st?.finalized) || starting
+
+  // Poll while a retrieve request is pending; stops on done/error/finalized/stale.
+  useEffect(() => {
+    if (!retrieving || starting) return
+    const id = window.setTimeout(() => { void load() }, RETRIEVE_POLL_MS)
+    return () => window.clearTimeout(id)
+  }, [retrieving, starting, st, load])
+
+  async function uploadOne(file: File) {
     const labelData = await fileToBase64(file)
     const r = await fetch(`/api/orders/${order.id}/upload-label`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ labelData }),
+      body: JSON.stringify({ labelData, fileName: file.name }),
     })
     const d = await r.json().catch(() => ({}))
-    if (!r.ok) { throw new Error(d.error ?? 'Upload failed') }
-    return d
+    if (!r.ok) throw new Error(`${file.name}: ${d.error ?? 'Upload failed'}`)
   }
 
   async function handleFiles(files: FileList | null) {
     if (!files || files.length === 0) return
     setBusy(true); setErr(null)
-    let finalized = false
     try {
       for (const file of Array.from(files)) {
-        if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-          throw new Error(`${file.name} is not a PDF`)
+        if (!/\.(pdf|png|jpe?g)$/i.test(file.name) && !/^(application\/pdf|image\/(png|jpeg))$/.test(file.type)) {
+          throw new Error(`${file.name} is not a PDF, PNG or JPEG`)
         }
-        const res = await uploadOne(file)
-        if (res?.finalized) finalized = true
+        await uploadOne(file)
         await load()
       }
     } catch (e) { setErr(e instanceof Error ? e.message : 'Upload failed') }
     finally {
       setBusy(false)
       if (fileRef.current) fileRef.current.value = ''
-      if (finalized) { toast.success('All labels uploaded — order moved to Awaiting Verification'); onFinalized() }
+      await load()
     }
   }
 
-  // Grokbot trigger: ask the bot to retrieve the labels from Amazon and upload
-  // them, then poll progress so the button shows a live "(X of N uploaded)".
+  // Nori trigger: Nori reprints every Buy Shipping label in Seller Central and
+  // uploads them to /api/nori/labels; we poll the request + upload progress.
   async function triggerRetrieve() {
-    setRetrieving(true); setErr(null)
+    setStarting(true); setErr(null)
     try {
       const r = await fetch(`/api/orders/${order.id}/retrieve-labels`, { method: 'POST' })
-      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error ?? 'Could not start retrieval') }
+      const d: { ok?: boolean; error?: string; deduped?: boolean; request?: RetrieveRequestRow } = await r.json().catch(() => ({}))
+      if (d.request) setSt(prev => prev ? { ...prev, request: d.request! } : prev)
+      if (!r.ok || !d.ok) throw new Error(d.error ?? 'Could not start retrieval')
+      if (d.deduped) toast.info('A retrieval for this order is already in progress')
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not start retrieval')
-      setRetrieving(false)
-      return
-    }
-    // Poll until all labels have landed (or 3 min timeout).
-    const started = Date.now()
-    const poll = async () => {
+    } finally {
+      setStarting(false)
       await load()
-      const r = await fetch(`/api/orders/${order.id}/upload-label`)
-      if (r.ok) {
-        const d: UploadProgress = await r.json()
-        setProg(d)
-        if (d.finalized || d.uploaded >= d.totalQty) {
-          setRetrieving(false)
-          toast.success('Labels retrieved — order moved to Awaiting Verification')
-          onFinalized()
-          return
-        }
-      }
-      if (Date.now() - started > 180_000) { setRetrieving(false); setErr('Retrieval timed out — try again or upload manually.'); return }
-      setTimeout(poll, 2500)
     }
-    setTimeout(poll, 2500)
   }
 
   async function removeUpload(id: string) {
@@ -6154,15 +6191,17 @@ function UploadLabelsModal({ order, onClose, onFinalized }: { order: Order; onCl
     } catch { /* ignore */ } finally { setBusy(false) }
   }
 
-  const complete = uploaded >= totalQty && totalQty > 0
+  const complete = (uploaded >= totalQty && totalQty > 0) || !!st?.finalized
   const statusText = `${uploaded} of ${totalQty} label${totalQty === 1 ? '' : 's'} uploaded`
+  const labelUrl = (id: string, download = false) =>
+    `/api/orders/${order.id}/upload-label/${encodeURIComponent(id)}${download ? '?download=1' : ''}`
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-md flex flex-col max-h-[90vh]" onClick={e => e.stopPropagation()}>
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg flex flex-col max-h-[90vh]" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3 border-b shrink-0">
           <div>
-            <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-2"><Upload size={15} className="text-indigo-600" /> Upload Shipping Labels</h3>
+            <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-2"><Upload size={15} className="text-indigo-600" /> Shipping Labels</h3>
             <p className="text-xs text-gray-500 font-mono mt-0.5">{order.amazonOrderId}</p>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={15} /></button>
@@ -6179,45 +6218,82 @@ function UploadLabelsModal({ order, onClose, onFinalized }: { order: Order; onCl
               <div className={clsx('h-full rounded-full transition-all', complete ? 'bg-emerald-500' : 'bg-indigo-500')}
                 style={{ width: `${totalQty > 0 ? Math.min(100, (uploaded / totalQty) * 100) : 0}%` }} />
             </div>
-            <p className="text-[11px] text-gray-400 mt-1.5">Each PDF is one label and is auto-reformatted to 4×6. When all {totalQty} are in, the order moves to Awaiting Verification to print.</p>
+            <p className="text-[11px] text-gray-400 mt-1.5">Each file (PDF/PNG/JPEG) is one label and is auto-reformatted to 4×6. When all {totalQty} are in, the order moves to Awaiting Verification to print.</p>
           </div>
 
           {err && <div className="flex items-start gap-2 p-2.5 rounded bg-red-50 border border-red-200 text-red-700 text-xs"><AlertCircle size={12} className="shrink-0 mt-0.5" />{err}</div>}
 
+          {/* Latest Nori retrieve_labels request */}
+          {req && (
+            <div className={clsx('rounded-lg border p-2.5 text-xs',
+              retrieving ? 'border-amber-200 bg-amber-50 text-amber-800'
+                : req.status === 'done' ? 'border-green-200 bg-green-50 text-green-800'
+                : req.status === 'error' ? 'border-red-200 bg-red-50 text-red-800'
+                : 'border-gray-200 bg-gray-50 text-gray-600')}>
+              <div className="flex items-center gap-1.5 font-medium">
+                {retrieving ? <Loader2 size={12} className="animate-spin" />
+                  : req.status === 'done' ? <CheckCircle2 size={12} />
+                  : req.status === 'error' ? <AlertCircle size={12} /> : <Clock size={12} />}
+                {retrieving ? `Nori is retrieving labels… (${statusText})`
+                  : req.status === 'done' ? 'Nori finished'
+                  : req.status === 'error' ? 'Nori reported an error'
+                  : 'No response from Nori after 15 min'}
+                <span className="ml-auto font-normal opacity-70">{new Date(req.createdAt).toLocaleString()}</span>
+              </div>
+              {req.result && <p data-no-translate className="mt-1 whitespace-pre-wrap break-words">{req.result}</p>}
+            </div>
+          )}
+
           {!complete && (
             <>
-              {/* Grokbot retrieve trigger */}
+              {/* Nori retrieve trigger */}
               <button onClick={triggerRetrieve} disabled={retrieving || busy}
                 className="w-full h-10 rounded-lg bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-2 hover:bg-indigo-700 disabled:opacity-60">
                 {retrieving
                   ? <><RefreshCcw size={13} className="animate-spin" /> Retrieving… ({statusText})</>
-                  : <><Download size={13} /> Retrieve labels from Amazon</>}
+                  : <><Download size={13} /> {req ? 'Retrieve from Amazon again' : 'Retrieve from Amazon'}</>}
               </button>
 
               {/* Manual upload */}
               <div>
-                <input ref={fileRef} type="file" accept="application/pdf" multiple hidden
+                <input ref={fileRef} type="file" accept="application/pdf,image/png,image/jpeg" multiple hidden
                   onChange={e => handleFiles(e.target.files)} />
-                <button onClick={() => fileRef.current?.click()} disabled={busy || retrieving}
+                <button onClick={() => fileRef.current?.click()} disabled={busy}
                   className="w-full h-10 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 text-xs font-medium flex items-center justify-center gap-2 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-60">
-                  {busy ? <><RefreshCcw size={13} className="animate-spin" /> Uploading…</> : <><Upload size={13} /> Upload label PDF(s) manually</>}
+                  {busy ? <><RefreshCcw size={13} className="animate-spin" /> Uploading…</> : <><Upload size={13} /> Upload label file(s) manually</>}
                 </button>
               </div>
             </>
           )}
 
-          {/* Uploaded list */}
-          {prog && prog.uploads.length > 0 && (
+          {/* Attached labels */}
+          {st && st.labels.length > 0 && (
             <div className="space-y-1">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Uploaded labels</p>
-              {prog.uploads.map(u => (
-                <div key={u.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-gray-100 bg-white text-xs">
-                  <FileText size={13} className="text-indigo-500 shrink-0" />
-                  <span className="text-gray-700">Label {u.sequence}</span>
-                  {u.trackingNumber && <span className="font-mono text-gray-400 truncate">{u.trackingNumber}</span>}
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Attached labels</p>
+              {st.labels.map(u => (
+                <div key={u.id} className="flex items-start gap-2 px-2.5 py-1.5 rounded border border-gray-100 bg-white text-xs">
+                  <FileText size={13} className="text-indigo-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-medium text-gray-700">Label {u.sequence}</span>
+                      <span className={clsx('px-1 rounded text-[9px] font-semibold uppercase',
+                        u.source === 'nori' ? 'bg-indigo-50 text-indigo-600' : 'bg-gray-100 text-gray-500')}>
+                        {u.source === 'nori' ? 'Nori' : 'Manual'}
+                      </span>
+                      {u.carrier && <span className="text-gray-500">{u.carrier}</span>}
+                    </div>
+                    {u.trackingNumber && <div className="font-mono text-gray-500 truncate">{u.trackingNumber}</div>}
+                    <div className="text-[10px] text-gray-400 truncate">
+                      {u.fileName ? <span data-no-translate>{u.fileName} · </span> : null}{new Date(u.createdAt).toLocaleString()}
+                    </div>
+                  </div>
+                  <a href={labelUrl(u.id)} target="_blank" rel="noopener noreferrer" title="View 4×6 label"
+                    className="text-gray-400 hover:text-indigo-600 mt-0.5"><Eye size={12} /></a>
+                  <a href={labelUrl(u.id, true)} title="Download 4×6 label"
+                    className="text-gray-400 hover:text-indigo-600 mt-0.5"><Download size={12} /></a>
                   {!complete && (
                     <button onClick={() => removeUpload(u.id)} disabled={busy} title="Remove"
-                      className="ml-auto text-gray-300 hover:text-red-500 disabled:opacity-40"><Trash2 size={12} /></button>
+                      className="text-gray-300 hover:text-red-500 disabled:opacity-40 mt-0.5"><Trash2 size={12} /></button>
                   )}
                 </div>
               ))}
@@ -7815,6 +7891,7 @@ export default function UnshippedOrders() {
       {showPresetModal && <PresetManagementModal onClose={() => setShowPresetModal(false)} onChange={fetchPresets} />}
       {showPackagePresetModal && <PackagePresetManagementModal onClose={() => setShowPackagePresetModal(false)} onChange={fetchPackagePresets} />}
       {detailOrder  && <OrderDetailModal  order={detailOrder}  onClose={() => setDetailOrder(null)}
+          onOpenLabels={() => setUploadLabelsOrder(detailOrder)}
           onSkuChanged={(itemId, newSku, newTitle) => setOrders(prev => prev.map(o => o.id !== detailOrder.id ? o : {
             ...o, items: o.items.map(i => i.id === itemId
               ? { ...i, sellerSku: newSku, ...(newTitle != null ? { title: newTitle } : {}) }
@@ -7831,7 +7908,10 @@ export default function UnshippedOrders() {
         />
       )}
       {verifyOrder  && <VerifyOrderModal  order={verifyOrder}  onClose={() => setVerifyOrder(null)}  onVerified={() => { setVerifyOrder(null); setFetchKey(k => k + 1) }} />}
-      {uploadLabelsOrder && <UploadLabelsModal order={uploadLabelsOrder} onClose={() => setUploadLabelsOrder(null)} onFinalized={() => { setUploadLabelsOrder(null); setFetchKey(k => k + 1) }} />}
+      {uploadLabelsOrder && <UploadLabelsModal order={uploadLabelsOrder} onClose={() => setUploadLabelsOrder(null)}
+          onFinalized={() => { setUploadLabelsOrder(null); setDetailOrder(null); setFetchKey(k => k + 1) }}
+          onUploadedChange={n => setOrders(prev => prev.map(o => o.id !== uploadLabelsOrder.id ? o : { ...o, _count: { ...o._count, labelUploads: n } }))}
+        />}
       {shipByItemData && (
         <ShipByItemModal
           order={shipByItemData.order}
@@ -9232,12 +9312,18 @@ export default function UnshippedOrders() {
                               </>
                             )
                           })()}
-                          {/* Upload manually-purchased (Buy Shipping) labels → reformat to 4×6 */}
-                          <button onClick={() => setUploadLabelsOrder(order)}
-                            title="Upload shipping labels (e.g. bought via Amazon Buy Shipping)"
-                            className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
-                            <Upload size={10} /> Labels
-                          </button>
+                          {/* Buy Shipping labels (manual upload / Nori retrieve) — Amazon MFN unshipped only */}
+                          {canHaveUploadedLabels(order) && (() => {
+                            const n = order._count?.labelUploads ?? 0
+                            const tq = order.items.reduce((s, i) => s + i.quantityOrdered, 0)
+                            return (
+                              <button onClick={() => setUploadLabelsOrder(order)}
+                                title="Shipping labels — retrieve from Amazon (Nori) or upload Buy Shipping labels"
+                                className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
+                                <Upload size={10} /> Labels{n > 0 && <span className="tabular-nums"> {n}/{tq}</span>}
+                              </button>
+                            )
+                          })()}
                           <button onClick={() => handleUnprocess(order)} disabled={isUnprocessing} title="Unprocess — release inventory reservation"
                             className="inline-flex items-center justify-center h-6 w-6 rounded text-[10px] text-gray-400 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40 transition-colors">
                             {isUnprocessing ? <RefreshCcw size={10} className="animate-spin" /> : <RotateCcw size={10} />}
