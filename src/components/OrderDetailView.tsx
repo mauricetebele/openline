@@ -3,7 +3,7 @@ import { useState, useEffect, Fragment } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   ArrowLeft, Package, MapPin, Truck, Hash, FileText, Printer,
-  CheckCircle2, AlertCircle, AlertTriangle, Loader2, RotateCcw, Landmark, Smartphone, ChevronRight, Download, ExternalLink,
+  CheckCircle2, AlertCircle, AlertTriangle, Loader2, RotateCcw, Landmark, Smartphone, ChevronRight, Download, ExternalLink, X,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { generateOrderInvoicePDF } from '@/lib/generate-order-invoice'
@@ -436,6 +436,7 @@ const bmMoney = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString
 type AmazonTxn = {
   id: string; transactionType: string; transactionStatus: string
   postedDate: string; totalAmount: number; currency: string; description: string | null
+  shipmentId?: string | null
   breakdown?: { label: string; amount: number }[]
 }
 // Friendly labels for Amazon transaction types (mirrors the transactions list route).
@@ -444,6 +445,89 @@ const AMZ_TXN_LABEL: Record<string, string> = {
   GuaranteeClaimRefund: 'A-to-z Claim Refund', ServiceFee: 'Service Fee',
   Adjustment: 'Adjustment', MiscellaneousLedgerAdjustment: 'Ledger Adjustment',
   Transfer: 'Transfer', FBAInventoryReimbursement: 'FBA Reimbursement',
+}
+
+// Full timestamp for the detailed transaction modal.
+const fmtFull = (iso: string | null | undefined): string => {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  return isNaN(d.getTime()) ? '—' : d.toLocaleString('en-US', {
+    year: 'numeric', month: 'short', day: 'numeric',
+    hour: 'numeric', minute: '2-digit', second: '2-digit',
+  })
+}
+
+/** Detailed, scrollable transaction list for an Amazon order — opened from the
+ *  Amazon Financials card. Shows every transaction with its full date/time,
+ *  status, description, shipment id, and complete fee breakdown. */
+function AmazonFinancialsModal({
+  amazonOrderId, transactions, onClose,
+}: {
+  amazonOrderId: string | null
+  transactions: AmazonTxn[]
+  onClose: () => void
+}) {
+  const net = transactions.reduce((s, t) => s + t.totalAmount, 0)
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div
+        className="bg-white dark:bg-gray-900 rounded-xl shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3 border-b border-gray-200 dark:border-white/10 flex items-center gap-2 shrink-0">
+          <Landmark size={15} className="text-indigo-600" />
+          <h3 className="text-sm font-bold text-gray-900 dark:text-white">Amazon Transaction Detail</h3>
+          <span className="ml-auto text-xs font-mono text-gray-400">{amazonOrderId}</span>
+          <button onClick={onClose} className="ml-1 p-0.5 rounded hover:bg-gray-100 dark:hover:bg-white/10 text-gray-400 hover:text-gray-700 dark:hover:text-white">
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="px-4 py-3 overflow-y-auto space-y-2.5">
+          <div className="text-[11px] text-gray-500 dark:text-gray-400">
+            {transactions.length} transaction{transactions.length === 1 ? '' : 's'} tied to this order.
+          </div>
+          {transactions.map((t) => (
+            <div key={t.id} className="rounded-lg border border-gray-200 dark:border-white/10 overflow-hidden">
+              <div className="flex items-start justify-between gap-2 px-3 py-2 bg-gray-50 dark:bg-white/5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-gray-900 dark:text-white">{AMZ_TXN_LABEL[t.transactionType] ?? t.transactionType}</span>
+                    <span className="text-[9px] uppercase tracking-wide px-1.5 py-px rounded-full bg-gray-200 dark:bg-white/10 text-gray-600 dark:text-gray-300">{t.transactionStatus}</span>
+                  </div>
+                  <div className="text-[10px] text-gray-500 dark:text-gray-400 mt-0.5">{fmtFull(t.postedDate)}</div>
+                </div>
+                <span className={clsx('text-sm font-bold tabular-nums shrink-0', t.totalAmount < 0 ? 'text-red-600' : 'text-green-700')}>{bmMoney(t.totalAmount)}</span>
+              </div>
+              <div className="px-3 py-2 space-y-1.5">
+                {(t.description || t.transactionType) && (
+                  <div className="text-[11px] text-gray-600 dark:text-gray-300">{t.description || t.transactionType}</div>
+                )}
+                {t.shipmentId && (
+                  <div className="text-[10px] text-gray-400 font-mono">Shipment {t.shipmentId}</div>
+                )}
+                {t.breakdown && t.breakdown.length > 0 && (
+                  <div className="pt-1 border-t border-dashed border-gray-200 dark:border-white/10 space-y-0.5">
+                    {t.breakdown.map((b, i) => (
+                      <div key={i} className="flex justify-between gap-2 text-[11px]">
+                        <span className="text-gray-500 dark:text-gray-400">{b.label}</span>
+                        <span className={clsx('tabular-nums', b.amount < 0 ? 'text-red-600' : 'text-green-700')}>{bmMoney(b.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="px-4 py-3 border-t border-gray-200 dark:border-white/10 flex justify-between items-center shrink-0">
+          <span className="text-xs font-bold text-gray-700 dark:text-gray-300">Net to seller</span>
+          <span className={clsx('text-sm font-bold tabular-nums', net < 0 ? 'text-red-600' : 'text-gray-900 dark:text-white')}>{bmMoney(net)}</span>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export default function OrderDetailView({ orderId }: { orderId: string }) {
@@ -462,6 +546,7 @@ export default function OrderDetailView({ orderId }: { orderId: string }) {
   const [notesDraft, setNotesDraft] = useState('')
   const [notesSaving, setNotesSaving] = useState(false)
   const [notesSaved, setNotesSaved] = useState(false)
+  const [showAmzFinModal, setShowAmzFinModal] = useState(false)
 
   // Keep the notes textarea in sync with the loaded order.
   useEffect(() => { setNotesDraft(order?.internalNotes ?? '') }, [order?.internalNotes])
@@ -795,7 +880,14 @@ export default function OrderDetailView({ orderId }: { orderId: string }) {
           {/* Amazon Financials — all Finances-API transactions tied to this order */}
           {order.orderSource === 'amazon' && order.amazonTransactions && order.amazonTransactions.length > 0 && (
             <Section title="Amazon Financials" icon={<Landmark size={12} />}>
-              <div className="space-y-0.5">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setShowAmzFinModal(true)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowAmzFinModal(true) } }}
+                title="View detailed transaction list"
+                className="space-y-0.5 -mx-1 px-1 rounded-md cursor-pointer hover:bg-gray-50 dark:hover:bg-white/5 transition-colors"
+              >
                 {order.amazonTransactions.map((t) => (
                   <div key={t.id}>
                     <div className="flex justify-between gap-2 text-[11px] py-0.5">
@@ -821,8 +913,18 @@ export default function OrderDetailView({ orderId }: { orderId: string }) {
                   <span className="text-gray-700 dark:text-gray-300">Net</span>
                   <span className="text-gray-900 dark:text-white tabular-nums">{bmMoney(order.amazonTransactions.reduce((s, t) => s + t.totalAmount, 0))}</span>
                 </div>
+                <div className="flex items-center justify-end gap-0.5 text-[10px] text-blue-600 dark:text-blue-400 pt-0.5">
+                  View detailed transactions <ChevronRight size={11} />
+                </div>
               </div>
             </Section>
+          )}
+          {showAmzFinModal && order.amazonTransactions && (
+            <AmazonFinancialsModal
+              amazonOrderId={order.amazonOrderId}
+              transactions={order.amazonTransactions}
+              onClose={() => setShowAmzFinModal(false)}
+            />
           )}
         </div>
 
