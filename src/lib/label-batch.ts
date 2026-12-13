@@ -17,6 +17,9 @@ import { enrichSingleOrderAddress } from '@/lib/shipstation/enrich-orders'
 
 /** Leave 30s of headroom before the Vercel timeout to safely chain */
 const MAX_RUN_MS = 260_000 // 4 min 20s (out of 5 min maxDuration)
+/** A RUNNING item untouched longer than this is assumed abandoned (crashed
+ *  worker) and may be re-claimed. Must exceed a single label purchase. */
+const STALE_ITEM_MS = 180_000 // 3 min
 
 export async function runLabelBatch(batchId: string): Promise<void> {
   const startedAt = Date.now()
@@ -72,12 +75,21 @@ export async function runLabelBatch(batchId: string): Promise<void> {
     'FEDEX_LARGE_BOX', 'FEDEX_EXTRA_LARGE_BOX', 'FEDEX_TUBE',
   ])
 
-  // ── 4. Load batch with PENDING items only ─────────────────────────────────
+  // ── 4. Load batch with claimable items: PENDING, plus RUNNING items abandoned
+  //      by a crashed worker (stale). Each is atomically claimed in the loop, so
+  //      this invocation can safely run alongside another (client re-trigger +
+  //      resume cron) without double-processing. ─────────────────────────────
+  const staleCutoff = new Date(Date.now() - STALE_ITEM_MS)
   const batch = await prisma.labelBatch.findUnique({
     where:   { id: batchId },
     include: {
       items: {
-        where:   { status: 'PENDING' },
+        where: {
+          OR: [
+            { status: 'PENDING' },
+            { status: 'RUNNING', updatedAt: { lt: staleCutoff } },
+          ],
+        },
         include: {
           order: {
             include: { appliedPreset: true, appliedPackagePreset: true },
@@ -89,12 +101,10 @@ export async function runLabelBatch(batchId: string): Promise<void> {
   })
   if (!batch) throw new Error(`Batch ${batchId} not found`)
 
-  // Nothing left to process — mark done
+  // Nothing claimable right now — finalize only if truly done (no item left in a
+  // non-terminal state across the whole batch), else leave it for the resume path.
   if (batch.items.length === 0) {
-    await prisma.labelBatch.update({
-      where: { id: batchId },
-      data:  { status: 'COMPLETED', completedAt: new Date() },
-    })
+    await finalizeLabelBatchIfDone(batchId)
     return
   }
 
@@ -113,11 +123,37 @@ export async function runLabelBatch(batchId: string): Promise<void> {
 
     const order = item.order
 
-    // Mark item RUNNING
-    await prisma.labelBatchItem.update({
-      where: { id: item.id },
-      data:  { status: 'RUNNING' },
+    // ── Atomically CLAIM the item (PENDING, or a stale RUNNING left by a crash).
+    //    If another concurrent worker already claimed it, count is 0 — skip. This
+    //    is the single gate that makes concurrent invocations safe. ───────────
+    const claim = await prisma.labelBatchItem.updateMany({
+      where: {
+        id: item.id,
+        OR: [
+          { status: 'PENDING' },
+          { status: 'RUNNING', updatedAt: { lt: staleCutoff } },
+        ],
+      },
+      data: { status: 'RUNNING' },
     })
+    if (claim.count === 0) continue // another worker owns this item
+
+    // ── Idempotency: if a label already exists (bought on a prior run that
+    //    crashed before recording, or elsewhere), never re-buy — just finish. ──
+    const existing = await prisma.orderLabel.findUnique({
+      where:  { orderId: order.id },
+      select: { trackingNumber: true },
+    })
+    if (existing?.trackingNumber) {
+      await prisma.order.update({
+        where: { id: order.id },
+        data:  { workflowStatus: 'AWAITING_VERIFICATION' },
+      }).catch(() => {})
+      completedCount++
+      await prisma.labelBatchItem.update({ where: { id: item.id }, data: { status: 'COMPLETED' } })
+      await prisma.labelBatch.update({ where: { id: batchId }, data: { completed: completedCount } })
+      continue
+    }
 
     try {
       // Reject orders Amazon has already marked as shipped
@@ -494,10 +530,58 @@ export async function runLabelBatch(batchId: string): Promise<void> {
     }
   }
 
-  // ── 6. Mark batch COMPLETED ───────────────────────────────────────────────
+  // ── 6. Finalize — only COMPLETE when every item is terminal (a concurrent
+  //      worker may still be finishing some). Otherwise leave RUNNING for the
+  //      resume path (client re-trigger / cron) to finish and finalize. ───────
+  await finalizeLabelBatchIfDone(batchId)
+}
+
+/**
+ * Marks a batch COMPLETED only when no item is still PENDING/RUNNING, syncing the
+ * completed/failed counters to the true item counts. Safe to call from multiple
+ * workers / the reaper. No-op while work remains.
+ */
+export async function finalizeLabelBatchIfDone(batchId: string): Promise<boolean> {
+  const [remaining, completed, failed] = await Promise.all([
+    prisma.labelBatchItem.count({ where: { batchId, status: { in: ['PENDING', 'RUNNING'] } } }),
+    prisma.labelBatchItem.count({ where: { batchId, status: 'COMPLETED' } }),
+    prisma.labelBatchItem.count({ where: { batchId, status: 'FAILED' } }),
+  ])
+  if (remaining > 0) {
+    // keep counters fresh for the progress UI while work continues
+    await prisma.labelBatch.update({ where: { id: batchId }, data: { completed, failed } }).catch(() => {})
+    return false
+  }
   await prisma.labelBatch.update({
     where: { id: batchId },
-    data:  { status: 'COMPLETED', completedAt: new Date() },
+    data:  { status: 'COMPLETED', completedAt: new Date(), completed, failed },
   })
+  return true
+}
+
+/**
+ * Dead-letter reaper: force-fail batches that have made NO progress for a long
+ * time (genuinely stuck — e.g. a persistent config error). Progress-based, so a
+ * long-but-advancing batch is never killed. Called from the status endpoints.
+ */
+const STALL_FAIL_MS = 20 * 60 * 1000 // 20 min with zero item activity
+export async function reapStuckLabelBatches(): Promise<void> {
+  const running = await prisma.labelBatch.findMany({
+    where:  { status: 'RUNNING' },
+    select: { id: true, createdAt: true, items: { select: { updatedAt: true }, orderBy: { updatedAt: 'desc' }, take: 1 } },
+  })
+  const cutoff = Date.now() - STALL_FAIL_MS
+  for (const b of running) {
+    const lastTouch = b.items[0]?.updatedAt ?? b.createdAt
+    if (lastTouch.getTime() >= cutoff) continue // still progressing — leave it
+    const timedOut = await prisma.labelBatchItem.updateMany({
+      where: { batchId: b.id, status: { in: ['PENDING', 'RUNNING'] } },
+      data:  { status: 'FAILED', error: 'Batch stalled — no progress for 20 minutes' },
+    })
+    await prisma.labelBatch.update({
+      where: { id: b.id },
+      data:  { status: 'COMPLETED', completedAt: new Date(), failed: { increment: timedOut.count } },
+    })
+  }
 }
 

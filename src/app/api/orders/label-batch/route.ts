@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { requireAdmin } from '@/lib/auth-helpers'
+import { reapStuckLabelBatches } from '@/lib/label-batch'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300 // 5 minutes — batch labels can take a while
@@ -87,22 +88,9 @@ export async function GET(_req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  // Auto-close stale batches stuck in RUNNING for over 5 minutes
-  const staleThreshold = new Date(Date.now() - 10 * 60 * 1000)
-  const staleBatches = await prisma.labelBatch.findMany({
-    where: { status: 'RUNNING', createdAt: { lt: staleThreshold } },
-    select: { id: true },
-  })
-  for (const sb of staleBatches) {
-    const timedOut = await prisma.labelBatchItem.updateMany({
-      where: { batchId: sb.id, status: { in: ['PENDING', 'RUNNING'] } },
-      data:  { status: 'FAILED', error: 'Batch timed out' },
-    })
-    await prisma.labelBatch.update({
-      where: { id: sb.id },
-      data:  { status: 'COMPLETED', completedAt: new Date(), failed: { increment: timedOut.count } },
-    })
-  }
+  // Only reap batches genuinely stalled (no progress for 20 min) — never a
+  // long-but-advancing batch. Server-side resume keeps active batches moving.
+  await reapStuckLabelBatches()
 
   const batches = await prisma.labelBatch.findMany({
     orderBy: { createdAt: 'desc' },
