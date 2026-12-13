@@ -12,19 +12,24 @@
  * and the order advances to AWAITING_VERIFICATION — at which point the
  * warehouse can print them from the Awaiting Verification printer button.
  *
- * POST body (JSON): { labelData: string (base64 PDF), trackingNumber?: string }
- * This is the same contract an automated uploader (e.g. grokbot) can call.
+ * POST body (JSON): { labelData: string (base64 PDF/PNG/JPEG), trackingNumber?: string,
+ *                     carrier?: string, fileName?: string }
+ * Save/dedupe/qty-cap/finalize logic lives in src/lib/labels/save-upload.ts and
+ * is shared with the Nori callback (POST /api/nori/labels).
+ *
+ * View/download one stored label: GET /api/orders/[orderId]/upload-label/[uploadId]
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
-import { reformatPdfTo4x6, mergeLabelPdfs } from '@/lib/labels/reformat-4x6'
+import { saveLabelUploads, listLabelUploads, totalQtyOf, type SkipCode } from '@/lib/labels/save-upload'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-const totalQtyOf = (items: { quantityOrdered: number }[]) =>
-  items.reduce((s, i) => s + (i.quantityOrdered ?? 0), 0)
+const SKIP_STATUS: Record<SkipCode, number> = {
+  duplicate: 409, qty_full: 409, not_unshipped: 409, unsupported: 415, invalid: 422,
+}
 
 export async function POST(
   req: NextRequest,
@@ -35,7 +40,7 @@ export async function POST(
 
   const order = await prisma.order.findUnique({
     where: { id: params.orderId },
-    include: { items: { select: { quantityOrdered: true } } },
+    select: { id: true, workflowStatus: true },
   })
   if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
   if (order.workflowStatus !== 'PROCESSING') {
@@ -44,69 +49,26 @@ export async function POST(
 
   const body = await req.json().catch(() => ({}))
   const rawLabel: string | undefined = typeof body.labelData === 'string' ? body.labelData : undefined
-  const trackingNumber: string | null =
-    typeof body.trackingNumber === 'string' && body.trackingNumber.trim() ? body.trackingNumber.trim() : null
   if (!rawLabel) return NextResponse.json({ error: 'labelData (base64 PDF) is required' }, { status: 400 })
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
-  const totalQty = totalQtyOf(order.items)
-  const existing = await prisma.orderLabelUpload.count({ where: { orderId: order.id } })
-  if (existing >= totalQty) {
-    return NextResponse.json({ error: `All ${totalQty} label(s) already uploaded for this order.` }, { status: 409 })
-  }
+  const result = await saveLabelUploads(order.id, [{
+    fileName: str(body.fileName),
+    bytes: new Uint8Array(Buffer.from(rawLabel, 'base64')),
+    trackingNumber: str(body.trackingNumber),
+    carrier: str(body.carrier),
+  }], { source: 'manual' })
 
-  // Reformat the uploaded PDF to a single-page 4×6 label.
-  let reformatted: string
-  try {
-    const srcBytes = new Uint8Array(Buffer.from(rawLabel, 'base64'))
-    if (srcBytes.length === 0) throw new Error('Empty file')
-    const out = await reformatPdfTo4x6(srcBytes)
-    reformatted = Buffer.from(out).toString('base64')
-  } catch (e) {
+  if (result.saved === 0) {
+    const skip = result.skipped[0]
     return NextResponse.json(
-      { error: `Could not reformat this PDF to a 4×6 label: ${e instanceof Error ? e.message : 'invalid PDF'}` },
-      { status: 422 },
+      { error: skip?.reason ?? 'Label was not saved', uploaded: result.uploaded, totalQty: result.totalQty },
+      { status: skip ? SKIP_STATUS[skip.code] : 422 },
     )
   }
-
-  await prisma.orderLabelUpload.create({
-    data: { orderId: order.id, labelData: reformatted, trackingNumber, sequence: existing + 1 },
+  return NextResponse.json({
+    uploaded: result.uploaded, totalQty: result.totalQty, finalized: result.finalized, labels: result.labels,
   })
-  const uploaded = existing + 1
-
-  // Finalize when every label is in: merge → OrderLabel → advance to verification.
-  let finalized = false
-  if (uploaded >= totalQty) {
-    const uploads = await prisma.orderLabelUpload.findMany({
-      where: { orderId: order.id },
-      orderBy: { sequence: 'asc' },
-      select: { labelData: true, trackingNumber: true },
-    })
-    const mergedBytes = await mergeLabelPdfs(uploads.map(u => u.labelData))
-    const mergedB64 = Buffer.from(mergedBytes).toString('base64')
-    const trackings = uploads.map(u => u.trackingNumber).filter(Boolean) as string[]
-    const labelTracking = trackings.length ? Array.from(new Set(trackings)).join(', ') : (order.shipTracking || 'MANUAL UPLOAD')
-
-    await prisma.$transaction([
-      prisma.orderLabel.upsert({
-        where:  { orderId: order.id },
-        create: {
-          orderId: order.id, trackingNumber: labelTracking, labelData: mergedB64,
-          labelFormat: 'pdf', carrier: 'Amazon Buy Shipping', isTest: false,
-        },
-        update: {
-          trackingNumber: labelTracking, labelData: mergedB64, labelFormat: 'pdf',
-          carrier: 'Amazon Buy Shipping',
-        },
-      }),
-      prisma.order.update({
-        where: { id: order.id },
-        data: { workflowStatus: 'AWAITING_VERIFICATION' },
-      }),
-    ])
-    finalized = true
-  }
-
-  return NextResponse.json({ uploaded, totalQty, finalized })
 }
 
 export async function GET(
@@ -122,11 +84,7 @@ export async function GET(
   })
   if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
 
-  const uploads = await prisma.orderLabelUpload.findMany({
-    where: { orderId: order.id },
-    orderBy: { sequence: 'asc' },
-    select: { id: true, sequence: true, trackingNumber: true, createdAt: true },
-  })
+  const uploads = await listLabelUploads(order.id)
   return NextResponse.json({
     totalQty: totalQtyOf(order.items),
     uploaded: uploads.length,

@@ -15,6 +15,8 @@ const PUBLIC_PATHS = [
   '/api/nori/result',
   // Nori chargeback sync — same Bearer auth (NORI_RESULT_KEY).
   '/api/nori/chargebacks',
+  // Nori label upload/status for retrieve_labels — same Bearer auth (NORI_RESULT_KEY).
+  '/api/nori/labels',
 ]
 
 export function middleware(req: NextRequest) {
