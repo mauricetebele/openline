@@ -436,6 +436,7 @@ const bmMoney = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString
 type AmazonTxn = {
   id: string; transactionType: string; transactionStatus: string
   postedDate: string; totalAmount: number; currency: string; description: string | null
+  breakdown?: { label: string; amount: number }[]
 }
 // Friendly labels for Amazon transaction types (mirrors the transactions list route).
 const AMZ_TXN_LABEL: Record<string, string> = {
@@ -796,11 +797,24 @@ export default function OrderDetailView({ orderId }: { orderId: string }) {
             <Section title="Amazon Financials" icon={<Landmark size={12} />}>
               <div className="space-y-0.5">
                 {order.amazonTransactions.map((t) => (
-                  <div key={t.id} className="flex justify-between gap-2 text-[11px] py-0.5">
-                    <span className="text-gray-500 dark:text-gray-400 truncate" title={`${t.description ?? t.transactionType} · ${t.transactionStatus} · ${fmtD(t.postedDate)}`}>
-                      {AMZ_TXN_LABEL[t.transactionType] ?? t.transactionType}
-                    </span>
-                    <span className={clsx('tabular-nums shrink-0', t.totalAmount < 0 ? 'text-red-600' : 'text-green-700')}>{bmMoney(t.totalAmount)}</span>
+                  <div key={t.id}>
+                    <div className="flex justify-between gap-2 text-[11px] py-0.5">
+                      <span className="text-gray-500 dark:text-gray-400 truncate" title={`${t.description ?? t.transactionType} · ${t.transactionStatus} · ${fmtD(t.postedDate)}`}>
+                        {AMZ_TXN_LABEL[t.transactionType] ?? t.transactionType}
+                      </span>
+                      <span className={clsx('tabular-nums shrink-0', t.totalAmount < 0 ? 'text-red-600' : 'text-green-700')}>{bmMoney(t.totalAmount)}</span>
+                    </div>
+                    {/* Fee/charge breakdown (product charges, referral/commission, FBA fees, taxes…) */}
+                    {t.breakdown && t.breakdown.length > 0 && (
+                      <div className="pl-3 border-l border-gray-200 dark:border-white/10 ml-1 mb-0.5">
+                        {t.breakdown.map((b, i) => (
+                          <div key={i} className="flex justify-between gap-2 text-[10px] leading-tight py-px">
+                            <span className="text-gray-400 dark:text-gray-500 truncate">{b.label}</span>
+                            <span className={clsx('tabular-nums shrink-0', b.amount < 0 ? 'text-red-500/80' : 'text-green-600/80')}>{bmMoney(b.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))}
                 <div className="border-t border-gray-200 dark:border-white/10 mt-1 pt-1 flex justify-between text-[11px] font-bold">
