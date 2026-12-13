@@ -21,6 +21,57 @@ if (typeof (Promise as unknown as { withResolvers?: unknown }).withResolvers !==
   }
 }
 
+// pdfjs references the DOMMatrix global (present in browsers / newer Node), which
+// the serverless Node runtime lacks. Provide a minimal 2-D implementation — only
+// the geometry methods pdfjs touches — before pdfjs is imported.
+if (typeof (globalThis as { DOMMatrix?: unknown }).DOMMatrix === 'undefined') {
+  class DOMMatrixPolyfill {
+    a = 1; b = 0; c = 0; d = 1; e = 0; f = 0
+    constructor(init?: number[] | Float32Array | Float64Array | DOMMatrixPolyfill) {
+      if (Array.isArray(init) || init instanceof Float32Array || init instanceof Float64Array) {
+        const m = init as ArrayLike<number>
+        if (m.length === 6) { this.a = m[0]; this.b = m[1]; this.c = m[2]; this.d = m[3]; this.e = m[4]; this.f = m[5] }
+        else if (m.length === 16) { this.a = m[0]; this.b = m[1]; this.c = m[4]; this.d = m[5]; this.e = m[12]; this.f = m[13] }
+      } else if (init && typeof init === 'object') {
+        const o = init as DOMMatrixPolyfill
+        this.a = o.a ?? 1; this.b = o.b ?? 0; this.c = o.c ?? 0; this.d = o.d ?? 1; this.e = o.e ?? 0; this.f = o.f ?? 0
+      }
+    }
+    get m11() { return this.a } get m12() { return this.b }
+    get m21() { return this.c } get m22() { return this.d }
+    get m41() { return this.e } get m42() { return this.f }
+    get is2D() { return true }
+    get isIdentity() { return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0 }
+    static _mul(m1: DOMMatrixPolyfill, m2: DOMMatrixPolyfill) {
+      return new DOMMatrixPolyfill([
+        m1.a * m2.a + m1.c * m2.b, m1.b * m2.a + m1.d * m2.b,
+        m1.a * m2.c + m1.c * m2.d, m1.b * m2.c + m1.d * m2.d,
+        m1.a * m2.e + m1.c * m2.f + m1.e, m1.b * m2.e + m1.d * m2.f + m1.f,
+      ])
+    }
+    multiply(o: DOMMatrixPolyfill) { return DOMMatrixPolyfill._mul(this, new DOMMatrixPolyfill(o)) }
+    multiplySelf(o: DOMMatrixPolyfill) { Object.assign(this, this.multiply(o)); return this }
+    preMultiplySelf(o: DOMMatrixPolyfill) { Object.assign(this, DOMMatrixPolyfill._mul(new DOMMatrixPolyfill(o), this)); return this }
+    translate(tx = 0, ty = 0) { return this.multiply(new DOMMatrixPolyfill([1, 0, 0, 1, tx, ty])) }
+    translateSelf(tx = 0, ty = 0) { return this.multiplySelf(new DOMMatrixPolyfill([1, 0, 0, 1, tx, ty])) }
+    scale(sx = 1, sy?: number) { const y = sy ?? sx; return this.multiply(new DOMMatrixPolyfill([sx, 0, 0, y, 0, 0])) }
+    scaleSelf(sx = 1, sy?: number) { const y = sy ?? sx; return this.multiplySelf(new DOMMatrixPolyfill([sx, 0, 0, y, 0, 0])) }
+    rotate(deg = 0) { const r = (deg * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r); return this.multiply(new DOMMatrixPolyfill([cos, sin, -sin, cos, 0, 0])) }
+    transformPoint(p: { x?: number; y?: number } = {}) {
+      const x = p.x ?? 0, y = p.y ?? 0
+      return { x: this.a * x + this.c * y + this.e, y: this.b * x + this.d * y + this.f, z: 0, w: 1 }
+    }
+    inverse() {
+      const det = this.a * this.d - this.b * this.c
+      if (!det) return new DOMMatrixPolyfill()
+      const ia = this.d / det, ib = -this.b / det, ic = -this.c / det, id = this.a / det
+      return new DOMMatrixPolyfill([ia, ib, ic, id, -(ia * this.e + ic * this.f), -(ib * this.e + id * this.f)])
+    }
+    invertSelf() { Object.assign(this, this.inverse()); return this }
+  }
+  ;(globalThis as { DOMMatrix?: unknown }).DOMMatrix = DOMMatrixPolyfill
+}
+
 const PT_4x6_W = 288 // 4"
 const PT_4x6_H = 432 // 6"
 
