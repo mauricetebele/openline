@@ -19,6 +19,15 @@ const nextConfig = {
     // @anthropic-ai/sdk: Next 14.1's server bundling mangles a regex in the SDK
     // ("Range out of order in character class") — load it from node_modules instead.
     serverComponentsExternalPackages: ['@prisma/client', 'firebase-admin', 'xlsx', '@anthropic-ai/sdk', 'pdfjs-dist'],
+    // pdfjs loads its worker via a dynamic path, so Vercel's file tracing misses
+    // pdf.worker.mjs and the lambda crashes with "Cannot find module … pdf.worker.mjs".
+    // Force the worker (and font/cmap data) into the lambda for the label routes.
+    outputFileTracingIncludes: {
+      '/api/**': [
+        './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+        './node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+      ],
+    },
   },
   webpack: (config) => {
     const path = require('path')
