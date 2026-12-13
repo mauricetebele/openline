@@ -18,11 +18,13 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 const IDLE_MS = 90_000 // only resume batches with no item activity for 90s
+const MAX_AGE_MS = 24 * 60 * 60 * 1000 // never revive batches older than a day — abandoned, not resumable
 
 export const GET = cronGet('resume-label-batches', async () => {
   const candidates = await prisma.labelBatch.findMany({
     where: {
       status: { in: ['PENDING', 'RUNNING'] },
+      createdAt: { gte: new Date(Date.now() - MAX_AGE_MS) }, // only recent batches
       items:  { some: { status: { in: ['PENDING', 'RUNNING'] } } },
     },
     select: {

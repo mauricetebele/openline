@@ -145,10 +145,14 @@ export async function runLabelBatch(batchId: string): Promise<void> {
       select: { trackingNumber: true },
     })
     if (existing?.trackingNumber) {
-      await prisma.order.update({
-        where: { id: order.id },
-        data:  { workflowStatus: 'AWAITING_VERIFICATION' },
-      }).catch(() => {})
+      // Only advance orders still being processed — never drag an already
+      // shipped/cancelled/old order backward into AWAITING_VERIFICATION.
+      if (order.workflowStatus === 'PROCESSING') {
+        await prisma.order.update({
+          where: { id: order.id },
+          data:  { workflowStatus: 'AWAITING_VERIFICATION' },
+        }).catch(() => {})
+      }
       completedCount++
       await prisma.labelBatchItem.update({ where: { id: item.id }, data: { status: 'COMPLETED' } })
       await prisma.labelBatch.update({ where: { id: batchId }, data: { completed: completedCount } })
@@ -468,10 +472,12 @@ export async function runLabelBatch(batchId: string): Promise<void> {
         },
       })
 
-      await prisma.order.update({
-        where: { id: order.id },
-        data:  { workflowStatus: 'AWAITING_VERIFICATION' },
-      })
+      if (order.workflowStatus === 'PROCESSING') {
+        await prisma.order.update({
+          where: { id: order.id },
+          data:  { workflowStatus: 'AWAITING_VERIFICATION' },
+        })
+      }
 
       // Backfill address from ShipStation if missing (non-blocking)
       if (!order.shipToAddress1 || !order.ssOrderId) {
@@ -502,11 +508,13 @@ export async function runLabelBatch(batchId: string): Promise<void> {
       if (existingLabel?.trackingNumber) {
         console.log('[LabelBatch] orderId=%s has existing label (tracking=%s) — treating as success despite error: %s',
           order.id, existingLabel.trackingNumber, msg)
-        // Ensure order status is advanced
-        await prisma.order.update({
-          where: { id: order.id },
-          data:  { workflowStatus: 'AWAITING_VERIFICATION' },
-        }).catch(() => {})
+        // Ensure order status is advanced — but only if still being processed.
+        if (order.workflowStatus === 'PROCESSING') {
+          await prisma.order.update({
+            where: { id: order.id },
+            data:  { workflowStatus: 'AWAITING_VERIFICATION' },
+          }).catch(() => {})
+        }
         completedCount++
         await prisma.labelBatchItem.update({
           where: { id: item.id },
