@@ -57,6 +57,7 @@ export async function POST(
     bytes: new Uint8Array(Buffer.from(rawLabel, 'base64')),
     trackingNumber: str(body.trackingNumber),
     carrier: str(body.carrier),
+    cost: body.cost != null && !isNaN(Number(body.cost)) ? Number(body.cost) : null,
   }], { source: 'manual' })
 
   if (result.saved === 0) {

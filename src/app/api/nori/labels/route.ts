@@ -59,6 +59,7 @@ const jsonSchema = z.object({
     contentBase64: z.string().min(1),
     trackingNumber: optStr,
     carrier: optStr,
+    cost: z.coerce.number().optional().nullable(),
   })).min(1).max(MAX_FILES),
 })
 
@@ -69,7 +70,7 @@ function serialize(labels: LabelUploadRow[]) {
   return labels.map(l => ({
     id: l.id, sequence: l.sequence, fileName: l.fileName, trackingNumber: l.trackingNumber,
     carrier: l.carrier, contentHash: l.contentHash, source: l.source, requestId: l.requestId,
-    createdAt: l.createdAt,
+    cost: l.cost, createdAt: l.createdAt,
   }))
 }
 
@@ -103,6 +104,8 @@ export async function POST(req: NextRequest) {
     requestId = field('requestId')
     const trackingNumber = field('trackingNumber')
     const carrier = field('carrier')
+    const costField = field('cost')
+    const cost = costField != null && !isNaN(Number(costField)) ? Number(costField) : null
     const parts = [...form.getAll('file'), ...form.getAll('files')].filter(
       (v): v is File => typeof v !== 'string',
     )
@@ -112,7 +115,7 @@ export async function POST(req: NextRequest) {
       inputs.push({
         fileName: p.name || null,
         bytes: new Uint8Array(await p.arrayBuffer()),
-        trackingNumber, carrier,
+        trackingNumber, carrier, cost,
       })
     }
   } else if (contentType.startsWith('application/json')) {
@@ -130,6 +133,7 @@ export async function POST(req: NextRequest) {
         bytes: decodeBase64(l.contentBase64),
         trackingNumber: l.trackingNumber ?? null,
         carrier: l.carrier ?? null,
+        cost: l.cost ?? null,
       })
     }
   } else {
