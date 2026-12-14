@@ -127,6 +127,10 @@ export async function GET(req: NextRequest) {
       history: {
         orderBy: { createdAt: 'desc' },
       },
+      repairOrderItems: {
+        orderBy: { createdAt: 'desc' },
+        select: { repairOrder: { select: { id: true, orderNumber: true, status: true } } },
+      },
     },
   })
 
@@ -190,6 +194,11 @@ export async function GET(req: NextRequest) {
     const po  = pol?.purchaseOrder
     const lastHistory = r.history[0] ?? null
     const lastMovement = r.history.find(h => h.eventType !== 'BIN_ASSIGNED' && h.eventType !== 'NOTE_ADDED') ?? null
+    // Repair Order # — only when the unit is currently IN STOCK, and showing the
+    // most recent repair order it's on (ignoring cancelled ones).
+    const roItem = r.status === 'IN_STOCK'
+      ? r.repairOrderItems.find(it => it.repairOrder.status !== 'CANCELLED') ?? null
+      : null
     return {
       id:            r.id,
       serialNumber:  r.serialNumber,
@@ -215,6 +224,8 @@ export async function GET(req: NextRequest) {
       trgId:         r.trgId ?? null,
       batteryHealthPct: r.batteryHealthPct ?? null,
       vrma:          getActiveVrma(r.serialNumber, r.history),
+      repairOrderId:     roItem?.repairOrder.id ?? null,
+      repairOrderNumber: roItem ? `RO-${String(roItem.repairOrder.orderNumber).padStart(4, '0')}` : null,
     }
   })
 
