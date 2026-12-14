@@ -6532,6 +6532,17 @@ export default function UnshippedOrders() {
   const [rateShopAppliedResult, setRateShopAppliedResult]     = useState<{ applied: number; total: number; skipped: number; errors: { orderId: string; amazonOrderId: string; error: string }[] } | null>(null)
   const [selectedPresetId, setSelectedPresetId] = useState('')
   const [presetShipDate, setPresetShipDate]     = useState(() => new Date().toISOString().slice(0, 10))
+  // A tab left open overnight keeps yesterday's ship date — roll it to today when
+  // the tab/window regains focus so rate-shops never use a stale (past) date.
+  useEffect(() => {
+    const refresh = () => {
+      const today = new Date().toLocaleDateString('en-CA')
+      setPresetShipDate(d => (d < today ? today : d))
+    }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh) }
+  }, [])
   const [fedexDirectOnly, setFedexDirectOnly]  = useState(false)
   // Amazon Buy Shipping carrier restriction for bulk rate shopping — for days
   // when only one carrier picks up from the warehouse.
