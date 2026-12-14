@@ -16,6 +16,7 @@ import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { SpApiClient } from '@/lib/amazon/sp-api'
 import { resolveSellerNames } from '@/lib/amazon/seller-name'
+import { getStockProbeConfig, probeAsinStock } from '@/lib/amazon/stock-probe'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -101,6 +102,7 @@ export async function GET(req: NextRequest) {
       shipsFrom: o.ShipsFrom?.State || o.ShipsFrom?.Country || null,
       feedbackRating: o.SellerFeedbackRating?.SellerPositiveFeedbackRating ?? null,
       feedbackCount: o.SellerFeedbackRating?.FeedbackCount ?? null,
+      unitsLeft: null as number | null,
     }
   }
 
@@ -143,6 +145,32 @@ export async function GET(req: NextRequest) {
     for (const o of c.offers) o.sellerName = names.get(o.sellerId) ?? null
   }
 
+  // Opt-in best-effort stock probe (reads Amazon's public "Only N left" signal;
+  // see src/lib/amazon/stock-probe.ts). Only runs when requested AND configured.
+  let stockProbe: { attempted: boolean; configured: boolean; matched: number; note?: string } = {
+    attempted: false, configured: !!getStockProbeConfig(), matched: 0,
+  }
+  if (sp.get('probeStock') === '1') {
+    const cfg = getStockProbeConfig()
+    stockProbe = { attempted: true, configured: !!cfg, matched: 0 }
+    if (cfg) {
+      try {
+        const probed = await probeAsinStock(asin, cfg)
+        const bySeller = new Map<string, number>()
+        for (const p of probed) if (p.sellerId && p.unitsLeft != null) bySeller.set(p.sellerId, p.unitsLeft)
+        for (const c of conditionResults) for (const o of c.offers) {
+          const u = bySeller.get(o.sellerId)
+          if (u != null) { o.unitsLeft = u; stockProbe.matched++ }
+        }
+        if (stockProbe.matched === 0) stockProbe.note = 'No stock signal returned (Amazon blocked the request, showed no low-stock message, or its markup changed).'
+      } catch {
+        stockProbe.note = 'Stock probe failed.'
+      }
+    } else {
+      stockProbe.note = 'Stock probe not configured — set AMAZON_SCRAPE_COOKIE (+ proxy) in the environment.'
+    }
+  }
+
   const totalOffers = conditionResults.reduce((s, c) => s + c.offers.length, 0)
   return NextResponse.json({
     asin,
@@ -150,6 +178,7 @@ export async function GET(req: NextRequest) {
     conditions: conditionResults,
     totalOffers,
     errors,
+    stockProbe,
     fetchedAt: new Date().toISOString(),
   })
 }

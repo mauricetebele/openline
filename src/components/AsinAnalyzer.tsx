@@ -21,14 +21,17 @@ interface Offer {
   shipsFrom: string | null
   feedbackRating: number | null
   feedbackCount: number | null
+  unitsLeft: number | null
 }
 interface ConditionResult { itemCondition: string; totalOfferCount: number | null; offers: Offer[] }
+interface StockProbe { attempted: boolean; configured: boolean; matched: number; note?: string }
 interface AnalyzeResult {
   asin: string
   account: { id: string; name: string | null; marketplaceId: string }
   conditions: ConditionResult[]
   totalOffers: number
   errors: string[]
+  stockProbe?: StockProbe
   fetchedAt: string
 }
 
@@ -40,6 +43,7 @@ export default function AsinAnalyzer() {
   const [accountId, setAccountId] = useState('')
   const [asin, setAsin] = useState('')
   const [includeMore, setIncludeMore] = useState(false)
+  const [probeStock, setProbeStock] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<AnalyzeResult | null>(null)
@@ -60,7 +64,7 @@ export default function AsinAnalyzer() {
     setLoading(true); setError(null); setResult(null)
     try {
       const conditions = includeMore ? 'New,Used,Refurbished,Collectible' : 'New,Used'
-      const res = await fetch(`/api/asin-analyzer?asin=${encodeURIComponent(a)}&accountId=${accountId}&conditions=${conditions}`)
+      const res = await fetch(`/api/asin-analyzer?asin=${encodeURIComponent(a)}&accountId=${accountId}&conditions=${conditions}${probeStock ? '&probeStock=1' : ''}`)
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? 'Lookup failed')
       setResult(json)
@@ -69,6 +73,7 @@ export default function AsinAnalyzer() {
   }
 
   const nonEmpty = result?.conditions.filter(c => c.offers.length > 0) ?? []
+  const showUnits = !!result?.stockProbe?.attempted
 
   return (
     <div className="h-full overflow-auto bg-gray-50">
@@ -97,6 +102,10 @@ export default function AsinAnalyzer() {
           <label className="flex items-center gap-1.5 text-xs text-gray-600 select-none">
             <input type="checkbox" checked={includeMore} onChange={e => setIncludeMore(e.target.checked)} />
             + Refurb / Collectible
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-gray-600 select-none" title="Experimental, best-effort — reads Amazon's public 'Only N left' signal. Requires scrape config; may return nothing.">
+            <input type="checkbox" checked={probeStock} onChange={e => setProbeStock(e.target.checked)} />
+            Probe stock
           </label>
           <button onClick={analyze} disabled={loading || !asin.trim()}
             className="h-9 px-4 rounded-lg bg-indigo-600 text-white text-sm font-semibold flex items-center gap-1.5 hover:bg-indigo-700 disabled:opacity-50">
@@ -137,6 +146,15 @@ export default function AsinAnalyzer() {
               <div className="text-[11px] text-amber-600">Some conditions failed: {result.errors.join(' · ')}</div>
             )}
 
+            {result.stockProbe?.attempted && (
+              <div className={clsx('text-[11px] flex items-start gap-1.5', result.stockProbe.matched > 0 ? 'text-gray-500' : 'text-amber-600')}>
+                <Info size={12} className="shrink-0 mt-0.5" />
+                {result.stockProbe.matched > 0
+                  ? `Stock probe: read units-left for ${result.stockProbe.matched} offer${result.stockProbe.matched === 1 ? '' : 's'} (best-effort, public signal).`
+                  : (result.stockProbe.note ?? 'Stock probe returned nothing.')}
+              </div>
+            )}
+
             {nonEmpty.length === 0 && (
               <div className="text-sm text-gray-500 py-6 text-center">No offers found for this ASIN in the selected conditions.</div>
             )}
@@ -161,6 +179,7 @@ export default function AsinAnalyzer() {
                           <th className="px-3 py-2 font-medium text-right">Item</th>
                           <th className="px-3 py-2 font-medium text-right">Ship</th>
                           <th className="px-3 py-2 font-medium text-right">Landed</th>
+                          {showUnits && <th className="px-3 py-2 font-medium text-right">Units left</th>}
                           <th className="px-3 py-2 font-medium text-right">Feedback</th>
                         </tr>
                       </thead>
@@ -188,6 +207,13 @@ export default function AsinAnalyzer() {
                             <td className="px-3 py-2 text-right tabular-nums text-gray-600">{money(o.listingPrice)}</td>
                             <td className="px-3 py-2 text-right tabular-nums text-gray-500">{o.shippingPrice ? money(o.shippingPrice) : '—'}</td>
                             <td className="px-3 py-2 text-right tabular-nums font-bold text-gray-900">{money(o.landedPrice)}</td>
+                            {showUnits && (
+                              <td className="px-3 py-2 text-right tabular-nums">
+                                {o.unitsLeft != null
+                                  ? <span className={clsx('font-semibold', o.unitsLeft <= 5 ? 'text-red-600' : 'text-gray-700')}>{o.unitsLeft}</span>
+                                  : <span className="text-gray-300">—</span>}
+                              </td>
+                            )}
                             <td className="px-3 py-2 text-right text-gray-500">
                               {o.feedbackRating != null
                                 ? <span className="inline-flex items-center gap-0.5"><Star size={10} className="text-amber-400" />{o.feedbackRating}%{o.feedbackCount != null ? ` (${o.feedbackCount})` : ''}</span>
