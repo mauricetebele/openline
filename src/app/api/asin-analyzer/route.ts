@@ -147,27 +147,20 @@ export async function GET(req: NextRequest) {
 
   // Opt-in best-effort stock probe (reads Amazon's public "Only N left" signal;
   // see src/lib/amazon/stock-probe.ts). Only runs when requested AND configured.
-  let stockProbe: { attempted: boolean; configured: boolean; matched: number; note?: string } = {
-    attempted: false, configured: !!getStockProbeConfig(), matched: 0,
-  }
+  const stockProbe: { attempted: boolean; matched: number; note?: string } = { attempted: false, matched: 0 }
   if (sp.get('probeStock') === '1') {
-    const cfg = getStockProbeConfig()
-    stockProbe = { attempted: true, configured: !!cfg, matched: 0 }
-    if (cfg) {
-      try {
-        const probed = await probeAsinStock(asin, cfg)
-        const bySeller = new Map<string, number>()
-        for (const p of probed) if (p.sellerId && p.unitsLeft != null) bySeller.set(p.sellerId, p.unitsLeft)
-        for (const c of conditionResults) for (const o of c.offers) {
-          const u = bySeller.get(o.sellerId)
-          if (u != null) { o.unitsLeft = u; stockProbe.matched++ }
-        }
-        if (stockProbe.matched === 0) stockProbe.note = 'No stock signal returned (Amazon blocked the request, showed no low-stock message, or its markup changed).'
-      } catch {
-        stockProbe.note = 'Stock probe failed.'
+    stockProbe.attempted = true
+    try {
+      const probed = await probeAsinStock(asin, getStockProbeConfig())
+      const bySeller = new Map<string, number>()
+      for (const p of probed) if (p.sellerId && p.unitsLeft != null) bySeller.set(p.sellerId, p.unitsLeft)
+      for (const c of conditionResults) for (const o of c.offers) {
+        const u = bySeller.get(o.sellerId)
+        if (u != null) { o.unitsLeft = u; stockProbe.matched++ }
       }
-    } else {
-      stockProbe.note = 'Stock probe not configured — set AMAZON_SCRAPE_COOKIE (+ proxy) in the environment.'
+      if (stockProbe.matched === 0) stockProbe.note = 'No stock signal returned — Amazon likely blocked the request (datacenter IP). Set AMAZON_SCRAPE_PROXY_URL to a residential proxy. (No low-stock message, or markup changed, are also possible.)'
+    } catch {
+      stockProbe.note = 'Stock probe failed.'
     }
   }
 

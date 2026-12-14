@@ -7,13 +7,17 @@
  * violates Amazon's ToS, so it will frequently return nothing. It exists only
  * because the account owner explicitly opted in for their own competitive research.
  *
- * Config (all via env; nothing runs without a cookie):
- *   AMAZON_SCRAPE_COOKIE      — a logged-in www.amazon.com buyer session cookie
- *                               header (Cookie: ...). Required; without it we no-op.
+ * Amazon's cart works for logged-OUT guests, so this uses a fresh ANONYMOUS
+ * session (bootstrapped from the homepage) — it is NOT tied to the user's
+ * Amazon account, which removes the account-review risk. No login required.
+ *
+ * Config (all via env, all optional):
+ *   AMAZON_SCRAPE_COOKIE      — optional cookie override; if unset we bootstrap a
+ *                               fresh anonymous guest session automatically.
  *   AMAZON_SCRAPE_PROXY_URL   — optional http(s) proxy (strongly recommended;
  *                               Vercel IPs are blocked). e.g. http://user:pass@host:port
  *   AMAZON_SCRAPE_ALLOW_CART  — '1' to additionally use the add-to-cart quantity
- *                               probe for a precise count (manipulates the cart,
+ *                               probe for a precise count (adds to a GUEST cart,
  *                               then cleans it up). Default: read-only AOD text only.
  *
  * Two mechanisms, least-invasive first:
@@ -30,16 +34,16 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 export interface StockProbeConfig {
-  cookie: string
-  proxyUrl?: string | null
+  /** Optional cookie override; if null, an anonymous guest session is bootstrapped. */
+  cookieOverride: string | null
+  proxyUrl: string | null
   allowCart: boolean
 }
 
-export function getStockProbeConfig(): StockProbeConfig | null {
-  const cookie = process.env.AMAZON_SCRAPE_COOKIE
-  if (!cookie) return null
+/** Always available — no account/login required (uses an anonymous session). */
+export function getStockProbeConfig(): StockProbeConfig {
   return {
-    cookie,
+    cookieOverride: process.env.AMAZON_SCRAPE_COOKIE || null,
     proxyUrl: process.env.AMAZON_SCRAPE_PROXY_URL || null,
     allowCart: process.env.AMAZON_SCRAPE_ALLOW_CART === '1',
   }
@@ -76,11 +80,31 @@ function makeClient(cfg: StockProbeConfig): AxiosInstance {
       'User-Agent': UA,
       'Accept': 'text/html,application/xhtml+xml',
       'Accept-Language': 'en-US,en;q=0.9',
-      'Cookie': cfg.cookie,
     },
     // Amazon returns 200 with a captcha page on block; treat 4xx as soft errors.
     validateStatus: () => true,
   })
+}
+
+/**
+ * Obtain a Cookie header to use for the probe. Prefers an explicit override;
+ * otherwise bootstraps a fresh ANONYMOUS guest session by hitting the homepage
+ * and capturing the session cookies Amazon issues to logged-out visitors
+ * (session-id, ubid-main, …). No account/login involved.
+ */
+async function getSessionCookie(client: AxiosInstance, cfg: StockProbeConfig): Promise<string | null> {
+  if (cfg.cookieOverride) return cfg.cookieOverride
+  try {
+    const res = await client.get<string>('https://www.amazon.com/?language=en_US')
+    const setCookie = (res.headers['set-cookie'] ?? []) as string[]
+    const pairs = setCookie
+      .map(c => c.split(';')[0])
+      .filter(p => /^(session-id|session-id-time|session-token|ubid-main|i18n-prefs|lc-main)=/.test(p))
+    if (pairs.length === 0) return null
+    return pairs.join('; ')
+  } catch {
+    return null
+  }
 }
 
 /** Parse "Only 7 left in stock" → 7; other availability strings → null. */
@@ -165,6 +189,11 @@ async function cartQuantityProbe(client: AxiosInstance, offerListingId: string):
  */
 export async function probeAsinStock(asin: string, cfg: StockProbeConfig): Promise<OfferStock[]> {
   const client = makeClient(cfg)
+
+  // Establish an anonymous session cookie (or use the override) for all calls.
+  const cookie = await getSessionCookie(client, cfg)
+  if (cookie) client.defaults.headers.common['Cookie'] = cookie
+
   let offers: OfferStock[] = []
   try {
     offers = await fetchAodOffers(client, asin)

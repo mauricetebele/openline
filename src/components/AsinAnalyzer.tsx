@@ -24,7 +24,7 @@ interface Offer {
   unitsLeft: number | null
 }
 interface ConditionResult { itemCondition: string; totalOfferCount: number | null; offers: Offer[] }
-interface StockProbe { attempted: boolean; configured: boolean; matched: number; note?: string }
+interface StockProbe { attempted: boolean; matched: number; note?: string }
 interface AnalyzeResult {
   asin: string
   account: { id: string; name: string | null; marketplaceId: string }
@@ -103,7 +103,7 @@ export default function AsinAnalyzer() {
             <input type="checkbox" checked={includeMore} onChange={e => setIncludeMore(e.target.checked)} />
             + Refurb / Collectible
           </label>
-          <label className="flex items-center gap-1.5 text-xs text-gray-600 select-none" title="Experimental, best-effort — reads Amazon's public 'Only N left' signal. Requires scrape config; may return nothing.">
+          <label className="flex items-center gap-1.5 text-xs text-gray-600 select-none" title="Experimental, best-effort — reads Amazon's public 'Only N left' signal using an anonymous guest session (not your account). A residential proxy is recommended; may return nothing.">
             <input type="checkbox" checked={probeStock} onChange={e => setProbeStock(e.target.checked)} />
             Probe stock
           </label>
