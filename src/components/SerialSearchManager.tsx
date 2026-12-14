@@ -34,6 +34,8 @@ interface SerialResult {
   trgId: string | null
   batteryHealthPct: number | null
   vrma: string | null
+  repairOrderId: string | null
+  repairOrderNumber: string | null
 }
 
 interface WarehouseWithLocations {
@@ -68,7 +70,7 @@ function parseSNs(raw: string) {
 }
 
 function exportCSV(found: SerialResult[], notFound: string[], showUnlockCode = false, showBatteryHealth = false, showTrgId = false) {
-  const headers = ['Serial #', 'Status', 'SKU', 'Grade', 'Description', 'Vendor', 'Last Event Type', 'Date of Last Event', 'Last Movement', 'Date of Last Movement', 'Current Location', 'Bin', ...(showUnlockCode ? ['Unlock Code'] : []), ...(showTrgId ? ['TRG ID'] : []), ...(showBatteryHealth ? ['Battery Health %'] : []), 'PO #', 'VRMA', 'Cost', 'Note']
+  const headers = ['Serial #', 'Status', 'SKU', 'Grade', 'Description', 'Vendor', 'Last Event Type', 'Date of Last Event', 'Last Movement', 'Date of Last Movement', 'Current Location', 'Bin', ...(showUnlockCode ? ['Unlock Code'] : []), ...(showTrgId ? ['TRG ID'] : []), ...(showBatteryHealth ? ['Battery Health %'] : []), 'PO #', 'VRMA', 'Repair Order #', 'Cost', 'Note']
   const rows = found.map(r => [
     r.serialNumber,
     r.status.replace('_', ' '),
@@ -87,6 +89,7 @@ function exportCSV(found: SerialResult[], notFound: string[], showUnlockCode = f
     ...(showBatteryHealth ? [r.batteryHealthPct != null ? String(r.batteryHealthPct) : ''] : []),
     r.poNumber ?? '',
     r.vrma ?? '',
+    r.repairOrderNumber ?? '',
     r.cost != null ? r.cost.toFixed(2) : '',
     r.note ?? '',
   ])
@@ -499,6 +502,7 @@ export default function SerialSearchManager() {
     if (sortCol === 'cost')           { av = a.cost ?? -Infinity; bv = b.cost ?? -Infinity }
     if (sortCol === 'note')           { av = a.note;           bv = b.note }
     if (sortCol === 'vrma')           { av = a.vrma;           bv = b.vrma }
+    if (sortCol === 'repairOrderNumber') { av = a.repairOrderNumber; bv = b.repairOrderNumber }
     // Nulls to bottom
     if (av == null && bv == null) return 0
     if (av == null) return 1
@@ -1032,6 +1036,7 @@ export default function SerialSearchManager() {
                       ...(showBatteryHealth ? [['batteryHealthPct', 'Battery %'] as [string, string]] : []),
                       ['poNumber',      'PO #'],
                       ['vrma',          'VRMA'],
+                      ['repairOrderNumber', 'Repair Order #'],
                       ['cost',          'Cost'],
                       ['note',          'Note'],
                     ] as [string, string][]).map(([col, label]) => (
@@ -1103,6 +1108,7 @@ export default function SerialSearchManager() {
                       )}
                       <td className="px-3 py-2.5 text-xs font-mono text-gray-600 whitespace-nowrap">{r.poNumber ?? <span className="text-gray-300">—</span>}</td>
                       <td className="px-3 py-2.5 text-xs font-mono text-gray-600 whitespace-nowrap">{r.vrma ? <span className="font-semibold text-orange-600">{r.vrma}</span> : <span className="text-gray-300">—</span>}</td>
+                      <td className="px-3 py-2.5 text-xs font-mono whitespace-nowrap">{r.repairOrderNumber ? <span className="font-semibold text-amazon-blue">{r.repairOrderNumber}</span> : <span className="text-gray-300">—</span>}</td>
                       <td className="px-3 py-2.5 text-xs text-gray-600 whitespace-nowrap">
                         {r.cost != null ? `$${r.cost.toFixed(2)}` : <span className="text-gray-300">—</span>}
                       </td>
