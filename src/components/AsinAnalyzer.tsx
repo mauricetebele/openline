@@ -47,6 +47,9 @@ export default function AsinAnalyzer() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<AnalyzeResult | null>(null)
+  const [noriStatus, setNoriStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle')
+  const [noriMsg, setNoriMsg] = useState<string | null>(null)
+  const [unitsShown, setUnitsShown] = useState(false)
 
   useEffect(() => {
     fetch('/api/accounts')
@@ -68,12 +71,55 @@ export default function AsinAnalyzer() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? 'Lookup failed')
       setResult(json)
+      setNoriStatus('idle'); setNoriMsg(null); setUnitsShown(false)
     } catch (e) { setError(e instanceof Error ? e.message : 'Lookup failed') }
     finally { setLoading(false) }
   }
 
+  // Merge bot-reported units-left into the loaded offers, matched by seller id.
+  function mergeStock(offers: { sellerId?: string | null; unitsLeft?: number | null }[]) {
+    const bySeller = new Map<string, number>()
+    for (const o of offers) if (o.sellerId && o.unitsLeft != null) bySeller.set(o.sellerId, o.unitsLeft)
+    setResult(prev => prev && ({
+      ...prev,
+      conditions: prev.conditions.map(c => ({
+        ...c,
+        offers: c.offers.map(o => (bySeller.has(o.sellerId) ? { ...o, unitsLeft: bySeller.get(o.sellerId)! } : o)),
+      })),
+    }))
+    setUnitsShown(true)
+    return bySeller.size
+  }
+
+  // Ask Nori (runs on an operator machine, residential IP, anonymous session) to
+  // read competitor stock, then poll for the result.
+  async function getStockViaNori() {
+    const a = result?.asin
+    if (!a) return
+    setNoriStatus('running'); setNoriMsg('Asking Nori to read stock…')
+    try {
+      const start = await (await fetch('/api/asin-analyzer/probe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asin: a }),
+      })).json()
+      if (!start.ok) throw new Error(start.error ?? 'Could not start the probe')
+      for (let i = 0; i < 40; i++) {           // ~2 min at 3s
+        await new Promise(r => setTimeout(r, 3_000))
+        const st = await (await fetch(`/api/asin-analyzer/probe?asin=${encodeURIComponent(a)}`)).json()
+        const status = st?.request?.status
+        if (status === 'done') {
+          const matched = mergeStock(st.offers ?? [])
+          setNoriStatus('done')
+          setNoriMsg(matched > 0 ? `Nori read stock for ${matched} seller${matched === 1 ? '' : 's'}.` : 'Nori ran but matched no sellers (none in low stock, or markup changed).')
+          return
+        }
+        if (status === 'error') { setNoriStatus('error'); setNoriMsg(st.request?.error ?? 'Nori reported an error.'); return }
+      }
+      setNoriStatus('error'); setNoriMsg('Timed out waiting for Nori (2 min). It may still be running — re-check shortly.')
+    } catch (e) { setNoriStatus('error'); setNoriMsg(e instanceof Error ? e.message : 'Probe failed') }
+  }
+
   const nonEmpty = result?.conditions.filter(c => c.offers.length > 0) ?? []
-  const showUnits = !!result?.stockProbe?.attempted
+  const showUnits = !!result?.stockProbe?.attempted || unitsShown
 
   return (
     <div className="h-full overflow-auto bg-gray-50">
@@ -140,7 +186,18 @@ export default function AsinAnalyzer() {
                 className="font-mono font-bold text-indigo-600 hover:underline flex items-center gap-1">{result.asin} <ExternalLink size={12} /></a>
               <span className="text-gray-400">·</span>
               <span className="text-gray-600">{result.totalOffers} offer{result.totalOffers === 1 ? '' : 's'} across {nonEmpty.length} condition{nonEmpty.length === 1 ? '' : 's'}</span>
+              <button onClick={getStockViaNori} disabled={noriStatus === 'running'}
+                title="Nori reads competitor units-left on an operator machine (residential IP) in a separate anonymous session — not your logged-in Amazon."
+                className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-violet-600 text-white text-xs font-semibold hover:bg-violet-700 disabled:opacity-60">
+                {noriStatus === 'running' ? <Loader2 size={13} className="animate-spin" /> : <Package size={13} />}
+                {noriStatus === 'running' ? 'Reading stock…' : 'Get live stock (Nori)'}
+              </button>
             </div>
+            {noriMsg && (
+              <div className={clsx('text-[11px] flex items-start gap-1.5', noriStatus === 'error' ? 'text-amber-600' : 'text-gray-500')}>
+                <Info size={12} className="shrink-0 mt-0.5" />{noriMsg}
+              </div>
+            )}
 
             {result.errors.length > 0 && (
               <div className="text-[11px] text-amber-600">Some conditions failed: {result.errors.join(' · ')}</div>
