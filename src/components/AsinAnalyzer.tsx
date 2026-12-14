@@ -91,30 +91,46 @@ export default function AsinAnalyzer() {
     return bySeller.size
   }
 
+  function applyDone(offers: { sellerId?: string | null; unitsLeft?: number | null }[], verb: string) {
+    const matched = mergeStock(offers ?? [])
+    setNoriStatus('done')
+    setNoriMsg(matched > 0 ? `${verb} stock for ${matched} seller${matched === 1 ? '' : 's'}.` : 'Nori ran but matched no sellers (none low on stock, or not in Amazon’s offer list).')
+  }
+
   // Ask Nori (runs on an operator machine, residential IP, anonymous session) to
-  // read competitor stock, then poll for the result.
+  // read competitor stock, then poll for the result. Re-clicking after a timeout
+  // picks up a result Nori already posted instead of starting over.
   async function getStockViaNori() {
     const a = result?.asin
     if (!a) return
-    setNoriStatus('running'); setNoriMsg('Asking Nori to read stock…')
+    setNoriStatus('running'); setNoriMsg('Checking Nori…')
+    const getLatest = async () => (await fetch(`/api/asin-analyzer/probe?asin=${encodeURIComponent(a)}`)).json()
     try {
-      const start = await (await fetch('/api/asin-analyzer/probe', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asin: a }),
-      })).json()
-      if (!start.ok) throw new Error(start.error ?? 'Could not start the probe')
-      for (let i = 0; i < 40; i++) {           // ~2 min at 3s
-        await new Promise(r => setTimeout(r, 3_000))
-        const st = await (await fetch(`/api/asin-analyzer/probe?asin=${encodeURIComponent(a)}`)).json()
+      // 1. Load a recently-posted result, or attach to an in-flight run.
+      const latest = await getLatest()
+      const req = latest?.request
+      const doneRecently = req?.status === 'done' && req.updatedAt && (Date.now() - new Date(req.updatedAt).getTime() < 30 * 60_000)
+      if (doneRecently) { applyDone(latest.offers, 'Loaded Nori’s'); return }
+
+      // 2. Trigger a new probe unless one is already running.
+      if (req?.status !== 'pending') {
+        const start = await (await fetch('/api/asin-analyzer/probe', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asin: a }),
+        })).json()
+        if (!start.ok) throw new Error(start.error ?? 'Could not start the probe')
+      }
+      setNoriMsg('Nori is reading stock in a fresh incognito session… this can take a few minutes.')
+
+      // 3. Poll up to ~10 minutes.
+      for (let i = 0; i < 150; i++) {
+        await new Promise(r => setTimeout(r, 4_000))
+        const st = await getLatest()
         const status = st?.request?.status
-        if (status === 'done') {
-          const matched = mergeStock(st.offers ?? [])
-          setNoriStatus('done')
-          setNoriMsg(matched > 0 ? `Nori read stock for ${matched} seller${matched === 1 ? '' : 's'}.` : 'Nori ran but matched no sellers (none in low stock, or markup changed).')
-          return
-        }
+        if (status === 'done') { applyDone(st.offers, 'Nori read'); return }
         if (status === 'error') { setNoriStatus('error'); setNoriMsg(st.request?.error ?? 'Nori reported an error.'); return }
       }
-      setNoriStatus('error'); setNoriMsg('Timed out waiting for Nori (2 min). It may still be running — re-check shortly.')
+      setNoriStatus('idle')
+      setNoriMsg('Still running — click “Get live stock (Nori)” again shortly to load the result once Nori posts it.')
     } catch (e) { setNoriStatus('error'); setNoriMsg(e instanceof Error ? e.message : 'Probe failed') }
   }
 
