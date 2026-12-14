@@ -6401,6 +6401,20 @@ export default function UnshippedOrders() {
   const [processOrder, setProcessOrder]   = useState<Order | null>(null)
   const [verifyOrder, setVerifyOrder]     = useState<Order | null>(null)
   const [uploadLabelsOrder, setUploadLabelsOrder] = useState<Order | null>(null)
+  // Amazon order ids with an in-flight Nori label retrieval — spins the row's
+  // Labels button. Polled while on the Unshipped tab.
+  const [retrievingLabelIds, setRetrievingLabelIds] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    if (activeTab !== 'unshipped') { setRetrievingLabelIds(new Set()); return }
+    let stop = false
+    const tick = () => fetch('/api/orders/label-retrievals/pending')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (!stop && Array.isArray(d?.pending)) setRetrievingLabelIds(new Set<string>(d.pending)) })
+      .catch(() => {})
+    tick()
+    const id = window.setInterval(tick, 8_000)
+    return () => { stop = true; clearInterval(id) }
+  }, [activeTab, fetchKey])
 
   // Unprocess / cancel / reinstate state
   const [unprocessingId, setUnprocessingId]       = useState<string | null>(null)
@@ -9358,11 +9372,12 @@ export default function UnshippedOrders() {
                           {canHaveUploadedLabels(order) && (() => {
                             const n = order._count?.labelUploads ?? 0
                             const tq = order.items.reduce((s, i) => s + i.quantityOrdered, 0)
+                            const retrieving = retrievingLabelIds.has(order.amazonOrderId)
                             return (
                               <button onClick={() => setUploadLabelsOrder(order)}
-                                title="Shipping labels — retrieve from Amazon (Nori) or upload Buy Shipping labels"
+                                title={retrieving ? 'Nori is retrieving labels from Amazon…' : 'Shipping labels — retrieve from Amazon (Nori) or upload Buy Shipping labels'}
                                 className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
-                                <Upload size={10} /> Labels{n > 0 && <span className="tabular-nums"> {n}/{tq}</span>}
+                                {retrieving ? <RefreshCcw size={10} className="animate-spin" /> : <Upload size={10} />} Labels{n > 0 && <span className="tabular-nums"> {n}/{tq}</span>}
                               </button>
                             )
                           })()}
