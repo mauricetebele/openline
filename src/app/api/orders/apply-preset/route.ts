@@ -23,6 +23,7 @@ import {
 } from '@/lib/shipstation/client'
 import { loadFedExCredentials, getRates as getFedExRates, type FedExRateParams, type FedExSignatureType } from '@/lib/fedex/client'
 import { getUpsDirectRates } from '@/lib/ups-tracking'
+import { clampShipDate } from '@/lib/ship-date'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,7 +66,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid request', issues: parsed.error.issues }, { status: 400 })
   }
 
-  const { presetId, orderIds, accountId, shipDate } = parsed.data
+  const { presetId, orderIds, accountId } = parsed.data
+  // Clamp a stale (overnight) ship date to today so rate_ids never carry a past
+  // date → avoids "Invalid Ship Date" at label purchase.
+  const shipDate = clampShipDate(parsed.data.shipDate)
 
   const preset = await prisma.shippingPreset.findUnique({ where: { id: presetId } })
   if (!preset) return NextResponse.json({ error: 'Preset not found' }, { status: 404 })

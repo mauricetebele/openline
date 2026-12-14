@@ -14,6 +14,7 @@ import { decrypt } from '@/lib/crypto'
 import { loadFedExCredentials, createShipment, type FedExShipmentParams } from '@/lib/fedex/client'
 import { generateOutboundLabel, RETURN_ADDRESS as UPS_RETURN_ADDRESS, type ReturnLabelRequest as UpsLabelRequest } from '@/lib/ups-tracking'
 import { enrichSingleOrderAddress } from '@/lib/shipstation/enrich-orders'
+import { clampShipDate } from '@/lib/ship-date'
 
 /** Leave 30s of headroom before the Vercel timeout to safely chain */
 const MAX_RUN_MS = 260_000 // 4 min 20s (out of 5 min maxDuration)
@@ -322,7 +323,7 @@ export async function runLabelBatch(batchId: string): Promise<void> {
             ? { length: preset.dimLength, width: preset.dimWidth, height: preset.dimHeight, units: fedexDimUnits }
             : { length: 1, width: 1, height: 1, units: 'IN' },
           serviceType: preset.serviceCode,
-          shipDate: order.presetShipDate ?? new Date().toISOString().slice(0, 10),
+          shipDate: clampShipDate(order.presetShipDate),
           ...(isFedExPackaging ? { packagingType: oneRatePackaging!, oneRate: true } : {}),
         }
 
@@ -338,7 +339,7 @@ export async function runLabelBatch(batchId: string): Promise<void> {
         // ── V2 path: buy from captured rate ID ──────────────────────────────
         const label = await ssClient.createLabelV2FromRate(order.presetRateId, {
           testLabel: batch.isTest,
-          shipDate: order.presetShipDate,
+          shipDate: clampShipDate(order.presetShipDate),
         })
         trackingNumber = label.trackingNumber
         labelData      = label.labelData
@@ -385,7 +386,7 @@ export async function runLabelBatch(batchId: string): Promise<void> {
           serviceCode:  preset.serviceCode,
           packageCode:  preset.packageCode ?? undefined,
           confirmation: ((order.presetRateConfirmation ?? preset.confirmation) as SSLabelPayload['confirmation']) ?? undefined,
-          shipDate:     order.presetShipDate ?? new Date().toISOString().slice(0, 10),
+          shipDate:     clampShipDate(order.presetShipDate),
           weight: {
             value: preset.weightValue,
             units: preset.weightUnit as 'ounces' | 'pounds' | 'grams' | 'kilograms',
