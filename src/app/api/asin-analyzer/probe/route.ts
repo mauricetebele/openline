@@ -19,7 +19,7 @@ import { sendNoriAction } from '@/lib/nori'
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-const DEDUPE_MS = 5 * 60_000 // reuse a pending request younger than this
+const DEDUPE_MS = 15 * 60_000 // reuse a pending request younger than this (Nori runs can take minutes)
 
 function parseAsin(raw: string): string | null {
   const v = raw.trim()
