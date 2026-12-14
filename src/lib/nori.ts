@@ -13,17 +13,19 @@
  */
 import { prisma } from '@/lib/prisma'
 
-export const NORI_ACTIONS = ['link', 'unlink', 'status', 'shipstation_refresh', 'retrieve_labels'] as const
+export const NORI_ACTIONS = ['link', 'unlink', 'status', 'shipstation_refresh', 'retrieve_labels', 'probe_asin_stock'] as const
 export type NoriAction = (typeof NORI_ACTIONS)[number]
 
-/** Extra context for order-scoped actions (appended to the webhook body). */
+/** Extra context for scoped actions (appended to the webhook body). */
 export interface NoriOrderContext {
   /** Amazon order id, e.g. 112-1234567-1234567 (also stored on NoriRequest.orderId). */
-  orderId: string
+  orderId?: string
   /** Internal DB Order.id. */
   internalOrderId?: string
   totalQty?: number
   labelsUploaded?: number
+  /** ASIN for probe_asin_stock (stored on NoriRequest.orderId as the scope key). */
+  asin?: string
 }
 
 const NORI_WEBHOOK_URL =
@@ -46,7 +48,7 @@ export async function sendNoriAction(action: NoriAction, context?: NoriOrderCont
   }
 
   const record = await prisma.noriRequest.create({
-    data: { action, status: 'pending', orderId: context?.orderId ?? null },
+    data: { action, status: 'pending', orderId: context?.orderId ?? context?.asin ?? null },
   })
   const redact = (s: string) => s.split(key).join('[redacted]')
 

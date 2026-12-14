@@ -17,6 +17,8 @@ const PUBLIC_PATHS = [
   '/api/nori/chargebacks',
   // Nori label upload/status for retrieve_labels — same Bearer auth (NORI_RESULT_KEY).
   '/api/nori/labels',
+  // Nori ASIN stock-probe results for probe_asin_stock — same Bearer auth.
+  '/api/nori/asin-stock',
 ]
 
 export function middleware(req: NextRequest) {
