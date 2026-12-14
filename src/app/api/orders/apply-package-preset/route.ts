@@ -17,6 +17,7 @@ import { getAuthUser } from '@/lib/get-auth-user'
 import { requireAdmin } from '@/lib/auth-helpers'
 import { decrypt } from '@/lib/crypto'
 import { ShipStationClient, V2RatesRequest, SSRatesPayload } from '@/lib/shipstation/client'
+import { clampShipDate } from '@/lib/ship-date'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,7 +54,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid request', issues: parsed.error.issues }, { status: 400 })
   }
 
-  const { presetId, orderIds, accountId, shipDate } = parsed.data
+  const { presetId, orderIds, accountId } = parsed.data
+  // Clamp a stale (overnight) ship date to today → avoids "Invalid Ship Date".
+  const shipDate = clampShipDate(parsed.data.shipDate)
 
   const preset = await prisma.packagePreset.findUnique({ where: { id: presetId } })
   if (!preset) return NextResponse.json({ error: 'Package preset not found' }, { status: 404 })
