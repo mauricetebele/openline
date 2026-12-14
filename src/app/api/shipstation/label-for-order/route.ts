@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { decrypt } from '@/lib/crypto'
 import { ShipStationClient, SSLabelForOrderPayload, SSAddress } from '@/lib/shipstation/client'
+import { clampShipDate } from '@/lib/ship-date'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,6 +43,11 @@ export async function POST(req: NextRequest) {
     orderNumber?: string
   } = await req.json()
 
+  // Never buy a label with a past ship date (stale value from a long-open tab) —
+  // ShipStation/Amazon reject it as "Invalid Ship Date". Clamp to today (ET).
+  const shipDate = clampShipDate(body.shipDate)
+  body.shipDate = shipDate // also covers the V1 createLabelForOrder(body) path
+
   try {
     // ── Test mode for Amazon Buy Shipping ─────────────────────────────────────
     // Amazon has no sandbox — any real API call marks the order as shipped.
@@ -60,7 +66,7 @@ export async function POST(req: NextRequest) {
 
     // Amazon Buy Shipping labels must go through the V2 API using the rate_id
     if (body.rateId) {
-      const label = await client.createLabelV2FromRate(body.rateId, { testLabel: false, shipDate: body.shipDate })
+      const label = await client.createLabelV2FromRate(body.rateId, { testLabel: false, shipDate })
       return NextResponse.json(label)
     }
 
@@ -76,7 +82,7 @@ export async function POST(req: NextRequest) {
         serviceCode:  body.serviceCode,
         packageCode:  body.packageCode,
         confirmation: body.confirmation,
-        shipDate:     body.shipDate,
+        shipDate,
         weight:       body.weight,
         dimensions:   body.dimensions,
         shipFrom:     body.shipFrom,

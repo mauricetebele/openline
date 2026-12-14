@@ -19,6 +19,7 @@ import { decrypt } from '@/lib/crypto'
 import { ShipStationClient, V2RatesRequest, SSRatesPayload } from '@/lib/shipstation/client'
 import { loadFedExCredentials, getRates as getFedExRates, type FedExRateParams, type FedExSignatureType } from '@/lib/fedex/client'
 import { getUpsDirectRates } from '@/lib/ups-tracking'
+import { clampShipDate } from '@/lib/ship-date'
 
 export const dynamic = 'force-dynamic'
 
@@ -114,7 +115,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid request', issues: parsed.error.issues }, { status: 400 })
   }
 
-  const { orderIds, accountId, shipDate, fedexDirectOnly } = parsed.data
+  const { orderIds, accountId, fedexDirectOnly } = parsed.data
+  // Never rate-shop with a past ship date — a tab left open overnight would send
+  // yesterday's date, baking it into the rate_id → "Invalid Ship Date" at buy.
+  const shipDate = clampShipDate(parsed.data.shipDate)
   const carrierFilter = parsed.data.carrierFilter ?? 'all'
 
   const orders = await prisma.order.findMany({
