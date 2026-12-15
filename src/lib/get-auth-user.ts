@@ -67,6 +67,12 @@ async function resolveDbUser(decoded: { uid: string; email: string; name: string
     })
   }
 
+  // Track last activity for the "active sessions" list — throttled to ≤ once/min
+  // per user so it isn't a write on every request.
+  if (!user.lastSeenAt || Date.now() - user.lastSeenAt.getTime() > 60_000) {
+    await prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } }).catch(() => {})
+  }
+
   return {
     uid: decoded.uid,
     email: decoded.email,

@@ -1512,6 +1512,14 @@ function BackMarketSection() {
 function StoreSettingsSection() {
   const { user } = useAuth()
   const [loggingOutAll, setLoggingOutAll] = useState(false)
+  const [sessions, setSessions] = useState<{ id: string; name: string; email: string; role: string; lastSeenAt: string }[]>([])
+  const loadSessions = useCallback(() => {
+    fetch('/api/admin/active-sessions')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d?.users) setSessions(d.users) })
+      .catch(() => {})
+  }, [])
+  useEffect(() => { if (user?.role === 'ADMIN') loadSessions() }, [user?.role, loadSessions])
   async function handleLogoutAll() {
     if (!confirm('Log out every other signed-in session? Everyone else will have to sign back in. You will stay signed in on this device.')) return
     setLoggingOutAll(true)
@@ -1519,9 +1527,18 @@ function StoreSettingsSection() {
       const res = await fetch('/api/auth/logout-all', { method: 'POST' })
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? 'Failed') }
       toast.success('All other sessions have been signed out.')
+      loadSessions()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Failed to log out sessions') }
     finally { setLoggingOutAll(false) }
   }
+  const relTime = (iso: string) => {
+    const s = (Date.now() - new Date(iso).getTime()) / 1000
+    if (s < 60) return 'just now'
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+    return `${Math.floor(s / 86400)}d ago`
+  }
+  const isOnline = (iso: string) => Date.now() - new Date(iso).getTime() < 5 * 60_000
   const [storeName, setStoreName] = useState('Open Line Mobility')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
@@ -1735,6 +1752,31 @@ function StoreSettingsSection() {
               <Lock size={14} />
               {loggingOutAll ? 'Signing out…' : 'Log Out All Sessions'}
             </button>
+
+            {/* Active sessions — latest activity per user */}
+            <div className="mt-4">
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-xs font-semibold text-gray-600">Active sessions · latest activity</p>
+                <button onClick={loadSessions} className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-1">
+                  <RefreshCw size={11} /> Refresh
+                </button>
+              </div>
+              <div className="rounded-md border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+                {sessions.length === 0 ? (
+                  <div className="px-3 py-2.5 text-xs text-gray-400">No activity recorded yet.</div>
+                ) : sessions.map(s => (
+                  <div key={s.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+                    <span className={`h-2 w-2 rounded-full shrink-0 ${isOnline(s.lastSeenAt) ? 'bg-green-500' : 'bg-gray-300'}`}
+                      title={isOnline(s.lastSeenAt) ? 'Active now' : 'Idle'} />
+                    <span className="font-medium text-gray-800 truncate">{s.name || s.email}</span>
+                    <span className="text-gray-400 truncate hidden sm:inline">{s.email}</span>
+                    <span className="text-[9px] uppercase tracking-wide text-gray-400 shrink-0">{s.role}</span>
+                    <span className="ml-auto text-gray-500 shrink-0" title={new Date(s.lastSeenAt).toLocaleString()}>{relTime(s.lastSeenAt)}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] text-gray-400 mt-1">Sessions are stateless, so this lists users by most-recent activity. Green dot = active in the last 5 minutes.</p>
+            </div>
           </div>
         )}
       </div>
