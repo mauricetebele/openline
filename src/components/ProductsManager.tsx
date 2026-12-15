@@ -1,11 +1,15 @@
 'use client'
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
-import { Plus, Search, Pencil, Trash2, X, AlertCircle, Package, Upload, Download, CheckCircle2, RotateCcw, Archive } from 'lucide-react'
+import { Plus, Search, Pencil, Trash2, X, AlertCircle, Package, Upload, Download, CheckCircle2, RotateCcw, Archive, FileText } from 'lucide-react'
 import { clsx } from 'clsx'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface PackagePresetOption {
+  id: string
+  name: string
+}
+interface KitInstructionOption {
   id: string
   name: string
 }
@@ -19,6 +23,8 @@ interface Product {
   archivedAt: string | null
   defaultPackagePresetId: string | null
   defaultPackagePreset: PackagePresetOption | null
+  kitInstructionId: string | null
+  kitInstruction: KitInstructionOption | null
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -311,6 +317,7 @@ interface FormState {
   sku: string
   isSerializable: boolean | null  // null = not yet chosen
   defaultPackagePresetId: string
+  kitInstructionId: string
 }
 
 function ProductPanel({
@@ -330,16 +337,22 @@ function ProductPanel({
     sku: editing?.sku ?? '',
     isSerializable: editing != null ? editing.isSerializable : null,
     defaultPackagePresetId: editing?.defaultPackagePresetId ?? '',
+    kitInstructionId: editing?.kitInstructionId ?? '',
   })
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
   const [pkgPresets, setPkgPresets] = useState<PackagePresetOption[]>([])
+  const [kitPresets, setKitPresets] = useState<KitInstructionOption[]>([])
 
   useEffect(() => {
     descRef.current?.focus()
     fetch('/api/package-presets')
       .then(r => r.ok ? r.json() : [])
       .then((data: PackagePresetOption[]) => { if (Array.isArray(data)) setPkgPresets(data) })
+      .catch(() => {})
+    fetch('/api/kit-instructions')
+      .then(r => r.ok ? r.json() : [])
+      .then((data: KitInstructionOption[]) => { if (Array.isArray(data)) setKitPresets(data) })
       .catch(() => {})
   }, [])
 
@@ -476,6 +489,20 @@ function ProductPanel({
             <p className="mt-1 text-[11px] text-gray-400">Auto-applied when using &quot;Apply Default Presets&quot; on fulfillment page.</p>
           </div>
 
+          {/* Kit Instructions */}
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Kit Instructions</label>
+            <select
+              value={form.kitInstructionId}
+              onChange={(e) => set('kitInstructionId', e.target.value)}
+              className="w-full h-9 rounded-md border border-gray-300 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-amazon-blue bg-white"
+            >
+              <option value="">— None —</option>
+              {kitPresets.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+            </select>
+            <p className="mt-1 text-[11px] text-gray-400">Printed on the serial label. Manage presets from the Products list.</p>
+          </div>
+
         </div>
 
         {/* Footer */}
@@ -537,18 +564,44 @@ export default function ProductsManager() {
   const [purgeConfirm, setPurgeConfirm] = useState<string | null>(null)
   // Bulk selection + preset assignment
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [sortCol, setSortCol] = useState<'sku' | 'description' | 'isSerializable' | 'pkgPreset' | 'createdAt' | 'archivedAt'>('sku')
+  const [sortCol, setSortCol] = useState<'sku' | 'description' | 'isSerializable' | 'pkgPreset' | 'kit' | 'createdAt' | 'archivedAt'>('sku')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
   const [bulkPresetId, setBulkPresetId] = useState('')
   const [bulkPresets, setBulkPresets] = useState<PackagePresetOption[]>([])
   const [bulkApplying, setBulkApplying] = useState(false)
+  // Kit instructions: bulk assign + preset management
+  const [bulkKitId, setBulkKitId] = useState('')
+  const [kitPresets, setKitPresets] = useState<KitInstructionOption[]>([])
+  const [bulkKitApplying, setBulkKitApplying] = useState(false)
+  const [showKitManager, setShowKitManager] = useState(false)
+
+  const loadKitPresets = () => {
+    fetch('/api/kit-instructions')
+      .then(r => r.ok ? r.json() : [])
+      .then((data: KitInstructionOption[]) => { if (Array.isArray(data)) setKitPresets(data) })
+      .catch(() => {})
+  }
 
   useEffect(() => {
     fetch('/api/package-presets')
       .then(r => r.ok ? r.json() : [])
       .then((data: PackagePresetOption[]) => { if (Array.isArray(data)) setBulkPresets(data) })
       .catch(() => {})
+    loadKitPresets()
   }, [])
+
+  async function applyBulkKit() {
+    if (selectedIds.size === 0) return
+    setBulkKitApplying(true)
+    try {
+      await apiPost('/api/products/bulk-set-kit-instruction', {
+        productIds: Array.from(selectedIds), kitInstructionId: bulkKitId || null,
+      })
+      await load()
+      setSelectedIds(new Set())
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Failed to assign kit instructions') }
+    finally { setBulkKitApplying(false) }
+  }
 
   // Clear selection when switching views or reloading
   useEffect(() => { setSelectedIds(new Set()) }, [viewArchived, search])
@@ -627,6 +680,7 @@ export default function ProductsManager() {
         case 'description':    return p.description ?? ''
         case 'isSerializable': return p.isSerializable ? 1 : 0
         case 'pkgPreset':      return p.defaultPackagePreset?.name ?? ''
+        case 'kit':            return p.kitInstruction?.name ?? ''
         case 'createdAt':      return p.createdAt ?? ''
         case 'archivedAt':     return p.archivedAt ?? ''
         default:               return p.sku ?? ''
@@ -730,6 +784,14 @@ export default function ProductsManager() {
           <>
             <button
               type="button"
+              onClick={() => setShowKitManager(true)}
+              className="flex items-center gap-1.5 h-9 px-4 rounded-md border border-gray-300 text-sm text-gray-700 font-medium hover:bg-gray-50"
+            >
+              <FileText size={14} />
+              Kit Instructions
+            </button>
+            <button
+              type="button"
               onClick={() => setShowImport(true)}
               className="flex items-center gap-1.5 h-9 px-4 rounded-md border border-gray-300 text-sm text-gray-700 font-medium hover:bg-gray-50"
             >
@@ -772,6 +834,23 @@ export default function ProductsManager() {
             className="flex items-center gap-1 h-7 px-3 rounded text-xs font-medium bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-60"
           >
             {bulkApplying ? 'Applying…' : bulkPresetId ? 'Set Preset' : 'Clear Preset'}
+          </button>
+          <span className="w-px h-5 bg-teal-200" />
+          <select
+            value={bulkKitId}
+            onChange={e => setBulkKitId(e.target.value)}
+            className="h-7 rounded border border-teal-300 px-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+          >
+            <option value="">— Remove Kit —</option>
+            {kitPresets.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+          </select>
+          <button
+            type="button"
+            onClick={applyBulkKit}
+            disabled={bulkKitApplying}
+            className="flex items-center gap-1 h-7 px-3 rounded text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60"
+          >
+            {bulkKitApplying ? 'Applying…' : bulkKitId ? 'Set Kit' : 'Clear Kit'}
           </button>
           <button
             type="button"
@@ -898,6 +977,7 @@ export default function ProductsManager() {
                 <SortHeader label="Description" col="description" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
                 <SortHeader label="Serialization" col="isSerializable" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
                 <SortHeader label="Pkg Preset" col="pkgPreset" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Kit" col="kit" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
                 <SortHeader label="Created" col="createdAt" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
                 <th className="px-2 py-1.5 w-16" />
               </tr>
@@ -926,6 +1006,15 @@ export default function ProductsManager() {
                     {product.defaultPackagePreset ? (
                       <span className="inline-flex items-center rounded-full bg-teal-100 text-teal-700 px-2 py-0.5 text-[10px] font-medium">
                         {product.defaultPackagePreset.name}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-gray-300">—</span>
+                    )}
+                  </td>
+                  <td className="px-2 py-1">
+                    {product.kitInstruction ? (
+                      <span className="inline-flex items-center rounded-full bg-indigo-100 text-indigo-700 px-2 py-0.5 text-[10px] font-medium">
+                        {product.kitInstruction.name}
                       </span>
                     ) : (
                       <span className="text-[10px] text-gray-300">—</span>
@@ -994,6 +1083,141 @@ export default function ProductsManager() {
           onImported={load}
         />
       )}
+      {showKitManager && (
+        <KitInstructionsManagerModal
+          onClose={() => { setShowKitManager(false); loadKitPresets(); load() }}
+        />
+      )}
+    </div>
+  )
+}
+
+// ─── Kit Instructions manager ─────────────────────────────────────────────────
+
+interface KitInstructionRow { id: string; name: string; instructions: string; productCount: number }
+
+function KitInstructionsManagerModal({ onClose }: { onClose: () => void }) {
+  const [rows, setRows] = useState<KitInstructionRow[]>([])
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState('')
+  const [newName, setNewName] = useState('')
+  const [newInstr, setNewInstr] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [editId, setEditId] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editInstr, setEditInstr] = useState('')
+
+  const load = () => {
+    setLoading(true)
+    fetch('/api/kit-instructions')
+      .then(r => r.ok ? r.json() : [])
+      .then((d: KitInstructionRow[]) => setRows(Array.isArray(d) ? d : []))
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }
+  useEffect(() => { load() }, [])
+
+  async function create() {
+    if (!newName.trim() || !newInstr.trim()) { setErr('Name and instructions are required'); return }
+    setSaving(true); setErr('')
+    try {
+      const res = await fetch('/api/kit-instructions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newName.trim(), instructions: newInstr.trim() }),
+      })
+      const d = await res.json()
+      if (!res.ok) throw new Error(d.error ?? 'Failed to create')
+      setNewName(''); setNewInstr(''); load()
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Failed to create') }
+    finally { setSaving(false) }
+  }
+
+  async function saveEdit(id: string) {
+    setErr('')
+    try {
+      const res = await fetch(`/api/kit-instructions/${id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: editName.trim(), instructions: editInstr.trim() }),
+      })
+      const d = await res.json()
+      if (!res.ok) throw new Error(d.error ?? 'Failed to save')
+      setEditId(null); load()
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Failed to save') }
+  }
+
+  async function remove(row: KitInstructionRow) {
+    if (!confirm(`Delete kit instruction "${row.name}"?${row.productCount > 0 ? ` ${row.productCount} product(s) will lose it.` : ''}`)) return
+    setErr('')
+    try {
+      const res = await fetch(`/api/kit-instructions/${row.id}`, { method: 'DELETE' })
+      if (!res.ok) { const d = await res.json(); throw new Error(d.error ?? 'Failed to delete') }
+      load()
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Failed to delete') }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-5 py-3 border-b shrink-0">
+          <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-2"><FileText size={15} className="text-indigo-600" /> Kit Instructions</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
+        </div>
+
+        <div className="px-5 py-4 overflow-y-auto space-y-4">
+          {err && <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>}
+
+          {/* Create new */}
+          <div className="rounded-lg border border-gray-200 p-3 space-y-2">
+            <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">New Kit Instruction</p>
+            <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Name (e.g. iPhone 12 Kit)"
+              className="w-full h-8 rounded border border-gray-300 px-2 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+            <textarea value={newInstr} onChange={e => setNewInstr(e.target.value)} placeholder="Instructions value printed on the label…" rows={2}
+              className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-400 resize-none" />
+            <button onClick={create} disabled={saving}
+              className="h-8 px-3 rounded bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50">
+              {saving ? 'Adding…' : 'Add'}
+            </button>
+          </div>
+
+          {/* Existing */}
+          {loading ? (
+            <div className="text-sm text-gray-400 py-6 text-center">Loading…</div>
+          ) : rows.length === 0 ? (
+            <div className="text-sm text-gray-400 py-6 text-center">No kit instructions yet.</div>
+          ) : (
+            <div className="space-y-2">
+              {rows.map(row => (
+                <div key={row.id} className="rounded-lg border border-gray-200 p-3">
+                  {editId === row.id ? (
+                    <div className="space-y-2">
+                      <input value={editName} onChange={e => setEditName(e.target.value)}
+                        className="w-full h-8 rounded border border-gray-300 px-2 text-sm" />
+                      <textarea value={editInstr} onChange={e => setEditInstr(e.target.value)} rows={2}
+                        className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm resize-none" />
+                      <div className="flex gap-2">
+                        <button onClick={() => saveEdit(row.id)} className="h-7 px-3 rounded bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Save</button>
+                        <button onClick={() => setEditId(null)} className="h-7 px-3 rounded border border-gray-300 text-xs">Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-gray-900">{row.name}</span>
+                          <span className="text-[10px] text-gray-400">{row.productCount} product{row.productCount !== 1 ? 's' : ''}</span>
+                        </div>
+                        <p className="text-xs text-gray-600 mt-0.5 whitespace-pre-wrap break-words">{row.instructions}</p>
+                      </div>
+                      <button onClick={() => { setEditId(row.id); setEditName(row.name); setEditInstr(row.instructions) }} className="text-gray-400 hover:text-indigo-600"><Pencil size={13} /></button>
+                      <button onClick={() => remove(row)} className="text-gray-400 hover:text-red-500"><Trash2 size={13} /></button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   )
 }
