@@ -4,13 +4,8 @@ import { usePathname } from 'next/navigation'
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ClipboardList, LogOut, ChevronDown,
-  Truck, Tag, Tags, Package, Boxes, Building2, RotateCcw, ShoppingCart,
-  LayoutGrid, RefreshCcw, PackageMinus, PackageOpen, Barcode, List, ListTodo,
-  Store, Users, FileText, BarChart2, Cpu, Printer, Smartphone, BatteryCharging,
-  Plus, PlusCircle, Search, ArrowRightLeft, Menu, X, Settings, History,
-  Moon, Sun, Undo2, Upload, BookOpen, TrendingUp, Bell, Archive, CreditCard, FolderOpen, Brain, AlertCircle, Mail,
-  Sparkles, Receipt, Ban, Wrench, KeyRound, Languages, MessageSquare, Hash, Activity, Bot,
+  LogOut, ChevronDown, Package, RotateCcw, Menu, X, Settings,
+  Moon, Sun, Bell, AlertCircle, Languages, Sparkles,
 } from 'lucide-react'
 import { useTheme } from '@/context/ThemeContext'
 import { useLanguage } from '@/context/LanguageContext'
@@ -19,159 +14,16 @@ import { useAuth } from '@/context/AuthContext'
 import OrderSearchDropdown from './OrderSearchDropdown'
 import SerialQuickLookup from './SerialQuickLookup'
 import InventoryQuickSearch from './InventoryQuickSearch'
+import { isNavGroup, type NavGroup, type NavLeaf, type NavTopItem } from '@/lib/nav/navDefinition'
+import { filterNavForUser, resolveNavLayout } from '@/lib/nav/navLayout'
+import { useNavLayout } from '@/lib/nav/useNavLayout'
 
-type NavLeaf  = { href: string; label: string; icon: React.ElementType }
-type NavGroup = { group: true; label: string; icon: React.ElementType; children: NavLeaf[] }
-type NavDivider = { divider: true; label: string }
-type NavItem  = NavLeaf | NavGroup | NavDivider
+// The nav structure is data: default in @/lib/nav/navDefinition, optionally
+// rearranged by an admin in Settings → Top Nav Management (@/lib/nav/navLayout).
 
-const NAV: NavItem[] = [
-  // ── Row 1: Core daily operations ──────────────────────────────────────────
-  {
-    group: true,
-    label: 'Fulfillment',
-    icon: Package,
-    children: [
-      { href: '/unshipped-orders',    label: 'Order Fulfillment', icon: Package },
-      { href: '/shipping-rules',      label: 'BM Shipping Rules', icon: Settings },
-      { href: '/fba-shipments',       label: 'FBA Shipments',     icon: Truck },
-      { href: '/lost-inbound-reimbursements', label: 'Lost Inbound Reimb.', icon: AlertCircle },
-      { href: '/removal-shipments',   label: 'FBA Removals',      icon: PackageMinus },
-      { href: '/removal-cases',       label: 'Removal Cases',     icon: AlertCircle },
-    ],
-  },
-  { href: '/mail', label: 'Mail', icon: Mail },
-  {
-    group: true,
-    label: 'Inventory',
-    icon: LayoutGrid,
-    children: [
-      { href: '/inventory',           label: 'View Stock',     icon: LayoutGrid },
-      { href: '/inventory/add',       label: 'Add Inventory',  icon: Plus },
-      { href: '/inventory/sn-lookup', label: 'SN Lookup',      icon: Search },
-      { href: '/inventory/move',      label: 'Move Inventory', icon: ArrowRightLeft },
-      { href: '/inventory/convert',   label: 'Convert SKU',    icon: Tag },
-      { href: '/repair-orders',       label: 'Repair Orders',  icon: Wrench },
-      { href: '/inventory/events',    label: 'Transaction History', icon: History },
-      { href: '/inventory/migrate',   label: 'Migration Tool',      icon: Upload },
-      { href: '/warehouse-supplies',  label: 'Warehouse Supplies',  icon: Boxes },
-      { href: '/legacy-po',           label: 'Legacy PO Data',      icon: Archive },
-      { href: '/legacy-invoices',     label: 'Legacy Invoices',     icon: FileText },
-    ],
-  },
-  {
-    group: true,
-    label: 'Products',
-    icon: Boxes,
-    children: [
-      { href: '/products',            label: 'Products',            icon: Boxes },
-      { href: '/product-families',    label: 'Product Families',    icon: Boxes },
-      { href: '/repricing',           label: 'Repricing Feed',      icon: TrendingUp },
-      { href: '/active-listing-pricing', label: 'Active Listing Pricing', icon: TrendingUp },
-      { href: '/asin-analyzer',       label: 'ASIN Analyzer',        icon: Search },
-      { href: '/description-guesser',  label: 'Description Guessing', icon: Sparkles },
-      { href: '/po-line-items',       label: 'Backfill Cost Codes', icon: ListTodo },
-    ],
-  },
-  { href: '/marketplace-skus', label: 'Marketplace SKUs', icon: Tags },
-  {
-    group: true,
-    label: 'Returns',
-    icon: Undo2,
-    children: [
-      { href: '/process-returns',           label: 'Process Returns',     icon: PackageOpen },
-      { href: '/incoming-return-labels',    label: 'Incoming Return Labels', icon: Truck },
-      { href: '/marketplace-returns',       label: 'Marketplace Returns', icon: Undo2 },
-      { href: '/wholesale/customer-rma',    label: 'Wholesale RMA',       icon: RotateCcw },
-      { href: '/vendor-rma',               label: 'Vendor Returns',      icon: PackageMinus },
-      { href: '/legacy-rma',              label: 'Legacy RMA',          icon: Archive },
-      { href: '/free-replacements',        label: 'Free Replacements',   icon: RefreshCcw },
-    ],
-  },
-  {
-    group: true,
-    label: 'Vendors',
-    icon: Building2,
-    children: [
-      { href: '/vendors',         label: 'Vendors',         icon: Building2 },
-      { href: '/purchase-orders', label: 'Purchase Orders', icon: ShoppingCart },
-      { href: '/vendor-ledger',   label: 'Vendor Ledger',   icon: BookOpen },
-    ],
-  },
-  // ── Row 2: Analytics, support & tools ─────────────────────────────────────
-  {
-    group: true,
-    label: 'Reports',
-    icon: BarChart2,
-    children: [
-      { href: '/profitability',      label: 'Profitability', icon: TrendingUp },
-      { href: '/backmarket-financials', label: 'BM Financials', icon: BookOpen },
-      { href: '/bm-unpaid-orders',   label: 'BM Unpaid Orders', icon: AlertCircle },
-      { href: '/bm-cases',           label: 'BM Cases',         icon: MessageSquare },
-      { href: '/sales-stats',        label: 'Sales Stats',   icon: BarChart2 },
-      { href: '/return-rates',       label: 'Return Rates',  icon: RotateCcw },
-      { href: '/fba-sales-report',   label: 'FBA Sales',     icon: BarChart2 },
-      { href: '/shipping-manifest', label: 'Manifest',      icon: ClipboardList },
-      { href: '/transactions',      label: 'Transactions',  icon: CreditCard },
-      { href: '/amazon-refunds',    label: 'Review Amazon Refunds', icon: RotateCcw },
-      { href: '/repeat-customers',  label: 'Repeat Customers', icon: Users },
-      { href: '/fedex-bill-audit', label: 'Fedex Bill Auditing', icon: Receipt },
-      { href: '/orphan-labels',      label: 'Orphaned Labels', icon: Ban },
-      { href: '/label-print-history', label: 'Label Print History', icon: Printer },
-    ],
-  },
-  {
-    group: true,
-    label: 'Customers',
-    icon: Users,
-    children: [
-      { href: '/customers',                label: 'View Customers', icon: Users },
-      { href: '/wholesale/customers?new=1', label: 'Add a Customer', icon: Plus },
-    ],
-  },
-  { href: '/oli',              label: 'OLI',               icon: Brain },
-  { href: '/cases',            label: 'Resolution Center', icon: FolderOpen },
-  { href: '/customer-service', label: 'Customer Service',  icon: MessageSquare },
-  { href: '/serial-search',    label: 'Serial Search',    icon: Barcode },
-  { href: '/device-diagnostics', label: 'Diagnostics',     icon: Smartphone },
-  {
-    group: true,
-    label: 'Special Tools',
-    icon: Cpu,
-    children: [
-      { href: '/fba-refunds',       label: 'FBA Refunds',        icon: RefreshCcw },
-      { href: '/chargeback-response', label: 'Chargeback Response', icon: FileText },
-      { href: '/returns',            label: 'MFN Returns',        icon: RotateCcw },
-      { href: '/shipping-templates', label: 'Shipping Templates', icon: Truck },
-      { href: '/return-label',       label: 'Return Label',       icon: Printer },
-      { href: '/outbound-label',     label: 'Outbound Label',     icon: Printer },
-      { href: '/create-shipping-labels', label: 'Create Shipping Labels', icon: Truck },
-      { href: '/create-listing',      label: 'Create Listing',     icon: PlusCircle },
-      { href: '/bulk-listing',       label: 'Bulk Listing',       icon: List },
-      { href: '/pricing-rules',      label: 'Pricing Rules',      icon: Tag },
-      { href: '/sickw',             label: 'SICKW',              icon: Smartphone },
-      { href: '/battery-health',     label: 'Battery Health Upload', icon: BatteryCharging },
-      { href: '/bh-sort',           label: 'BH Sorting Tool',    icon: BatteryCharging },
-      { href: '/unlock-codes',       label: 'Unlock Codes',       icon: KeyRound },
-      { href: '/trg-ids',            label: 'TRG IDs',            icon: Hash },
-      { href: '/audit',              label: 'Audit Log',          icon: ClipboardList },
-      { href: '/cron-status',        label: 'Cron Status',        icon: Activity },
-      { href: '/nori',               label: 'Nori',               icon: Bot },
-    ],
-  },
-  {
-    group: true,
-    label: 'Wholesale',
-    icon: Store,
-    children: [
-      { href: '/wholesale',            label: 'Dashboard',      icon: Store },
-      { href: '/wholesale/customers', label: 'Customers',     icon: Users },
-      { href: '/wholesale/orders',    label: 'Orders',         icon: FileText },
-      { href: '/wholesale/payments',  label: 'Payments',       icon: CreditCard },
-      { href: '/wholesale/aging',     label: 'Aging Summary',  icon: BarChart2 },
-    ],
-  },
-]
+// Group ids with live badges (ids are stable even if a group is renamed).
+const FULFILLMENT_GROUP_ID = 'group:fulfillment'
+const REPORTS_GROUP_ID = 'group:reports'
 
 // ─── Dropdown group item ───────────────────────────────────────────────────────
 
@@ -346,6 +198,7 @@ export default function TopNav() {
   const [unreadAlerts, setUnreadAlerts] = useState(0)
   const [csUnread, setCsUnread] = useState(0)
   const [unreviewedRefunds, setUnreviewedRefunds] = useState(0)
+  const navLayout = useNavLayout()
 
   // Fetch store logo — validate it actually loads before using
   useEffect(() => {
@@ -422,27 +275,24 @@ export default function TopNav() {
   // Close mobile menu on route change
   useEffect(() => { setMobileOpen(false) }, [pathname])
 
-  // REVIEWER role sees only Removal Cases; otherwise start from the full nav and
-  // remove items by permission: OLI access, Mail assignment, and (for EMPLOYEE) Reports.
-  let base: NavItem[] = user?.canAccessOli ? NAV : NAV.filter(i => !('href' in i && i.href === '/oli'))
-  if (!(user?.canAccessMail || user?.role === 'ADMIN')) base = base.filter(i => !('href' in i && i.href === '/mail'))
-  if (user?.role === 'EMPLOYEE') base = base.filter(i => !('group' in i && i.label === 'Reports'))
-  // Customer Service case manager is ADMIN-only on the internal nav (CS agents use their own shell).
-  if (user?.role !== 'ADMIN') base = base.filter(i => !('href' in i && i.href === '/customer-service'))
-  const filteredNav: NavItem[] = user?.role === 'REVIEWER'
-    ? [{ href: '/removal-cases', label: 'Removal Cases', icon: AlertCircle }]
-    : base
+  // REVIEWER role sees only Removal Cases; everyone else gets the (possibly
+  // admin-customised) nav with items removed by permission — see `requires` in
+  // @/lib/nav/navDefinition (OLI access, Mail assignment, ADMIN-only Customer
+  // Service, Reports hidden from EMPLOYEE).
+  const navRows: NavTopItem[][] = user?.role === 'REVIEWER'
+    ? [[{ href: '/removal-cases', label: 'Removal Cases', icon: AlertCircle }]]
+    : filterNavForUser(resolveNavLayout(navLayout), user)
 
-  // Separate items before and after the Wholesale divider
-  const dividerIdx = filteredNav.findIndex(i => 'divider' in i)
-  const mainItems      = dividerIdx === -1 ? filteredNav : filteredNav.slice(0, dividerIdx)
-  const divider        = dividerIdx === -1 ? null  : filteredNav[dividerIdx] as NavDivider
-  const wholesaleItems = dividerIdx === -1 ? []    : filteredNav.slice(dividerIdx + 1) as NavLeaf[]
+  // Desktop shows one bar per row; mobile lists all rows in order.
+  const row1Items = navRows[0] ?? []
+  const row2Items = navRows.slice(1).flat()
+  const mainItems = navRows.flat()
 
-  // Split mainItems into two rows for desktop nav
-  const ROW1_COUNT = 6 // Products, Marketplace SKUs, Vendors, Returns, Inventory, Fulfillment
-  const row1Items = mainItems.slice(0, ROW1_COUNT)
-  const row2Items = mainItems.slice(ROW1_COUNT)
+  function groupBadge(item: NavGroup) {
+    if (item.id === FULFILLMENT_GROUP_ID && dueToday > 0) return { count: dueToday, color: 'red' }
+    if (item.id === REPORTS_GROUP_ID && unreviewedRefunds > 0) return { count: unreviewedRefunds, color: 'red' }
+    return undefined
+  }
 
   function renderFlatLink(item: NavLeaf) {
     const active = isActive(item.href)
@@ -604,15 +454,14 @@ export default function TopNav() {
       {/* Row 2: Desktop navigation links — top row */}
       <nav className="hidden lg:flex items-center gap-0.5 px-4 h-10 overflow-x-auto scrollbar-hide border-b border-white/[0.06]">
         {row1Items.map((item) => {
-          if ('divider' in item) return null
-          if ('group' in item) {
+          if (isNavGroup(item)) {
             return (
               <GroupItem
-                key={item.label}
+                key={item.id}
                 item={item}
                 isActive={isActive}
                 onNavigate={() => {}}
-                badge={item.label === 'Fulfillment' && dueToday > 0 ? { count: dueToday, color: 'red' } : item.label === 'Reports' && unreviewedRefunds > 0 ? { count: unreviewedRefunds, color: 'red' } : undefined}
+                badge={groupBadge(item)}
               />
             )
           }
@@ -623,28 +472,20 @@ export default function TopNav() {
       {/* Row 3: Desktop navigation links — bottom row */}
       <nav className="hidden lg:flex items-center gap-0.5 px-4 h-10 overflow-x-auto scrollbar-hide">
         {row2Items.map((item) => {
-          if ('divider' in item) return null
-          if ('group' in item) {
+          if (isNavGroup(item)) {
             return (
               <GroupItem
-                key={item.label}
+                key={item.id}
                 item={item}
                 isActive={isActive}
                 onNavigate={() => {}}
-                badge={item.label === 'Fulfillment' && dueToday > 0 ? { count: dueToday, color: 'red' } : item.label === 'Reports' && unreviewedRefunds > 0 ? { count: unreviewedRefunds, color: 'red' } : undefined}
+                badge={groupBadge(item)}
               />
             )
           }
           return renderFlatLink(item)
         })}
 
-        {divider && (
-          <>
-            <div className="w-px h-5 bg-white/10 mx-1.5 shrink-0" />
-            <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider mr-1 shrink-0">{divider.label}</span>
-            {wholesaleItems.map(item => renderFlatLink(item))}
-          </>
-        )}
       </nav>
 
       {/* Mobile dropdown menu */}
@@ -657,16 +498,15 @@ export default function TopNav() {
             <OrderSearchDropdown mobile />
           </div>
           {mainItems.map((item) => {
-            if ('divider' in item) return null
-            if ('group' in item) {
+            if (isNavGroup(item)) {
               return (
-                <div key={item.label}>
+                <div key={item.id}>
                   <p className={clsx(
                     'text-[10px] font-semibold uppercase tracking-widest px-3 pt-2 pb-1',
-                    item.label === 'Fulfillment' && dueToday > 0 ? 'text-red-400' : 'text-gray-500',
+                    item.id === FULFILLMENT_GROUP_ID && dueToday > 0 ? 'text-red-400' : 'text-gray-500',
                   )}>
                     {item.label}
-                    {item.label === 'Fulfillment' && dueToday > 0 && ` (${dueToday})`}
+                    {item.id === FULFILLMENT_GROUP_ID && dueToday > 0 && ` (${dueToday})`}
                   </p>
                   {item.children.map(child => {
                     const active = isActive(child.href)
@@ -696,27 +536,6 @@ export default function TopNav() {
               </Link>
             )
           })}
-
-          {divider && (
-            <>
-              <div className="pt-2 pb-1 px-3">
-                <p className="text-[10px] font-semibold text-gray-500 uppercase tracking-widest">{divider.label}</p>
-              </div>
-              {wholesaleItems.map(item => {
-                const active = isActive(item.href)
-                return (
-                  <Link key={item.href} href={item.href} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) setMobileOpen(false) }}
-                    className={clsx(
-                      'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors',
-                      active ? 'bg-amazon-blue text-white' : 'text-gray-300 hover:bg-white/10 hover:text-white',
-                    )}
-                  >
-                    <item.icon size={14} />{item.label}
-                  </Link>
-                )
-              })}
-            </>
-          )}
 
           {/* Settings link in mobile */}
           <div className="border-t border-white/10 pt-2 mt-1">

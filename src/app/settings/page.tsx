@@ -6,12 +6,13 @@ import {
   ExternalLink, Warehouse, Truck, Settings,
   ChevronRight, Trash2, RotateCcw, Plus, X, KeyRound, Copy,
   Store, Upload, ImageIcon, Users, Shield, Printer, Package, Smartphone, Tag, Wrench,
-  Lock, Pencil,
+  Lock, Pencil, Navigation,
 } from 'lucide-react'
 import AppShell from '@/components/AppShell'
 import WarehouseManager from '@/components/WarehouseManager'
 import CostCodeManager from '@/components/CostCodeManager'
 import ClientNoteEditor from '@/components/ClientNoteEditor'
+import TopNavManager from '@/components/settings/TopNavManager'
 import { auth } from '@/lib/firebase-client'
 import {
   signInWithEmailAndPassword,
@@ -87,7 +88,7 @@ interface AmazonAccount {
   createdAt: string
 }
 
-type Section = 'amazon' | 'shipstation' | 'warehouses' | 'ups' | 'ups-buy-shipping' | 'fedex' | 'veeqo' | 'backmarket' | 'rma-settings' | 'store-settings' | 'users' | 'printer' | 'sickw' | 'grades' | 'cost-codes' | 'security'
+type Section = 'amazon' | 'shipstation' | 'warehouses' | 'ups' | 'ups-buy-shipping' | 'fedex' | 'veeqo' | 'backmarket' | 'rma-settings' | 'store-settings' | 'users' | 'printer' | 'sickw' | 'grades' | 'cost-codes' | 'security' | 'top-nav'
 
 // ─── Amazon Accounts Section ──────────────────────────────────────────────────
 
@@ -3149,6 +3150,14 @@ const HUB_GROUPS: HubGroup[] = [
         description: 'Set your store name, logo, contact info, and invoice thank-you message.',
       },
       {
+        id: 'top-nav',
+        icon: Navigation,
+        iconBg: 'bg-slate-100',
+        iconColor: 'text-slate-700',
+        title: 'Top Nav Management',
+        description: 'View the top navigation as a tree and drag buttons to reorder them, move them between rows, or into different dropdowns.',
+      },
+      {
         id: 'warehouses',
         icon: Warehouse,
         iconBg: 'bg-purple-50',
@@ -3316,6 +3325,7 @@ function SettingsContent() {
             {activeSection === 'grades'         && <GradesSettingsSection />}
             {activeSection === 'cost-codes'    && <CostCodeManager />}
             {activeSection === 'store-settings' && <StoreSettingsSection />}
+            {activeSection === 'top-nav'        && <TopNavManager />}
             {activeSection === 'users'          && <UsersSection />}
             {activeSection === 'security'       && <TwoFactorSection />}
             {activeSection === 'printer'        && <PrinterSettingsSection />}
