@@ -1210,71 +1210,64 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
       </div>
 
       {/* Status Actions */}
-      {!readonly && next && (
-        <div className="mb-5 p-4 bg-gray-50 rounded-xl border border-gray-200">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Status</p>
-          {(() => {
-            const allSerialsCount = rma.items.reduce((s, i) => s + i.serials.length, 0)
-            const allScanned = allSerialsCount > 0 && rma.items.every(i => i.serials.every(s => s.scannedOutAt))
-            const needsScanOut = next === 'SHIPPED_AWAITING_CREDIT' && allSerialsCount > 0 && !allScanned
-            return (
-              <>
-                <button
-                  disabled={saving || needsScanOut}
-                  onClick={() => {
-                    if (next === 'APPROVED_TO_RETURN') setShowApprovalModal(true)
-                    else if (next === 'SHIPPED_AWAITING_CREDIT') setShowShippingModal(true)
-                    else handleStatusChange(next)
-                  }}
-                  className="inline-flex items-center gap-2 bg-amazon-blue text-white text-sm font-medium px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-50"
-                >
-                  {NEXT_LABEL[rma.status]}
-                </button>
-                {needsScanOut && (
-                  <span className="ml-2 text-xs text-orange-600">All serials must be scanned out first</span>
-                )}
-              </>
-            )
-          })()}
-          {/* Revert an approved (not-yet-shipped) RMA so its units can be modified again. */}
-          {rma.status === 'APPROVED_TO_RETURN' && (
-            <button
-              onClick={handleRevert}
-              disabled={saving}
-              title="Revert to Awaiting Vendor Approval so units can be added/removed"
-              className="ml-3 inline-flex items-center gap-1.5 bg-white border border-amber-300 text-amber-700 text-sm font-medium px-3 py-2 rounded-lg hover:bg-amber-50 disabled:opacity-50"
-            >
-              <RefreshCcw size={14} /> Revert to Unapproved
-            </button>
-          )}
-          {(rma.status === 'AWAITING_VENDOR_APPROVAL' || rma.status === 'APPROVED_TO_RETURN') && (
-            <button onClick={handleDelete} className="ml-3 text-xs text-red-500 hover:text-red-700 underline">Delete Return</button>
-          )}
-          {(rma.status === 'APPROVED_TO_RETURN' || rma.status === 'SHIPPED_AWAITING_CREDIT') && (() => {
-            const totalSerials = rma.items.reduce((sum, i) => sum + i.serials.length, 0)
-            const scannedCount = rma.items.reduce((sum, i) => sum + i.serials.filter(s => s.scannedOutAt).length, 0)
-            const fullyScanned = totalSerials > 0 && scannedCount === totalSerials
-            return totalSerials > 0 ? (
-              <div className="mt-3 flex items-center gap-2">
+      {!readonly && next && (() => {
+        const allSerialsCount = rma.items.reduce((s, i) => s + i.serials.length, 0)
+        const scannedCount = rma.items.reduce((sum, i) => sum + i.serials.filter(s => s.scannedOutAt).length, 0)
+        const allScanned = allSerialsCount > 0 && scannedCount === allSerialsCount
+        const needsScanOut = next === 'SHIPPED_AWAITING_CREDIT' && allSerialsCount > 0 && !allScanned
+        const showScanOut = (rma.status === 'APPROVED_TO_RETURN' || rma.status === 'SHIPPED_AWAITING_CREDIT') && allSerialsCount > 0
+        const canDelete = rma.status === 'AWAITING_VENDOR_APPROVAL' || rma.status === 'APPROVED_TO_RETURN'
+        return (
+          <div className="mb-5 p-4 bg-gray-50 rounded-xl border border-gray-200">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Status</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Prep: scan units out */}
+              {showScanOut && (
                 <button
                   onClick={() => setShowScanOutModal(true)}
                   className="inline-flex items-center gap-1.5 bg-orange-500 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-orange-600"
                 >
-                  <ScanLine size={14} />
-                  Scan Out
-                  <span className="text-xs opacity-80">({scannedCount}/{totalSerials})</span>
+                  <ScanLine size={14} /> Scan Out
+                  <span className="text-xs opacity-80">({scannedCount}/{allSerialsCount})</span>
                 </button>
-                {fullyScanned && (
-                  <span className="inline-flex items-center gap-1.5 text-green-600 font-semibold text-sm">
-                    <CheckCircle2 size={18} />
-                    Fully Scanned — Ready to Ship!
-                  </span>
-                )}
-              </div>
-            ) : null
-          })()}
-        </div>
-      )}
+              )}
+              {/* Forward: advance status */}
+              <button
+                disabled={saving || needsScanOut}
+                onClick={() => {
+                  if (next === 'APPROVED_TO_RETURN') setShowApprovalModal(true)
+                  else if (next === 'SHIPPED_AWAITING_CREDIT') setShowShippingModal(true)
+                  else handleStatusChange(next)
+                }}
+                className="inline-flex items-center gap-2 bg-amazon-blue text-white text-sm font-medium px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-50"
+              >
+                {NEXT_LABEL[rma.status]}
+              </button>
+              {/* Backward: revert an approved (not-yet-shipped) RMA to modify it */}
+              {rma.status === 'APPROVED_TO_RETURN' && (
+                <button
+                  onClick={handleRevert}
+                  disabled={saving}
+                  title="Revert to Awaiting Vendor Approval so units can be added/removed"
+                  className="inline-flex items-center gap-1.5 bg-white border border-amber-300 text-amber-700 text-sm font-medium px-3 py-2 rounded-lg hover:bg-amber-50 disabled:opacity-50"
+                >
+                  <RefreshCcw size={14} /> Revert to Unapproved
+                </button>
+              )}
+              <span className="flex-1" />
+              {canDelete && (
+                <button onClick={handleDelete} className="text-xs text-red-500 hover:text-red-700 underline">Delete Return</button>
+              )}
+            </div>
+            {needsScanOut && <p className="mt-2 text-xs text-orange-600">All serials must be scanned out before shipping.</p>}
+            {showScanOut && allScanned && (
+              <p className="mt-2 inline-flex items-center gap-1.5 text-green-600 font-semibold text-sm">
+                <CheckCircle2 size={18} /> Fully Scanned — Ready to Ship!
+              </p>
+            )}
+          </div>
+        )
+      })()}
 
       {/* Return Labels (RTV) */}
       {(rma.status === 'APPROVED_TO_RETURN' || rma.status === 'SHIPPED_AWAITING_CREDIT' || rma.status === 'CREDIT_RECEIVED') && (() => {
