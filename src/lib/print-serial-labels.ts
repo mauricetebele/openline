@@ -26,11 +26,10 @@ export function labelTimestamp(): string {
 }
 
 /**
- * Render ONE serial label onto the current page of `doc`. Layout: SKU (bold),
- * grade, a CODE128 barcode of the serial with the serial underneath, and a
- * bottom-right timestamp. When the item has a TRG ID, the serial barcode is
- * narrowed to the left and the TRG ID is printed on the right as a QR code with
- * its digits underneath. Client-only (uses <canvas> for the barcode).
+ * Render ONE serial label onto the current page of `doc`. Layout: a prominent
+ * SKU with a grade badge on top, then a centered row of [serial QR + digits],
+ * an optional content-hugging kit-instructions chip, and an optional TRG QR —
+ * with a light timestamp bottom-right. No divider lines.
  */
 export async function drawSerialLabel(doc: jsPDF, item: SerialLabelItem): Promise<void> {
   const M = 5
@@ -53,77 +52,89 @@ export async function drawSerialLabel(doc: jsPDF, item: SerialLabelItem): Promis
     headerRight = gX - 4
   }
 
-  // ── SKU (bold, shrink to fit left of the badge) ──
+  // ── SKU (bold + prominent, shrink to fit left of the badge) ──
   const sku = item.sku ?? ''
-  doc.setFont('helvetica', 'bold'); let skuSize = 10; doc.setFontSize(skuSize)
-  while (skuSize > 5.5 && doc.getTextWidth(sku) > headerRight - M) { skuSize -= 0.5; doc.setFontSize(skuSize) }
-  if (sku) doc.text(sku, M, 13)
+  doc.setFont('helvetica', 'bold'); let skuSize = 13; doc.setFontSize(skuSize)
+  while (skuSize > 6.5 && doc.getTextWidth(sku) > headerRight - M) { skuSize -= 0.5; doc.setFontSize(skuSize) }
+  if (sku) doc.text(sku, M, 14)
 
-  // ── Header rule ──
-  doc.setDrawColor(205); doc.setLineWidth(0.4); doc.line(M, 19, W - M, 19)
+  // ── Body: [serial QR + digits] [kit chip] [TRG QR], centered as one group ──
+  const centerY = 52          // vertical axis the row aligns to
+  const gap = 8
+  const qrSize = 46
+  const tQ = hasTrg ? 30 : 0
 
-  const bodyTop = 24, bodyBot = 76
+  // Kit chip: hug its content (auto width + height), capped to the free width.
+  let kitW = 0, kitH = 0, kitFont = 9
+  let kitLines: string[] = []
+  if (hasKit) {
+    const pad = 4
+    const lh = (s: number) => s + 2
+    const maxKitW = (W - 2 * M) - qrSize - gap - (hasTrg ? gap + tQ : 0)
+    const maxKitH = 56
+    doc.setFont('helvetica', 'normal')
+    for (kitFont = 9; kitFont >= 6; kitFont -= 0.5) {
+      doc.setFontSize(kitFont)
+      const ls = doc.splitTextToSize(kit, maxKitW - pad * 2) as string[]
+      if (ls.length * lh(kitFont) + pad * 2 <= maxKitH) { kitLines = ls; break }
+    }
+    doc.setFontSize(kitFont)
+    if (kitLines.length === 0) kitLines = doc.splitTextToSize(kit, maxKitW - pad * 2) as string[]
+    const maxLines = Math.max(1, Math.floor((maxKitH - pad * 2) / lh(kitFont)))
+    if (kitLines.length > maxLines) {
+      kitLines = kitLines.slice(0, maxLines)
+      kitLines[maxLines - 1] = kitLines[maxLines - 1].replace(/\s*\S{0,2}$/, '…')
+    }
+    const widest = Math.max(...kitLines.map(l => doc.getTextWidth(l)))
+    kitW = Math.min(maxKitW, Math.ceil(widest) + pad * 2)
+    kitH = kitLines.length * lh(kitFont) + pad * 2
+  }
 
-  // ── Serial QR (left) + digits underneath ──
-  const qrSize = 44, qrX = M, qrY = bodyTop
+  const groupW = qrSize + (hasKit ? gap + kitW : 0) + (hasTrg ? gap + tQ : 0)
+  let x = Math.max(M, (W - groupW) / 2)
+
+  // Serial QR + digits
+  const qrY = centerY - qrSize / 2 - 3
   const serialQr = await QRCode.toDataURL(item.serialNumber, { margin: 0, width: qrSize * 4 })
-  doc.addImage(serialQr, 'PNG', qrX, qrY, qrSize, qrSize)
+  doc.addImage(serialQr, 'PNG', x, qrY, qrSize, qrSize)
   doc.setFont('courier', 'normal'); let sSize = 7; doc.setFontSize(sSize)
   while (sSize > 4 && doc.getTextWidth(item.serialNumber) > qrSize + 2) { sSize -= 0.25; doc.setFontSize(sSize) }
-  doc.text(item.serialNumber, qrX + qrSize / 2, qrY + qrSize + 7, { align: 'center' })
+  doc.setTextColor(20)
+  doc.text(item.serialNumber, x + qrSize / 2, qrY + qrSize + 7, { align: 'center' })
+  x += qrSize
 
-  // ── TRG QR (far right, when present) ──
-  let rightEdge = W - M
+  // Kit chip (aligned to the QR's center)
+  if (hasKit) {
+    x += gap
+    const qrCenterY = qrY + qrSize / 2
+    const boxY = qrCenterY - kitH / 2
+    doc.setFillColor(247, 247, 247); doc.setDrawColor(200); doc.setLineWidth(0.5)
+    doc.roundedRect(x, boxY, kitW, kitH, 2.5, 2.5, 'FD')
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(kitFont)
+    const lh = kitFont + 2
+    let ky = boxY + (kitH - kitLines.length * lh) / 2 + kitFont
+    for (const ln of kitLines) { doc.text(ln, x + kitW / 2, ky, { align: 'center' }); ky += lh }
+    x += kitW
+  }
+
+  // TRG QR (aligned to the QR's center)
   if (hasTrg) {
+    x += gap
     const trg = item.trgId!.trim()
-    const tQ = 30, tX = W - M - tQ, tY = bodyTop + 2
+    const qrCenterY = qrY + qrSize / 2
+    const tY = qrCenterY - tQ / 2
     doc.setFont('helvetica', 'bold'); doc.setFontSize(5); doc.setTextColor(90)
-    doc.text('TRG', tX + tQ / 2, tY - 1, { align: 'center' }); doc.setTextColor(20)
+    doc.text('TRG', x + tQ / 2, tY - 2, { align: 'center' }); doc.setTextColor(20)
     const trgQr = await QRCode.toDataURL(trg, { margin: 0, width: tQ * 4 })
-    doc.addImage(trgQr, 'PNG', tX, tY, tQ, tQ)
+    doc.addImage(trgQr, 'PNG', x, tY, tQ, tQ)
     doc.setFont('courier', 'normal'); let tSize = 6; doc.setFontSize(tSize)
     while (tSize > 3 && doc.getTextWidth(trg) > tQ + 10) { tSize -= 0.25; doc.setFontSize(tSize) }
-    doc.text(trg, tX + tQ / 2, tY + tQ + 6, { align: 'center' })
-    rightEdge = tX - 6
+    doc.text(trg, x + tQ / 2, tY + tQ + 6, { align: 'center' })
   }
 
-  // ── Kit instructions — a content-hugging box, text centered ──
-  if (hasKit) {
-    const colX = qrX + qrSize + 8
-    const colW = rightEdge - colX
-    if (colW > 18) {
-      const pad = 4
-      const availH = bodyBot - bodyTop
-      const lineH = (s: number) => s + 2
-      doc.setFont('helvetica', 'normal')
-      // Largest font (9→6) whose wrapped text fits the available height.
-      let kSize = 9
-      let lines: string[] = []
-      for (; kSize >= 6; kSize -= 0.5) {
-        doc.setFontSize(kSize)
-        lines = doc.splitTextToSize(kit, colW - pad * 2) as string[]
-        if (lines.length * lineH(kSize) <= availH - pad * 2) break
-      }
-      doc.setFontSize(kSize)
-      const maxLines = Math.max(1, Math.floor((availH - pad * 2) / lineH(kSize)))
-      const shown = lines.slice(0, maxLines)
-      if (lines.length > shown.length && shown.length) {
-        shown[shown.length - 1] = shown[shown.length - 1].replace(/\s*\S{0,2}$/, '…')
-      }
-      const textH = shown.length * lineH(kSize)
-      const boxH = Math.min(availH, textH + pad * 2)
-      const boxY = bodyTop + (availH - boxH) / 2
-      doc.setFillColor(247, 247, 247); doc.setDrawColor(200); doc.setLineWidth(0.5)
-      doc.roundedRect(colX, boxY, colW, boxH, 2.5, 2.5, 'FD')
-      let ky = boxY + (boxH - textH) / 2 + kSize
-      for (const ln of shown) { doc.text(ln, colX + colW / 2, ky, { align: 'center' }); ky += lineH(kSize) }
-    }
-  }
-
-  // ── Footer: rule + timestamp (light gray, right) ──
-  doc.setDrawColor(228); doc.setLineWidth(0.4); doc.line(M, H - 13, W - M, H - 13)
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(5.5); doc.setTextColor(140)
-  doc.text(timestamp, W - M, H - 5, { align: 'right' })
+  // ── Timestamp (light gray, bottom-right) ──
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(5.5); doc.setTextColor(150)
+  doc.text(timestamp, W - M, H - 4, { align: 'right' })
   doc.setTextColor(20)
 }
 
