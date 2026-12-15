@@ -6,7 +6,7 @@ import { getAuthUser } from '@/lib/get-auth-user'
 // Shared include for a full serial lookup (product, grade, location, history, and the
 // receipt→PO line used to resolve landed unit cost).
 const fullInclude = {
-  product:  { select: { id: true, description: true, sku: true } },
+  product:  { select: { id: true, description: true, sku: true, kitInstruction: { select: { instructions: true } } } },
   grade:    { select: { id: true, grade: true } },
   location: { include: { warehouse: { select: { name: true } } } },
   receiptLine: { select: { purchaseOrderLine: { select: { unitCost: true, costCode: { select: { amount: true } } } } } },
@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
       take: 50,
       orderBy: { serialNumber: 'asc' },
       include: {
-        product:  { select: { id: true, description: true, sku: true } },
+        product:  { select: { id: true, description: true, sku: true, kitInstruction: { select: { instructions: true } } } },
         grade:    { select: { id: true, grade: true } },
         location: { include: { warehouse: { select: { name: true } } } },
       },
