@@ -616,12 +616,14 @@ function ScanOutModal({
 
 // ─── Item Row ─────────────────────────────────────────────────────────────────
 
-function ItemRow({ item, onRemove, onAddSerial, onRemoveSerial, readonly }: {
+function ItemRow({ item, onRemove, onAddSerial, onRemoveSerial, readonly, canModifySerials }: {
   item: VendorRMAItem
   onRemove: () => void
   onAddSerial: (sn: string) => Promise<void>
   onRemoveSerial: (serialId: string) => Promise<void>
   readonly: boolean
+  // Serials can be added/removed only while the RMA is AWAITING_VENDOR_APPROVAL.
+  canModifySerials: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
   const [serialInput, setSerialInput] = useState('')
@@ -663,7 +665,7 @@ function ItemRow({ item, onRemove, onAddSerial, onRemoveSerial, readonly }: {
                 {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
             )}
-            {!readonly && (
+            {canModifySerials && (
               <button onClick={onRemove} className="text-gray-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">
                 <Trash2 size={13} />
               </button>
@@ -677,16 +679,18 @@ function ItemRow({ item, onRemove, onAddSerial, onRemoveSerial, readonly }: {
             {err && <p className="text-xs text-red-500 mb-1">{err}</p>}
             <div className="flex flex-wrap gap-1.5 mb-2">
               {item.serials.map(s => (
-                <span key={s.id} className="inline-flex items-center gap-1 bg-white border border-gray-200 rounded px-2 py-0.5 text-xs font-mono text-gray-700">
+                <span key={s.id} className={clsx('inline-flex items-center gap-1 border rounded px-2 py-0.5 text-xs font-mono',
+                  s.scannedOutAt ? 'bg-green-50 border-green-200 text-green-700' : 'bg-white border-gray-200 text-gray-700')}>
                   {s.serialNumber}
-                  {!readonly && (
-                    <button onClick={() => onRemoveSerial(s.id)} className="text-gray-300 hover:text-red-500 ml-0.5">✕</button>
+                  {s.scannedOutAt && <span title="Scanned out" className="text-green-500">✓</span>}
+                  {canModifySerials && !s.scannedOutAt && (
+                    <button onClick={() => onRemoveSerial(s.id)} title="Remove serial from this RMA" className="text-gray-300 hover:text-red-500 ml-0.5">✕</button>
                   )}
                 </span>
               ))}
               {item.serials.length === 0 && <span className="text-xs text-gray-400">No serials added</span>}
             </div>
-            {!readonly && (
+            {canModifySerials && (
               <div className="flex gap-2">
                 <input
                   className="border border-gray-300 rounded px-2 py-1 text-xs font-mono w-44 focus:outline-none focus:ring-1 focus:ring-amazon-blue"
@@ -995,6 +999,7 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
   }
 
   async function handleRemoveSerial(itemId: string, serialId: string) {
+    setErr(null)
     const res = await fetch(`/api/vendor-rma/${rma.id}/items/${itemId}/serials/${serialId}`, { method: 'DELETE' })
     if (res.ok) {
       setRma(prev => ({
@@ -1005,6 +1010,9 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
             : i,
         ),
       }))
+    } else {
+      const d = await res.json().catch(() => ({}))
+      setErr(d.error ?? 'Could not remove serial')
     }
   }
 
@@ -1438,6 +1446,7 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
                     key={item.id}
                     item={item}
                     readonly={readonly}
+                    canModifySerials={rma.status === 'AWAITING_VENDOR_APPROVAL'}
                     onRemove={() => handleRemoveItem(item.id)}
                     onAddSerial={sn => handleAddSerial(item.id, sn)}
                     onRemoveSerial={sid => handleRemoveSerial(item.id, sid)}
@@ -1451,7 +1460,10 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
         {rma.items.length > 0 && itemsView === 'serials' && (() => {
           const flatSerials = rma.items.flatMap(item =>
             item.serials.map(s => ({
+              id: s.id,
+              itemId: item.id,
               serialNumber: s.serialNumber,
+              scannedOutAt: s.scannedOutAt,
               sku: item.product.sku,
               description: item.product.description,
               unitCost: (s as unknown as { liveCost?: number | null }).liveCost != null
@@ -1460,12 +1472,14 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
             })),
           ).sort((a, b) => a.sku.localeCompare(b.sku) || a.serialNumber.localeCompare(b.serialNumber))
           const totalCost = flatSerials.reduce((sum, s) => sum + (s.unitCost ? parseFloat(s.unitCost) : 0), 0)
+          // Serials can be removed here only while the RMA is awaiting approval.
+          const canModify = rma.status === 'AWAITING_VENDOR_APPROVAL'
           return (
             <div className="border border-gray-200 rounded-xl overflow-hidden mb-3">
               <table className="w-full text-left">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    {['Serial #', 'SKU', 'Description', 'Cost'].map(h => (
+                    {['Serial #', 'SKU', 'Description', 'Cost', ...(canModify ? ['Remove'] : [])].map(h => (
                       <th key={h} className="px-3 py-2 text-[10px] font-semibold text-gray-500 uppercase tracking-wide">{h}</th>
                     ))}
                   </tr>
@@ -1473,14 +1487,27 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
                 <tbody className="divide-y divide-gray-100">
                   {flatSerials.map(s => (
                     <tr key={s.serialNumber} className="hover:bg-gray-50">
-                      <td className="px-3 py-2 text-xs font-mono font-medium text-gray-900">{s.serialNumber}</td>
+                      <td className="px-3 py-2 text-xs font-mono font-medium text-gray-900">
+                        {s.serialNumber}
+                        {s.scannedOutAt && <span title="Scanned out" className="ml-1.5 text-[10px] text-green-600">✓ scanned</span>}
+                      </td>
                       <td className="px-3 py-2 text-xs font-mono text-gray-500">{s.sku}</td>
                       <td className="px-3 py-2 text-xs text-gray-600">{s.description}</td>
                       <td className="px-3 py-2 text-xs text-gray-700">{s.unitCost ? `$${parseFloat(s.unitCost).toFixed(2)}` : '—'}</td>
+                      {canModify && (
+                        <td className="px-3 py-2">
+                          {s.scannedOutAt
+                            ? <span className="text-[10px] text-gray-300" title="Unscan first to remove">—</span>
+                            : <button onClick={() => handleRemoveSerial(s.itemId, s.id)} title="Remove serial from this RMA"
+                                className="inline-flex items-center gap-1 text-[11px] text-red-500 hover:text-red-700">
+                                <Trash2 size={12} /> Remove
+                              </button>}
+                        </td>
+                      )}
                     </tr>
                   ))}
                   {flatSerials.length === 0 && (
-                    <tr><td colSpan={4} className="px-3 py-6 text-center text-xs text-gray-400">No serials on this RMA</td></tr>
+                    <tr><td colSpan={canModify ? 5 : 4} className="px-3 py-6 text-center text-xs text-gray-400">No serials on this RMA</td></tr>
                   )}
                 </tbody>
                 {flatSerials.length > 0 && (
@@ -1488,6 +1515,7 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
                     <tr>
                       <td colSpan={3} className="px-3 py-2 text-xs font-semibold text-gray-500 text-right">Total</td>
                       <td className="px-3 py-2 text-xs font-semibold text-gray-900">{totalCost > 0 ? `$${totalCost.toFixed(2)}` : '—'}</td>
+                      {canModify && <td />}
                     </tr>
                   </tfoot>
                 )}
