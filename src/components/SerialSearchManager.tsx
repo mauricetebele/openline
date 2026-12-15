@@ -184,6 +184,11 @@ export default function SerialSearchManager() {
   // Vendor RMA state
   const [rmaLoading, setRmaLoading] = useState(false)
   const [rmaBanner, setRmaBanner] = useState<{ rmaNumber: string } | null>(null)
+  // Add/remove serials to/from an EXISTING (modifiable) vendor RMA.
+  const [existingVrmas, setExistingVrmas] = useState<{ id: string; rmaNumber: string; vendorId: string; vendorName: string }[]>([])
+  const [addToVrmaId, setAddToVrmaId] = useState('')
+  const [vrmaAction, setVrmaAction] = useState<'add' | 'remove' | null>(null)
+  const [vrmaActionMsg, setVrmaActionMsg] = useState<string | null>(null)
 
   // Sort state
   const [sortCol, setSortCol] = useState<string | null>(null)
@@ -404,6 +409,66 @@ export default function SerialSearchManager() {
   const rmaMixedVendors = rmaVendorIds.size > 1
   const rmaNoVendor = selectedInStock.filter(r => !r.vendorId)
   const rmaReady = rmaEligible.length > 0 && !rmaMixedVendors && rmaNoVendor.length === 0
+
+  // Load modifiable (Awaiting Vendor Approval) RMAs for the "add to existing" picker.
+  useEffect(() => {
+    fetch('/api/vendor-rma?status=AWAITING_VENDOR_APPROVAL')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        const arr = Array.isArray(d) ? d : (Array.isArray(d?.rmas) ? d.rmas : [])
+        setExistingVrmas(arr.map((v: { id: string; rmaNumber: string; vendorId: string; vendor?: { name?: string } }) =>
+          ({ id: v.id, rmaNumber: v.rmaNumber, vendorId: v.vendorId, vendorName: v.vendor?.name ?? '' })))
+      })
+      .catch(() => {})
+  }, [rmaBanner, vrmaActionMsg]) // refresh after create/add/remove
+
+  // Eligible RMAs for the current selection: modifiable RMAs whose vendor matches
+  // the selected serials' vendor(s). When the selection has a single vendor, we
+  // narrow to it; otherwise show all modifiable RMAs.
+  const selectedVendorIds = new Set(found.filter(r => selectedIds.has(r.id) && r.vendorId).map(r => r.vendorId as string))
+  const eligibleVrmas = selectedVendorIds.size > 0
+    ? existingVrmas.filter(v => selectedVendorIds.has(v.vendorId))
+    : existingVrmas
+  const selectedSerialNumbers = () => found.filter(r => selectedIds.has(r.id)).map(r => r.serialNumber)
+
+  async function handleAddToExistingVrma() {
+    const serialNumbers = selectedSerialNumbers()
+    if (!addToVrmaId || serialNumbers.length === 0) return
+    setVrmaAction('add'); setVrmaActionMsg(null); setErr(null)
+    try {
+      const res = await fetch(`/api/vendor-rma/${addToVrmaId}/add-serials`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serialNumbers }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error ?? 'Failed to add to Vendor RMA')
+      const vrma = existingVrmas.find(v => v.id === addToVrmaId)
+      const skipped = new Set<string>((data.skipped ?? []).map((s: { serialNumber: string }) => s.serialNumber))
+      const addedSerials = new Set(serialNumbers.filter(sn => !skipped.has(sn)))
+      setFound(prev => prev.map(r => addedSerials.has(r.serialNumber) ? { ...r, vrma: vrma?.rmaNumber ?? r.vrma } : r))
+      setVrmaActionMsg(`Added ${data.added} to ${vrma?.rmaNumber ?? 'RMA'}${data.skipped?.length ? ` · ${data.skipped.length} skipped` : ''}.`)
+      setSelectedIds(new Set())
+    } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to add to Vendor RMA') }
+    finally { setVrmaAction(null) }
+  }
+
+  async function handleRemoveFromExistingVrma() {
+    const serialNumbers = selectedSerialNumbers()
+    if (serialNumbers.length === 0) return
+    setVrmaAction('remove'); setVrmaActionMsg(null); setErr(null)
+    try {
+      const res = await fetch('/api/vendor-rma/remove-serials', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serialNumbers }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error ?? 'Failed to remove from Vendor RMA')
+      const skipped = new Set<string>((data.skipped ?? []).map((s: { serialNumber: string }) => s.serialNumber))
+      const removedSerials = new Set(serialNumbers.filter(sn => !skipped.has(sn)))
+      setFound(prev => prev.map(r => removedSerials.has(r.serialNumber) ? { ...r, vrma: null } : r))
+      setVrmaActionMsg(`Removed ${data.removed} from their RMA${data.skipped?.length ? ` · ${data.skipped.length} skipped` : ''}.`)
+      setSelectedIds(new Set())
+    } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to remove from Vendor RMA') }
+    finally { setVrmaAction(null) }
+  }
 
   async function handleCreateVendorRMA() {
     if (!rmaReady) return
@@ -910,6 +975,41 @@ export default function SerialSearchManager() {
                       <Undo2 size={12} />
                       {rmaLoading ? 'Creating…' : 'Create RMA'}
                     </button>
+                  </div>
+                </div>
+                {/* Add / remove to an EXISTING vendor RMA */}
+                <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Undo2 size={18} className="text-indigo-400 shrink-0" />
+                    <p className="text-[10px] font-semibold text-indigo-500 uppercase tracking-wide">Existing Vendor RMA</p>
+                  </div>
+                  <div className="space-y-2">
+                    <select
+                      value={addToVrmaId}
+                      onChange={e => setAddToVrmaId(e.target.value)}
+                      className="w-full text-xs border border-indigo-300 rounded-lg px-2 py-1.5 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                    >
+                      <option value="">{eligibleVrmas.length ? 'Choose RMA (Awaiting Approval)…' : 'No eligible RMAs'}</option>
+                      {eligibleVrmas.map(v => <option key={v.id} value={v.id}>{v.rmaNumber}{v.vendorName ? ` · ${v.vendorName}` : ''}</option>)}
+                    </select>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleAddToExistingVrma}
+                        disabled={!addToVrmaId || vrmaAction !== null || selectedIds.size === 0}
+                        className="flex-1 flex items-center justify-center gap-1 text-xs font-medium bg-indigo-600 text-white px-2 py-1.5 rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {vrmaAction === 'add' ? 'Adding…' : 'Add'}
+                      </button>
+                      <button
+                        onClick={handleRemoveFromExistingVrma}
+                        disabled={vrmaAction !== null || selectedIds.size === 0}
+                        title="Remove selected serials from their RMA (only if not scanned out and RMA is awaiting approval)"
+                        className="flex-1 flex items-center justify-center gap-1 text-xs font-medium bg-white border border-red-300 text-red-600 px-2 py-1.5 rounded-lg hover:bg-red-50 disabled:opacity-50"
+                      >
+                        {vrmaAction === 'remove' ? 'Removing…' : 'Remove'}
+                      </button>
+                    </div>
+                    {vrmaActionMsg && <p className="text-[11px] text-indigo-600">{vrmaActionMsg}</p>}
                   </div>
                 </div>
               </div>
