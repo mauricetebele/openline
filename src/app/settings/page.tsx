@@ -9,6 +9,7 @@ import {
   Lock, Pencil, Navigation,
 } from 'lucide-react'
 import AppShell from '@/components/AppShell'
+import { useAuth } from '@/context/AuthContext'
 import WarehouseManager from '@/components/WarehouseManager'
 import CostCodeManager from '@/components/CostCodeManager'
 import ClientNoteEditor from '@/components/ClientNoteEditor'
@@ -1509,6 +1510,18 @@ function BackMarketSection() {
 // ─── Store Settings Section ────────────────────────────────────────────────────
 
 function StoreSettingsSection() {
+  const { user } = useAuth()
+  const [loggingOutAll, setLoggingOutAll] = useState(false)
+  async function handleLogoutAll() {
+    if (!confirm('Log out every other signed-in session? Everyone else will have to sign back in. You will stay signed in on this device.')) return
+    setLoggingOutAll(true)
+    try {
+      const res = await fetch('/api/auth/logout-all', { method: 'POST' })
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? 'Failed') }
+      toast.success('All other sessions have been signed out.')
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Failed to log out sessions') }
+    finally { setLoggingOutAll(false) }
+  }
   const [storeName, setStoreName] = useState('Open Line Mobility')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
@@ -1703,6 +1716,27 @@ function StoreSettingsSection() {
           <RefreshCw size={14} className={saving ? 'animate-spin' : ''} />
           {saving ? 'Saving...' : 'Save Store Settings'}
         </button>
+
+        {/* Admin-only: force every other session to re-login */}
+        {user?.role === 'ADMIN' && (
+          <div className="mt-6 pt-5 border-t border-red-100">
+            <div className="flex items-center gap-2 mb-1">
+              <Shield size={14} className="text-red-500" />
+              <h3 className="text-sm font-semibold text-gray-900">Security</h3>
+            </div>
+            <p className="text-xs text-gray-500 mb-2">
+              Immediately sign out every other signed-in session across all devices. Everyone else must log back in; you stay signed in here.
+            </p>
+            <button
+              onClick={handleLogoutAll}
+              disabled={loggingOutAll}
+              className="inline-flex items-center gap-2 h-9 px-4 rounded-md border border-red-300 text-red-600 text-sm font-medium hover:bg-red-50 disabled:opacity-50"
+            >
+              <Lock size={14} />
+              {loggingOutAll ? 'Signing out…' : 'Log Out All Sessions'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

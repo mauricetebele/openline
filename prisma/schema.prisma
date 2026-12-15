@@ -2423,6 +2423,9 @@ model StoreSettings {
   noriAutoRefreshEnabled     Boolean   @default(false)
   noriAutoRefreshIntervalMin Int       @default(30)
   noriAutoRefreshLastRunAt   DateTime?
+  // Global sign-out: __session cookies issued before this are rejected (forces
+  // re-login). Set by the admin "Log Out All Sessions" button.
+  sessionsInvalidBefore      DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
