@@ -6372,6 +6372,7 @@ export default function UnshippedOrders() {
   const [syncing, setSyncing]             = useState(false)
   const [syncSource, setSyncSource]       = useState<'all' | 'amazon' | 'backmarket'>('all')
   const [noriOpen, setNoriOpen]           = useState(false) // compact "Nori" toolbar menu
+  const [refreshingSS, setRefreshingSS]   = useState(false) // "Refresh ShipStation" (store refresh) button
   const [syncStatus, setSyncStatus]       = useState<SyncJob | null>(null)
   const [bmSyncStatus, setBmSyncStatus]   = useState<SyncJob | null>(null)
   const [syncError, setSyncError]         = useState<string | null>(null)
@@ -6785,6 +6786,39 @@ export default function UnshippedOrders() {
         }
       } catch { /* transient */ }
     }, 5_000)
+  }
+
+  // Trigger a ShipStation store refresh (all stores) via the stored V1 credentials,
+  // then report each store's refresh status and re-fetch the grid shortly after.
+  async function refreshShipStation() {
+    if (refreshingSS) return
+    setRefreshingSS(true)
+    const toastId = toast.loading('Refreshing ShipStation stores…')
+    try {
+      const res = await fetch('/api/shipstation/refresh', { method: 'POST' })
+      const data: {
+        ok?: boolean; error?: string; message?: string; inProgress?: boolean; statusError?: string | null
+        stores?: { storeId: number; name: string; refreshStatus: string | null; refreshDate: string | null }[]
+      } = await res.json().catch(() => ({}))
+      if (!res.ok || !data.ok) throw new Error(data.error ?? `ShipStation refresh failed (HTTP ${res.status})`)
+      const stores = data.stores ?? []
+      const lines = stores.map(st =>
+        `${st.name}: ${st.refreshStatus ?? 'unknown'}${st.refreshDate ? ` · ${new Date(st.refreshDate).toLocaleString()}` : ''}`)
+      if (data.statusError) lines.push(`Could not read store statuses: ${data.statusError}`)
+      toast.success(data.inProgress ? 'ShipStation refresh started (still in progress)' : 'ShipStation refresh requested', {
+        id: toastId,
+        description: lines.length
+          ? <div data-no-translate className="whitespace-pre-line">{lines.join('\n')}</div>
+          : data.message,
+        duration: 10_000,
+      })
+      // Give ShipStation a moment to import, then reload the grid.
+      setTimeout(() => setFetchKey(k => k + 1), 5_000)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'ShipStation refresh failed', { id: toastId })
+    } finally {
+      setRefreshingSS(false)
+    }
   }
 
   async function startSync() {
@@ -8303,6 +8337,16 @@ export default function UnshippedOrders() {
               : <><Link2 size={12} /> SS Sync{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ssEnrichResult ? ` (${ssEnrichResult.enriched})` : ''}</>
             }
           </button>
+          <button onClick={refreshShipStation} disabled={refreshingSS || !ssAccount}
+            title={!ssAccount ? 'Connect a ShipStation account first' : 'Refresh all ShipStation stores (pull new orders into ShipStation)'}
+            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-medium transition-colors',
+              refreshingSS || !ssAccount
+                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                : 'bg-white border border-gray-300 text-gray-700 hover:border-blue-400 hover:text-blue-700')}>
+            {refreshingSS
+              ? <><Loader2 size={12} className="animate-spin" /> Refreshing…</>
+              : <><RefreshCcw size={12} /> Refresh ShipStation</>}
+          </button>
           <div className="flex items-center">
             <select
               value={syncSource}
@@ -8321,7 +8365,7 @@ export default function UnshippedOrders() {
             </button>
           </div>
           {/* Nori — a compact button that exposes the Nori integration actions
-              (UPS Link / Unlink / Check Status, ShipStation Refresh) + recent results. */}
+              (UPS Link / Unlink / Check Status) + recent results. */}
           <div className="relative">
             <button onClick={() => setNoriOpen(o => !o)} aria-expanded={noriOpen} title="Nori actions"
               className="flex items-center gap-1 h-8 px-2.5 rounded text-xs font-semibold bg-white border border-gray-300 text-gray-700 hover:border-emerald-400 hover:text-emerald-700 transition-colors">

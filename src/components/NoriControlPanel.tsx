@@ -1,10 +1,10 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link2, Unlink, Activity, RefreshCcw, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
+import { Link2, Unlink, Activity, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useLanguage } from '@/context/LanguageContext'
 
-type NoriAction = 'link' | 'unlink' | 'status' | 'shipstation_refresh'
+type NoriAction = 'link' | 'unlink' | 'status'
 
 interface ActionDef {
   action: NoriAction
@@ -17,11 +17,13 @@ const ACTIONS: ActionDef[] = [
   { action: 'link',                label: 'UPS Link',            icon: Link2 },
   { action: 'unlink',              label: 'UPS Unlink',          icon: Unlink, destructive: true },
   { action: 'status',              label: 'UPS Check Status',    icon: Activity },
-  { action: 'shipstation_refresh', label: 'ShipStation Refresh', icon: RefreshCcw },
 ]
 
 const ACTION_LABELS: Record<string, string> = {
   ...Object.fromEntries(ACTIONS.map(a => [a.action, a.label])),
+  // No button here any more (ShipStation refresh now lives on the fulfillment grid toolbar),
+  // but keep the label so past / auto-refresh (cron) requests still render nicely.
+  shipstation_refresh: 'ShipStation Refresh',
   // Order-scoped action (triggered from the Unshipped orders "Labels" modal, no button here).
   retrieve_labels: 'Retrieve labels',
 }
