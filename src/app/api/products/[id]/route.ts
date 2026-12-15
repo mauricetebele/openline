@@ -10,7 +10,7 @@ export async function PUT(
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await req.json()
-  const { description, sku, isSerializable, defaultPackagePresetId } = body
+  const { description, sku, isSerializable, defaultPackagePresetId, kitInstructionId } = body
 
   if (!description?.trim()) return NextResponse.json({ error: 'Description is required' }, { status: 400 })
   if (!sku?.trim()) return NextResponse.json({ error: 'SKU is required' }, { status: 400 })
@@ -28,6 +28,7 @@ export async function PUT(
       sku: sku.trim(),
       isSerializable: Boolean(isSerializable),
       defaultPackagePresetId: defaultPackagePresetId !== undefined ? (defaultPackagePresetId || null) : undefined,
+      kitInstructionId: kitInstructionId !== undefined ? (kitInstructionId || null) : undefined,
     },
   })
 

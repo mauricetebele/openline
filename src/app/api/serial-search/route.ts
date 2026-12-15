@@ -104,7 +104,7 @@ export async function GET(req: NextRequest) {
     where,
     ...((isFilterSearch || isPartialSearch) ? { take } : {}),
     include: {
-      product: { select: { id: true, sku: true, description: true } },
+      product: { select: { id: true, sku: true, description: true, kitInstruction: { select: { instructions: true } } } },
       grade: { select: { grade: true } },
       location: {
         select: {
@@ -226,6 +226,7 @@ export async function GET(req: NextRequest) {
       vrma:          getActiveVrma(r.serialNumber, r.history),
       repairOrderId:     roItem?.repairOrder.id ?? null,
       repairOrderNumber: roItem ? `RO-${String(roItem.repairOrder.orderNumber).padStart(4, '0')}` : null,
+      kitInstructions:   r.product.kitInstruction?.instructions ?? null,
     }
   })
 

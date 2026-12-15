@@ -1184,6 +1184,10 @@ model Product {
   defaultPackagePresetId String?
   defaultPackagePreset   PackagePreset? @relation("ProductDefaultPackagePreset", fields: [defaultPackagePresetId], references: [id], onDelete: SetNull)
 
+  // Reusable kit/assembly instructions printed on the serial label.
+  kitInstructionId String?
+  kitInstruction   KitInstruction? @relation(fields: [kitInstructionId], references: [id], onDelete: SetNull)
+
   // Product family — groups SKUs that are the same product with different configs.
   familyId String?
   family   ProductFamily? @relation(fields: [familyId], references: [id], onDelete: SetNull)
@@ -1207,7 +1211,23 @@ model Product {
   legacyRMAItems         LegacyRMAItem[]
 
   @@index([familyId])
+  @@index([kitInstructionId])
   @@map("products")
+}
+
+// ─── Kit Instructions ─────────────────────────────────────────────────────────
+// Reusable kit/assembly instruction presets, assignable to many products at once
+// and printed on the serial label.
+model KitInstruction {
+  id           String    @id @default(cuid())
+  name         String    @unique
+  instructions String    @db.Text
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  products Product[]
+
+  @@map("kit_instructions")
 }
 
 // ─── Product Families ────────────────────────────────────────────────────────

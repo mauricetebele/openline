@@ -36,6 +36,7 @@ interface SerialResult {
   vrma: string | null
   repairOrderId: string | null
   repairOrderNumber: string | null
+  kitInstructions: string | null
 }
 
 interface WarehouseWithLocations {
@@ -526,7 +527,7 @@ export default function SerialSearchManager() {
       if (idx > 0) doc.addPage([H, W], 'landscape')
       const r = selected[idx]
       // Shared renderer (adds the TRG QR when a TRG ID is present).
-      await drawSerialLabel(doc, { serialNumber: r.serialNumber, sku: r.sku, grade: r.grade, trgId: r.trgId })
+      await drawSerialLabel(doc, { serialNumber: r.serialNumber, sku: r.sku, grade: r.grade, trgId: r.trgId, kitInstructions: r.kitInstructions })
     }
 
     const pdfBlob = doc.output('blob')
