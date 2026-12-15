@@ -260,9 +260,14 @@ export async function DELETE(req: NextRequest) {
     if (!target)
       return NextResponse.json({ error: 'User not found' }, { status: 404 })
 
-    // Note: Firebase REST API requires the user's own ID token to delete their account.
-    // Without Admin SDK, we can only remove from our DB. The Firebase auth account
-    // becomes orphaned but is harmless (they can't log in without a DB record).
+    // Delete the Firebase auth account FIRST — otherwise, because getAuthUser
+    // auto-provisions a DB user on login, the deleted user resurrects on their
+    // next authenticated request. Best-effort (uid may already be gone).
+    const uid = target.firebaseUid || (await firebaseGetUidByEmail(target.email))
+    if (uid) {
+      try { await firebaseDeleteUserByAdmin(uid) }
+      catch (e) { console.error('[admin/users DELETE] Firebase deleteUser failed for %s:', uid, e) }
+    }
 
     await prisma.user.delete({ where: { id: userId } })
 
