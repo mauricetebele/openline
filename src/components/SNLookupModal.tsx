@@ -734,31 +734,31 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
           {/* Label preview + print */}
           {result && (
             <div className="flex items-start gap-4">
-              {/* Mirrors the printed 2.25×1.25 label: grade badge, rules, serial QR, centered kit box, optional TRG QR. */}
+              {/* Mirrors the printed 2.25×1.25 label: prominent SKU + grade badge, centered serial QR + compact kit chip + optional TRG QR. */}
               <div className="border border-gray-300 rounded-md bg-white px-2.5 py-2 shadow-sm flex flex-col" style={{ width: 240, height: 134 }}>
-                <div className="flex items-center justify-between gap-2 pb-1 border-b border-gray-200">
-                  <p className="text-[10px] font-bold text-gray-900 leading-tight truncate" title={result.product.sku}>{result.product.sku}</p>
-                  {result.grade && <span className="shrink-0 inline-flex items-center justify-center rounded bg-gray-900 text-white text-[10px] font-bold leading-none px-1.5 py-1">{result.grade.grade}</span>}
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[13px] font-bold text-gray-900 leading-none truncate" title={result.product.sku}>{result.product.sku}</p>
+                  {result.grade && <span className="shrink-0 inline-flex items-center justify-center rounded bg-gray-900 text-white text-[11px] font-bold leading-none px-1.5 py-1">{result.grade.grade}</span>}
                 </div>
-                <div className="mt-1.5 flex items-center gap-2 flex-1 min-h-0">
-                  <div className="flex flex-col items-center shrink-0" style={{ width: 46 }}>
-                    {serialQr && <img src={serialQr} alt="Serial QR" style={{ width: 46, height: 46 }} />}
+                <div className="flex items-center justify-center gap-2.5 flex-1 min-h-0">
+                  <div className="flex flex-col items-center shrink-0" style={{ width: 48 }}>
+                    {serialQr && <img src={serialQr} alt="Serial QR" style={{ width: 48, height: 48 }} />}
                     <span className="text-[7px] font-mono text-gray-700 leading-tight text-center break-all mt-0.5">{result.serialNumber}</span>
                   </div>
                   {result.product.kitInstruction?.instructions && (
-                    <div className="flex-1 min-w-0 self-stretch flex items-center justify-center rounded border border-gray-300 bg-gray-50 px-1.5 py-1 my-1 overflow-hidden">
+                    <div className="inline-flex items-center justify-center rounded border border-gray-300 bg-gray-50 px-2 py-1 overflow-hidden" style={{ maxWidth: 110, maxHeight: 60 }}>
                       <p className="text-[9px] leading-tight text-gray-900 text-center break-words line-clamp-4">{result.product.kitInstruction.instructions}</p>
                     </div>
                   )}
                   {result.trgId && (
-                    <div className="flex flex-col items-center shrink-0" style={{ width: 40 }}>
+                    <div className="flex flex-col items-center shrink-0" style={{ width: 38 }}>
                       <span className="text-[6px] font-bold text-gray-500 leading-none">TRG</span>
-                      {trgQr && <img src={trgQr} alt="TRG ID QR" style={{ width: 36, height: 36 }} className="mt-0.5" />}
+                      {trgQr && <img src={trgQr} alt="TRG ID QR" style={{ width: 34, height: 34 }} className="mt-0.5" />}
                       <span className="text-[7px] font-mono text-gray-700 leading-tight text-center break-all mt-0.5">{result.trgId}</span>
                     </div>
                   )}
                 </div>
-                <p className="text-[7px] text-gray-400 text-right pt-1 border-t border-gray-200">
+                <p className="text-[7px] text-gray-400 text-right">
                   {new Date().toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit', hour: 'numeric', minute: '2-digit', hour12: true })}
                 </p>
               </div>
