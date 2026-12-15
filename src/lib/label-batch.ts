@@ -52,10 +52,12 @@ export async function runLabelBatch(batchId: string): Promise<void> {
     v2ApiKey,
   )
 
-  // ── 3. Fetch default warehouse ────────────────────────────────────────────
-  const warehouses = ssClient.hasV1Auth
-    ? await ssClient.getWarehouses()
-    : await ssClient.getV2Warehouses()
+  // ── 3. Fetch default warehouse + FedEx creds in parallel to cut startup time
+  //      before the first label buys. ─────────────────────────────────────────
+  const [warehouses, fedexCreds] = await Promise.all([
+    ssClient.hasV1Auth ? ssClient.getWarehouses() : ssClient.getV2Warehouses(),
+    loadFedExCredentials(),
+  ])
   const warehouse  = warehouses.find(w => w.isDefault) ?? warehouses[0]
   if (!warehouse) {
     await prisma.labelBatch.update({
@@ -67,9 +69,6 @@ export async function runLabelBatch(batchId: string): Promise<void> {
 
   const from           = warehouse.originAddress
   const fromPostalCode = from.postalCode.split('-')[0].trim()
-
-  // ── 3b. Pre-load FedEx credentials (needed for fedex_direct labels) ──────
-  const fedexCreds = await loadFedExCredentials()
 
   const FEDEX_PACKAGING_TYPES = new Set([
     'FEDEX_ENVELOPE', 'FEDEX_PAK', 'FEDEX_SMALL_BOX', 'FEDEX_MEDIUM_BOX',

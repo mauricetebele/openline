@@ -8,7 +8,8 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { requireAdmin } from '@/lib/auth-helpers'
-import { reapStuckLabelBatches } from '@/lib/label-batch'
+import { reapStuckLabelBatches, runLabelBatch } from '@/lib/label-batch'
+import { waitUntil } from '@vercel/functions'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300 // 5 minutes — batch labels can take a while
@@ -75,8 +76,12 @@ export async function POST(req: NextRequest) {
     },
   })
 
-  // Client is responsible for calling /api/orders/label-batch/continue
-  // to start processing (that endpoint awaits the batch and stays alive).
+  // Start processing immediately in the background (waitUntil keeps this
+  // invocation alive after the response) so the first label buys right away —
+  // no waiting on the client round-trip to /continue. The client still calls
+  // /continue as a backup; per-item atomic claims make concurrent runs safe.
+  waitUntil(runLabelBatch(batch.id).catch(err => console.error('[LabelBatch] kickoff error for batch=%s:', batch.id, err)))
+
   return NextResponse.json({
     batchId:     batch.id,
     totalOrders: eligible.length,
