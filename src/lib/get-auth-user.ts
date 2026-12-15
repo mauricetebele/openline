@@ -17,10 +17,27 @@ import { adminAuth } from './firebase-admin'
 
 const SESSION_SECRET = process.env.SESSION_SECRET!
 
-// Global sign-out cutoff: any __session JWT issued (iat) before this instant is
-// rejected, forcing every signed-in user to log in again. Bump to "now" whenever
-// you need to invalidate all existing sessions. Set 2026-12-15.
-const SESSION_MIN_IAT = 1797340230
+// Global sign-out cutoff — any __session JWT issued (iat) before
+// StoreSettings.sessionsInvalidBefore is rejected, forcing re-login. Set by the
+// admin "Log Out All Sessions" button. Cached briefly so it isn't a per-request
+// DB read; the mutation clears this cache in its own instance, others pick it up
+// within the TTL.
+let _cutoffCache: { ms: number; at: number } | null = null
+const CUTOFF_TTL_MS = 20_000
+export function invalidateSessionCutoffCache(): void { _cutoffCache = null }
+async function sessionsInvalidBeforeMs(): Promise<number> {
+  const now = Date.now()
+  if (_cutoffCache && now - _cutoffCache.at < CUTOFF_TTL_MS) return _cutoffCache.ms
+  let ms = 0
+  try {
+    const s = await prisma.storeSettings.findUnique({
+      where: { id: 'singleton' }, select: { sessionsInvalidBefore: true },
+    })
+    ms = s?.sessionsInvalidBefore ? s.sessionsInvalidBefore.getTime() : 0
+  } catch { /* best-effort — never lock everyone out on a DB hiccup */ }
+  _cutoffCache = { ms, at: now }
+  return ms
+}
 
 export interface AuthUser {
   uid: string
@@ -97,7 +114,10 @@ export async function getAuthUser(): Promise<AuthUser | null> {
     }
 
     // Reject sessions issued before the global sign-out cutoff.
-    if ((decoded.iat ?? 0) < SESSION_MIN_IAT) return null
+    if (decoded.iat != null) {
+      const cutoffMs = await sessionsInvalidBeforeMs()
+      if (decoded.iat * 1000 < cutoffMs) return null
+    }
 
     return resolveDbUser(decoded)
   } catch {
