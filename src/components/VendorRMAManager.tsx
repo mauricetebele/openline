@@ -1099,6 +1099,22 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
     }
   }
 
+  async function handleRevert() {
+    setSaving(true); setErr(null)
+    try {
+      const res = await fetch(`/api/vendor-rma/${rma.id}/revert-approval`, { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok) { setErr(data.error ?? 'Failed to revert'); return }
+      setRma(data)
+      onUpdated(data)
+      setApprovalEdit('')
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Request failed — please try again')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function handleDelete() {
     if (!confirm(`Delete ${rma.rmaNumber}? This cannot be undone.`)) return
     const res = await fetch(`/api/vendor-rma/${rma.id}`, { method: 'DELETE' })
@@ -1212,6 +1228,17 @@ function DetailPanel({ rma: initial, onClose, onUpdated, onDeleted }: {
               </>
             )
           })()}
+          {/* Revert an approved (not-yet-shipped) RMA so its units can be modified again. */}
+          {rma.status === 'APPROVED_TO_RETURN' && (
+            <button
+              onClick={handleRevert}
+              disabled={saving}
+              title="Revert to Awaiting Vendor Approval so units can be added/removed"
+              className="ml-3 inline-flex items-center gap-1.5 bg-white border border-amber-300 text-amber-700 text-sm font-medium px-3 py-2 rounded-lg hover:bg-amber-50 disabled:opacity-50"
+            >
+              <RefreshCcw size={14} /> Revert to Unapproved
+            </button>
+          )}
           {(rma.status === 'AWAITING_VENDOR_APPROVAL' || rma.status === 'APPROVED_TO_RETURN') && (
             <button onClick={handleDelete} className="ml-3 text-xs text-red-500 hover:text-red-700 underline">Delete Return</button>
           )}
