@@ -145,6 +145,27 @@ export interface SSWarehouse {
   isDefault: boolean
 }
 
+/** Minimal shape returned by GET /stores */
+export interface SSStore {
+  storeId: number
+  storeName: string
+  marketplaceName?: string | null
+  active?: boolean
+  refreshStatus?: string | null      // e.g. 'Refreshing' | 'Ok' | 'Error' (as documented by ShipStation)
+  refreshStatusId?: number | null
+  lastRefreshAttempt?: string | null
+  refreshDate?: string | null
+}
+
+/** Shape returned by GET /stores/getrefreshstatus */
+export interface SSStoreRefreshStatus {
+  storeId: number
+  refreshStatusId?: number | null
+  refreshStatus?: string | null
+  lastRefreshAttempt?: string | null
+  refreshDate?: string | null
+}
+
 // ─── V2 API (ShipEngine-based) ───────────────────────────────────────────────
 
 export interface V2Address {
@@ -388,6 +409,25 @@ export class ShipStationClient {
     }
 
     return all
+  }
+
+  /**
+   * POST /stores/refreshstore with no storeId → ShipStation refreshes ALL
+   * refreshable stores on the account. Single retry on 429 so a UI-triggered
+   * call can't hang for minutes behind the rate limiter.
+   */
+  refreshAllStores(): Promise<{ success: string | boolean; message: string }> {
+    return this.request('POST', '/stores/refreshstore', {}, 1)
+  }
+
+  /** GET /stores — V1 store list incl. refreshStatus / refreshDate. */
+  listStores(): Promise<SSStore[]> {
+    return this.request<SSStore[]>('GET', '/stores?showInactive=false', undefined, 1)
+  }
+
+  /** GET /stores/getrefreshstatus?storeId= — per-store refresh status. */
+  getStoreRefreshStatus(storeId: number): Promise<SSStoreRefreshStatus> {
+    return this.request<SSStoreRefreshStatus>('GET', `/stores/getrefreshstatus?storeId=${encodeURIComponent(String(storeId))}`, undefined, 1)
   }
 
   getWarehouses(): Promise<SSWarehouse[]> {

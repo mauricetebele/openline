@@ -3,8 +3,7 @@
  *
  * Creates a NoriRequest row (status 'pending') and forwards { action, requestId }
  * to the Nori webhook with Authorization: Bearer ${NORI_WEBHOOK_KEY}. On failure
- * the row is marked 'error'. Used by both POST /api/nori (user-triggered) and the
- * refresh-nori cron (timer-triggered).
+ * the row is marked 'error'. Used by POST /api/nori (user-triggered).
  *
  * Order-scoped actions (retrieve_labels) pass a context; its fields are appended
  * to the webhook body — { action, requestId, orderId, internalOrderId, totalQty,
