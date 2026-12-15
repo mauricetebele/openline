@@ -17,6 +17,11 @@ import { adminAuth } from './firebase-admin'
 
 const SESSION_SECRET = process.env.SESSION_SECRET!
 
+// Global sign-out cutoff: any __session JWT issued (iat) before this instant is
+// rejected, forcing every signed-in user to log in again. Bump to "now" whenever
+// you need to invalidate all existing sessions. Set 2026-12-15.
+const SESSION_MIN_IAT = 1797340230
+
 export interface AuthUser {
   uid: string
   email: string
@@ -88,7 +93,11 @@ export async function getAuthUser(): Promise<AuthUser | null> {
       uid: string
       email: string
       name: string
+      iat?: number
     }
+
+    // Reject sessions issued before the global sign-out cutoff.
+    if ((decoded.iat ?? 0) < SESSION_MIN_IAT) return null
 
     return resolveDbUser(decoded)
   } catch {
