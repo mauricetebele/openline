@@ -33,7 +33,7 @@ interface LookupSerial {
   unlockCode:   string | null
   trgId:        string | null
   note:         string | null
-  product:      { description: string; sku: string }
+  product:      { description: string; sku: string; kitInstruction?: { instructions: string | null } | null }
   grade:        { id: string; grade: string } | null
   location:     { name: string; warehouse: { name: string } }
   history: HistoryEvent[]
@@ -49,7 +49,7 @@ interface PartialMatch {
   id:           string
   serialNumber: string
   status:       string
-  product:      { description: string; sku: string }
+  product:      { description: string; sku: string; kitInstruction?: { instructions: string | null } | null }
   grade:        { id: string; grade: string } | null
   location:     { name: string; warehouse: { name: string } }
 }
@@ -90,8 +90,9 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
   const [err,      setErr]      = useState('')
 
   const inputRef = useRef<HTMLInputElement>(null)
-  // Rendered TRG ID QR for the label preview (mirrors the printed label).
+  // Rendered QR codes for the label preview (mirror the printed label).
   const [trgQr, setTrgQr] = useState<string | null>(null)
+  const [serialQr, setSerialQr] = useState<string | null>(null)
   // Inline serial-note editing.
   const [editingNote, setEditingNote] = useState(false)
   const [noteDraft, setNoteDraft] = useState('')
@@ -123,6 +124,17 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
     return () => { cancelled = true }
   }, [result?.trgId])
 
+  // Serial QR for the preview (the printed label encodes the serial as a QR).
+  useEffect(() => {
+    const sn = result?.serialNumber
+    if (!sn) { setSerialQr(null); return }
+    let cancelled = false
+    QRCode.toDataURL(sn, { margin: 0, width: 160 })
+      .then(url => { if (!cancelled) setSerialQr(url) })
+      .catch(() => { if (!cancelled) setSerialQr(null) })
+    return () => { cancelled = true }
+  }, [result?.serialNumber])
+
   // Auto-search if initialQuery provided
   useEffect(() => {
     if (initialQuery?.trim()) {
@@ -145,6 +157,7 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
       sku: result.product.sku,
       grade: result.grade?.grade ?? null,
       trgId: result.trgId,
+      kitInstructions: result.product.kitInstruction?.instructions ?? null,
     })
 
     // Open print dialog
@@ -721,32 +734,31 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
           {/* Label preview + print */}
           {result && (
             <div className="flex items-start gap-4">
-              <div className="border border-gray-300 rounded-md bg-white p-3 shadow-sm" style={{ width: 220, minHeight: 100 }}>
-                <p className="text-[10px] font-bold text-gray-800 leading-tight truncate" title={result.product.sku}>
-                  {result.product.sku}
-                </p>
-                {result.grade && (
-                  <p className="text-[9px] font-bold text-gray-700 leading-tight mt-0.5">{result.grade.grade}</p>
-                )}
-                <div className="mt-1.5 flex items-start gap-2">
-                  <div className="flex-1 min-w-0">
-                    <div className="h-9 w-full rounded-sm overflow-hidden bg-white flex items-center justify-center"
-                      style={{
-                        backgroundImage: `repeating-linear-gradient(90deg, #000 0px, #000 1px, transparent 1px, transparent 3px, #000 3px, #000 5px, transparent 5px, transparent 6px, #000 6px, #000 7px, transparent 7px, transparent 10px)`,
-                        backgroundSize: '10px 100%',
-                      }}
-                    />
-                    <p className="text-[9px] font-mono text-gray-700 text-center mt-0.5 tracking-wider truncate">{result.serialNumber}</p>
+              {/* Mirrors the printed 2.25×1.25 label: serial QR, kit-instruction box, optional TRG QR. */}
+              <div className="border border-gray-300 rounded-md bg-white p-2.5 shadow-sm flex flex-col" style={{ width: 234, height: 130 }}>
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-[10px] font-bold text-gray-800 leading-tight truncate" title={result.product.sku}>{result.product.sku}</p>
+                  {result.grade && <p className="text-[11px] font-bold text-gray-800 leading-none shrink-0">{result.grade.grade}</p>}
+                </div>
+                <div className="mt-1 flex items-start gap-2 flex-1 min-h-0">
+                  <div className="flex flex-col items-center shrink-0" style={{ width: 46 }}>
+                    {serialQr && <img src={serialQr} alt="Serial QR" style={{ width: 46, height: 46 }} />}
+                    <span className="text-[7px] font-mono text-gray-700 leading-tight text-center break-all mt-0.5">{result.serialNumber}</span>
                   </div>
+                  {result.product.kitInstruction?.instructions && (
+                    <div className="flex-1 min-w-0 border border-gray-400 rounded px-1.5 py-1 overflow-hidden" style={{ maxHeight: 54 }}>
+                      <p className="text-[8px] leading-tight text-gray-800 break-words line-clamp-5">{result.product.kitInstruction.instructions}</p>
+                    </div>
+                  )}
                   {result.trgId && (
-                    <div className="flex flex-col items-center shrink-0" style={{ width: 50 }}>
+                    <div className="flex flex-col items-center shrink-0" style={{ width: 40 }}>
                       <span className="text-[6px] font-bold text-gray-700 leading-none">TRG</span>
-                      {trgQr && <img src={trgQr} alt="TRG ID QR" style={{ width: 44, height: 44 }} className="mt-0.5" />}
+                      {trgQr && <img src={trgQr} alt="TRG ID QR" style={{ width: 36, height: 36 }} className="mt-0.5" />}
                       <span className="text-[7px] font-mono text-gray-700 leading-tight text-center break-all mt-0.5">{result.trgId}</span>
                     </div>
                   )}
                 </div>
-                <p className="text-[7px] text-gray-400 text-right mt-1">
+                <p className="text-[7px] text-gray-400 mt-auto">
                   {new Date().toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit', hour: 'numeric', minute: '2-digit', hour12: true })}
                 </p>
               </div>

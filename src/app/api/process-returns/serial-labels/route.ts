@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
       serialNumber: true,
       status: true,
       trgId: true,
-      product: { select: { sku: true } },
+      product: { select: { sku: true, kitInstruction: { select: { instructions: true } } } },
       grade: { select: { grade: true } },
     },
   })
@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
       sku: hit?.product?.sku ?? null,
       grade: hit?.grade?.grade ?? null,
       trgId: hit?.trgId ?? null,
+      kitInstructions: hit?.product?.kitInstruction?.instructions ?? null,
       found: !!hit,
       inStock: hit?.status === 'IN_STOCK',
     }
