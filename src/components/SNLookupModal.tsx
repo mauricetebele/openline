@@ -741,9 +741,9 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
                   {result.grade && <span className="shrink-0 inline-flex items-center justify-center rounded bg-gray-900 text-white text-[11px] font-bold leading-none px-1.5 py-1">{result.grade.grade}</span>}
                 </div>
                 <div className="flex items-center justify-center gap-2.5 flex-1 min-h-0">
-                  <div className="flex flex-col items-center shrink-0" style={{ width: 48 }}>
-                    {serialQr && <img src={serialQr} alt="Serial QR" style={{ width: 48, height: 48 }} />}
-                    <span className="text-[7px] font-mono text-gray-700 leading-tight text-center break-all mt-0.5">{result.serialNumber}</span>
+                  <div className="flex flex-col items-center shrink-0" style={{ minWidth: 38, maxWidth: 140 }}>
+                    {serialQr && <img src={serialQr} alt="Serial QR" style={{ width: 38, height: 38 }} />}
+                    <span className="text-[11px] font-mono font-bold text-black leading-tight text-center break-all mt-0.5">{result.serialNumber}</span>
                   </div>
                   {result.product.kitInstruction?.instructions && (
                     <div className="inline-flex items-center justify-center rounded border border-gray-300 bg-gray-50 px-2 py-1 overflow-hidden" style={{ maxWidth: 110, maxHeight: 60 }}>
