@@ -93,8 +93,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         body: m.body,
         attachments: (m.attachments as unknown as { url: string; filename: string; contentType: string; size: number }[] | null) ?? [],
         createdAt: m.createdAt,
-        author: m.author,
-        isAdmin: m.author.role === 'ADMIN',
+        // author can be null if the authoring user was deleted (dangling FK).
+        // Fall back to a placeholder so the thread still opens instead of 500ing.
+        author: m.author ?? { id: 'deleted', name: 'Deleted user', role: 'UNKNOWN' },
+        isAdmin: m.author?.role === 'ADMIN',
       })),
     },
     linkedOrder,
