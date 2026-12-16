@@ -61,8 +61,23 @@ export async function drawSerialLabel(doc: jsPDF, item: SerialLabelItem): Promis
   // ── Body: [serial QR + digits] [kit chip] [TRG QR], centered as one group ──
   const centerY = 52          // vertical axis the row aligns to
   const gap = 8
-  const qrSize = 46
+  const qrSize = 36           // serial QR (was 46 — trimmed so the serial digits can be larger)
   const tQ = hasTrg ? 30 : 0
+  const usableW = W - 2 * M
+
+  // Serial digits: large + bold so they're legible. The serial column may be
+  // wider than the QR; shrink only as needed to leave room for the TRG QR and
+  // a minimum kit chip.
+  const SERIAL_MAX_FONT = 10, SERIAL_MIN_FONT = 6
+  let kitReserve = 0
+  if (hasKit) {
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9)
+    kitReserve = gap + Math.min(44, Math.ceil(doc.getTextWidth(kit)) + 8)
+  }
+  const maxSerialW = usableW - (hasTrg ? gap + tQ : 0) - kitReserve
+  doc.setFont('courier', 'bold'); let sSize = SERIAL_MAX_FONT; doc.setFontSize(sSize)
+  while (sSize > SERIAL_MIN_FONT && doc.getTextWidth(item.serialNumber) > maxSerialW) { sSize -= 0.25; doc.setFontSize(sSize) }
+  const serialColW = Math.min(maxSerialW, Math.max(qrSize, Math.ceil(doc.getTextWidth(item.serialNumber))))
 
   // Kit chip: hug its content (auto width + height), capped to the free width.
   let kitW = 0, kitH = 0, kitFont = 9
@@ -70,7 +85,7 @@ export async function drawSerialLabel(doc: jsPDF, item: SerialLabelItem): Promis
   if (hasKit) {
     const pad = 4
     const lh = (s: number) => s + 2
-    const maxKitW = (W - 2 * M) - qrSize - gap - (hasTrg ? gap + tQ : 0)
+    const maxKitW = usableW - serialColW - gap - (hasTrg ? gap + tQ : 0)
     const maxKitH = 56
     doc.setFont('helvetica', 'normal')
     for (kitFont = 9; kitFont >= 6; kitFont -= 0.5) {
@@ -90,18 +105,18 @@ export async function drawSerialLabel(doc: jsPDF, item: SerialLabelItem): Promis
     kitH = kitLines.length * lh(kitFont) + pad * 2
   }
 
-  const groupW = qrSize + (hasKit ? gap + kitW : 0) + (hasTrg ? gap + tQ : 0)
+  const groupW = serialColW + (hasKit ? gap + kitW : 0) + (hasTrg ? gap + tQ : 0)
   let x = Math.max(M, (W - groupW) / 2)
 
-  // Serial QR + digits
+  // Serial QR + digits (QR centered over the serial column)
   const qrY = centerY - qrSize / 2 - 3
   const serialQr = await QRCode.toDataURL(item.serialNumber, { margin: 0, width: qrSize * 4 })
-  doc.addImage(serialQr, 'PNG', x, qrY, qrSize, qrSize)
-  doc.setFont('courier', 'normal'); let sSize = 7; doc.setFontSize(sSize)
-  while (sSize > 4 && doc.getTextWidth(item.serialNumber) > qrSize + 2) { sSize -= 0.25; doc.setFontSize(sSize) }
+  doc.addImage(serialQr, 'PNG', x + (serialColW - qrSize) / 2, qrY, qrSize, qrSize)
+  doc.setFont('courier', 'bold'); doc.setFontSize(sSize)
+  doc.setTextColor(0)
+  doc.text(item.serialNumber, x + serialColW / 2, qrY + qrSize + 2 + sSize * 0.75, { align: 'center' })
   doc.setTextColor(20)
-  doc.text(item.serialNumber, x + qrSize / 2, qrY + qrSize + 7, { align: 'center' })
-  x += qrSize
+  x += serialColW
 
   // Kit chip (aligned to the QR's center)
   if (hasKit) {
