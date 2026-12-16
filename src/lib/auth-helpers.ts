@@ -27,6 +27,21 @@ export function requireAdmin(user: AuthUser): NextResponse | null {
 }
 
 /**
+ * Returns a 403 response unless the user is an ADMIN or EMPLOYEE, otherwise
+ * returns null. Use for internal operations that employees may also perform
+ * (e.g. creating label batches). All other roles are rejected.
+ */
+export function requireAdminOrEmployee(user: AuthUser): NextResponse | null {
+  if (user.role !== 'ADMIN' && user.role !== 'EMPLOYEE') {
+    return NextResponse.json(
+      { error: 'Forbidden: admin or employee access required' },
+      { status: 403 },
+    )
+  }
+  return null
+}
+
+/**
  * Looks up an Amazon account by ID and verifies it is active.
  * Returns the account on success, or a NextResponse error on failure.
  */

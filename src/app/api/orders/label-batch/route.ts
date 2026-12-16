@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
-import { requireAdmin } from '@/lib/auth-helpers'
+import { requireAdminOrEmployee } from '@/lib/auth-helpers'
 import { reapStuckLabelBatches, runLabelBatch } from '@/lib/label-batch'
 import { waitUntil } from '@vercel/functions'
 
@@ -22,8 +22,8 @@ const bodySchema = z.object({
 export async function POST(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const adminErr = requireAdmin(user)
-  if (adminErr) return adminErr
+  const roleErr = requireAdminOrEmployee(user)
+  if (roleErr) return roleErr
 
   let body: unknown
   try { body = await req.json() } catch {
