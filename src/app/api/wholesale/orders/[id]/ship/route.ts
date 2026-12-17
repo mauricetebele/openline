@@ -17,6 +17,9 @@ import { getAuthUser } from '@/lib/get-auth-user'
 import { pushQtyForProducts } from '@/lib/push-qty-for-product'
 
 export const dynamic = 'force-dynamic'
+// Large wholesale orders can carry thousands of serials; give the function room
+// so the ship transaction isn't killed mid-write.
+export const maxDuration = 120
 
 export async function POST(
   req: NextRequest,
@@ -140,25 +143,29 @@ export async function POST(
       }
 
       if (hasBodySerials && resolvedBodySerials.length > 0) {
-        // All-at-once flow: create assignments + mark OUT_OF_STOCK + record SALE history
-        for (const s of resolvedBodySerials) {
-          const serial = await tx.inventorySerial.update({
-            where: { id: s.serialId },
-            data: { status: 'OUT_OF_STOCK' },
-            select: { id: true, serialNumber: true, productId: true, locationId: true, gradeId: true },
-          })
-          addShipped(serial.productId, serial.locationId, serial.gradeId)
-          await tx.serialHistory.create({
-            data: {
-              inventorySerialId: serial.id,
-              eventType:         'SALE',
-              locationId:        serial.locationId,
-              userId:            user.dbId,
-              salesOrderId:      params.id,
-              notes:             `Wholesale sale — ${so.orderNumber} (${carrier.trim()} ${tracking.trim()})`,
-            },
-          })
-        }
+        // All-at-once flow: create assignments + mark OUT_OF_STOCK + record SALE
+        // history — batched so a large order (thousands of serials) stays within
+        // the transaction budget instead of running one query per serial.
+        const bodyIds = resolvedBodySerials.map(s => s.serialId)
+        const bodySerialRows = await tx.inventorySerial.findMany({
+          where: { id: { in: bodyIds } },
+          select: { id: true, productId: true, locationId: true, gradeId: true },
+        })
+        for (const serial of bodySerialRows) addShipped(serial.productId, serial.locationId, serial.gradeId)
+        await tx.inventorySerial.updateMany({
+          where: { id: { in: bodyIds } },
+          data: { status: 'OUT_OF_STOCK' },
+        })
+        await tx.serialHistory.createMany({
+          data: bodySerialRows.map(serial => ({
+            inventorySerialId: serial.id,
+            eventType:         'SALE' as const,
+            locationId:        serial.locationId,
+            userId:            user.dbId,
+            salesOrderId:      params.id,
+            notes:             `Wholesale sale — ${so.orderNumber} (${carrier.trim()} ${tracking.trim()})`,
+          })),
+        })
         await tx.salesOrderSerialAssignment.createMany({
           data: resolvedBodySerials.map(s => ({
             salesOrderId:     params.id,
@@ -180,18 +187,16 @@ export async function POST(
           where: { salesOrderAssignment: { salesOrderId: params.id } },
           data: { status: 'OUT_OF_STOCK' },
         })
-        for (const serial of preAssignedSerials) {
-          await tx.serialHistory.create({
-            data: {
-              inventorySerialId: serial.id,
-              eventType:         'SALE',
-              salesOrderId:      params.id,
-              locationId:        serial.locationId,
-              userId:            user.dbId,
-              notes:             `Wholesale sale — ${so.orderNumber} (${carrier.trim()} ${tracking.trim()})`,
-            },
-          })
-        }
+        await tx.serialHistory.createMany({
+          data: preAssignedSerials.map(serial => ({
+            inventorySerialId: serial.id,
+            eventType:         'SALE' as const,
+            salesOrderId:      params.id,
+            locationId:        serial.locationId,
+            userId:            user.dbId,
+            notes:             `Wholesale sale — ${so.orderNumber} (${carrier.trim()} ${tracking.trim()})`,
+          })),
+        })
       }
 
       // ── Reconcile aggregate qty with the serials actually shipped ──────────
@@ -230,7 +235,7 @@ export async function POST(
           ...(shippingCost != null && { actualShippingCost: shippingCost }),
         },
       })
-    }, { timeout: 30000 })
+    }, { timeout: 120000, maxWait: 20000 })
 
     // Push updated qty to marketplaces — cover every product touched, whether
     // its qty moved via a reservation or the shortfall reconciliation, so
