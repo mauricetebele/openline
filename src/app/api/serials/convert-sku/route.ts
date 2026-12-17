@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 
+// Converting a large selection runs several writes; give the function room so it
+// doesn't get killed mid-transaction and return an empty (non-JSON) 500 body.
+export const maxDuration = 60
+
 export async function POST(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -65,56 +69,78 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  // Execute in a single transaction
-  await prisma.$transaction(async (tx) => {
-    for (const serial of toConvert) {
-      const fromProductId = serial.productId
+  // Group inventory moves so the transaction is a handful of batched queries
+  // instead of ~4 round-trips per serial (which, for large selections, blew past
+  // the default 5s interactive-transaction limit and failed the whole request).
+  // Source decrements key on (fromProduct, location, grade); destination
+  // increments key on (location, grade) since the product is always toProductId.
+  const decGroups = new Map<string, { productId: string; locationId: string; gradeId: string | null; count: number }>()
+  const incGroups = new Map<string, { locationId: string; gradeId: string | null; count: number }>()
+  for (const s of toConvert) {
+    const dk = `${s.productId}|${s.locationId}|${s.gradeId ?? ''}`
+    const d = decGroups.get(dk)
+    if (d) d.count++
+    else decGroups.set(dk, { productId: s.productId, locationId: s.locationId, gradeId: s.gradeId ?? null, count: 1 })
 
-      // Update the serial's product
-      await tx.inventorySerial.update({
-        where: { id: serial.id },
+    const ik = `${s.locationId}|${s.gradeId ?? ''}`
+    const inc = incGroups.get(ik)
+    if (inc) inc.count++
+    else incGroups.set(ik, { locationId: s.locationId, gradeId: s.gradeId ?? null, count: 1 })
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      // 1. Move every serial to the target product in one statement.
+      await tx.inventorySerial.updateMany({
+        where: { id: { in: toConvert.map(s => s.id) } },
         data:  { productId: toProductId },
       })
 
-      // Log a SKU_CONVERSION history event
-      await tx.serialHistory.create({
-        data: {
-          inventorySerialId: serial.id,
-          eventType:         'SKU_CONVERSION',
-          fromProductId,
+      // 2. One SKU_CONVERSION history row per serial, batched.
+      await tx.serialHistory.createMany({
+        data: toConvert.map(s => ({
+          inventorySerialId: s.id,
+          eventType:         'SKU_CONVERSION' as const,
+          fromProductId:     s.productId,
           toProductId,
-          locationId:        serial.locationId,
+          locationId:        s.locationId,
           userId:            user.dbId,
-        },
+        })),
       })
 
-      // Decrement source product's inventory count at this location (preserving grade)
-      await tx.inventoryItem.updateMany({
-        where: { productId: fromProductId, locationId: serial.locationId, gradeId: serial.gradeId, qty: { gt: 0 } },
-        data:  { qty: { decrement: 1 } },
-      })
+      // 3. Decrement source inventory counts, one statement per group.
+      for (const g of decGroups.values()) {
+        await tx.inventoryItem.updateMany({
+          where: { productId: g.productId, locationId: g.locationId, gradeId: g.gradeId, qty: { gte: g.count } },
+          data:  { qty: { decrement: g.count } },
+        })
+      }
 
-      // Upsert destination product's inventory count (preserving grade)
-      // Prisma's composite-unique upsert rejects null, so handle null gradeId separately
-      const destGradeId = serial.gradeId ?? null
-      if (destGradeId) {
-        await tx.inventoryItem.upsert({
-          where:  { productId_locationId_gradeId: { productId: toProductId, locationId: serial.locationId, gradeId: destGradeId } },
-          create: { productId: toProductId, locationId: serial.locationId, gradeId: destGradeId, qty: 1 },
-          update: { qty: { increment: 1 } },
-        })
-      } else {
-        const existingInv = await tx.inventoryItem.findFirst({
-          where: { productId: toProductId, locationId: serial.locationId, gradeId: null },
-        })
-        if (existingInv) {
-          await tx.inventoryItem.update({ where: { id: existingInv.id }, data: { qty: { increment: 1 } } })
+      // 4. Increment destination inventory counts, one upsert per group.
+      for (const g of incGroups.values()) {
+        if (g.gradeId) {
+          await tx.inventoryItem.upsert({
+            where:  { productId_locationId_gradeId: { productId: toProductId, locationId: g.locationId, gradeId: g.gradeId } },
+            create: { productId: toProductId, locationId: g.locationId, gradeId: g.gradeId, qty: g.count },
+            update: { qty: { increment: g.count } },
+          })
         } else {
-          await tx.inventoryItem.create({ data: { productId: toProductId, locationId: serial.locationId, gradeId: null, qty: 1 } })
+          const existingInv = await tx.inventoryItem.findFirst({
+            where: { productId: toProductId, locationId: g.locationId, gradeId: null },
+          })
+          if (existingInv) {
+            await tx.inventoryItem.update({ where: { id: existingInv.id }, data: { qty: { increment: g.count } } })
+          } else {
+            await tx.inventoryItem.create({ data: { productId: toProductId, locationId: g.locationId, gradeId: null, qty: g.count } })
+          }
         }
       }
-    }
-  })
+    }, { timeout: 60_000, maxWait: 10_000 })
+  } catch (err) {
+    console.error('[convert-sku] transaction failed:', err)
+    const message = err instanceof Error ? err.message : 'Conversion failed'
+    return NextResponse.json({ error: message }, { status: 500 })
+  }
 
   return NextResponse.json({ convertedCount: toConvert.length })
 }

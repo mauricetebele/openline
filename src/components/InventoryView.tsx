@@ -473,8 +473,8 @@ function SKUConvertModal({ onClose }: { onClose: () => void }) {
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({ serialIds: ids, toProductId }),
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error ?? 'Conversion failed')
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error ?? `Conversion failed (${res.status})`)
 
     setShowConfirm(false)
     setSuccessMsg(`${data.convertedCount} unit${data.convertedCount !== 1 ? 's' : ''} converted successfully.`)
