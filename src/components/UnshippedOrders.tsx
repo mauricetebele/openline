@@ -5,7 +5,7 @@ import {
   Download, Link2, CheckCircle2, Truck, Settings, FlaskConical, ClipboardCheck,
   MapPin, Printer, RotateCcw, Hash, XCircle, ExternalLink, Phone, FileText, Eye,
   AlertTriangle, Pencil, Tag, History, ChevronDown, ChevronUp, Ban, ShieldCheck, ScanLine, Clock, GripVertical,
-  Loader2, Scale, Leaf, Plus, Upload, Trash2,
+  Loader2, Scale, Leaf, Plus, Upload, Trash2, Layers,
 } from 'lucide-react'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { clsx } from 'clsx'
@@ -6540,6 +6540,8 @@ export default function UnshippedOrders() {
   const [filterPkgPreset, setFilterPkgPreset]                 = useState<'all' | 'assigned' | 'unassigned'>('all')
   const [filterPrime, setFilterPrime]                           = useState(false)
   const [filterDueToday, setFilterDueToday]                     = useState(false)
+  // Show only multi-quantity orders — more than one unit across all line items.
+  const [filterMultiQty, setFilterMultiQty]                     = useState(false)
   // Rate shop using applied presets
   const [rateShoppingApplied, setRateShoppingApplied]         = useState(false)
   const [applyingBmRules, setApplyingBmRules]                 = useState(false)
@@ -7809,6 +7811,8 @@ export default function UnshippedOrders() {
     else if (filterPkgPreset === 'unassigned') merged = merged.filter(o => !o.appliedPackagePresetId)
     // Prime filter
     if (filterPrime) merged = merged.filter(o => o.isPrime)
+    // Multi-quantity filter — orders totalling more than one unit across all lines
+    if (filterMultiQty) merged = merged.filter(o => o.items.reduce((s, i) => s + (i.quantityOrdered ?? 0), 0) > 1)
 
     // For wholesale orders, use lastUpdateDate (approval time) so recently approved orders sort to the top
     const effectiveDate = (o: Order) =>
@@ -7863,7 +7867,7 @@ export default function UnshippedOrders() {
       }
       return sortDir === 'asc' ? cmp : -cmp
     })
-  }, [orders, wholesaleOrders, sortBy, sortDir, filterPkgPreset, filterPrime])
+  }, [orders, wholesaleOrders, sortBy, sortDir, filterPkgPreset, filterPrime, filterMultiQty])
 
   // BM shipping rules apply only to Back Market orders — gate the button so it's
   // enabled only when every selected order is a Back Market order.
@@ -8670,6 +8674,16 @@ export default function UnshippedOrders() {
         )}>
           <input type="checkbox" checked={filterPrime} onChange={e => setFilterPrime(e.target.checked)} className="sr-only" />
           <span className="italic font-black tracking-wider text-[10px]">prime</span>
+        </label>
+        <label className={clsx(
+          'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
+          filterMultiQty
+            ? 'bg-indigo-600 text-white'
+            : 'bg-white text-gray-500 border border-gray-200 hover:border-gray-400 hover:text-gray-700',
+        )} title="Show only orders with more than one unit (across all line items)">
+          <input type="checkbox" checked={filterMultiQty} onChange={e => setFilterMultiQty(e.target.checked)} className="sr-only" />
+          <Layers size={11} />
+          <span>Multi-Qty</span>
         </label>
         {(activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting') && (
           <label className={clsx(
