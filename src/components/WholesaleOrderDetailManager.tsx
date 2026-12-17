@@ -82,6 +82,11 @@ export default function WholesaleOrderDetailManager({ id }: { id: string }) {
   const [editingShipCost, setEditingShipCost] = useState(false)
   const [shipCostInput, setShipCostInput] = useState('')
   const [savingShipCost, setSavingShipCost] = useState(false)
+  // Inline edit for tracking # / carrier on a shipped order.
+  const [editingTracking, setEditingTracking] = useState(false)
+  const [trackingInput, setTrackingInput] = useState('')
+  const [carrierInput, setCarrierInput] = useState('')
+  const [savingTracking, setSavingTracking] = useState(false)
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null)
   const [priceInput, setPriceInput] = useState('')
   const [savingPrice, setSavingPrice] = useState(false)
@@ -439,11 +444,63 @@ export default function WholesaleOrderDetailManager({ id }: { id: string }) {
               <div className="grid grid-cols-4 gap-4">
                 <div>
                   <p className="text-xs text-gray-400">Carrier</p>
-                  <p className="font-medium text-gray-700">{order.shipCarrier || '—'}</p>
+                  {editingTracking ? (
+                    <input
+                      value={carrierInput}
+                      onChange={(e) => setCarrierInput(e.target.value)}
+                      placeholder="Carrier"
+                      disabled={savingTracking}
+                      className="w-full border border-gray-300 rounded px-2 py-0.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400"
+                    />
+                  ) : (
+                    <p className="font-medium text-gray-700">{order.shipCarrier || '—'}</p>
+                  )}
                 </div>
                 <div>
                   <p className="text-xs text-gray-400">Tracking</p>
-                  <p className="font-mono font-medium text-gray-700">{order.shipTracking || '—'}</p>
+                  {editingTracking ? (
+                    <form onSubmit={async (e) => {
+                      e.preventDefault()
+                      setSavingTracking(true)
+                      try {
+                        const res = await fetch(`/api/wholesale/orders/${id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ shipTracking: trackingInput, shipCarrier: carrierInput }),
+                        })
+                        if (res.ok) {
+                          setOrder(prev => prev ? { ...prev, shipTracking: trackingInput.trim() || undefined, shipCarrier: carrierInput.trim() || undefined } : prev)
+                          setEditingTracking(false)
+                          toast.success('Tracking updated')
+                        } else { toast.error('Failed to update tracking') }
+                      } finally { setSavingTracking(false) }
+                    }} className="flex items-center gap-1">
+                      <input
+                        autoFocus
+                        value={trackingInput}
+                        onChange={(e) => setTrackingInput(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Escape') setEditingTracking(false) }}
+                        placeholder="Tracking #"
+                        disabled={savingTracking}
+                        className="w-full border border-gray-300 rounded px-2 py-0.5 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-orange-400"
+                      />
+                      <button type="submit" disabled={savingTracking} className="text-green-600 hover:text-green-700">
+                        <Check size={14} />
+                      </button>
+                      <button type="button" onClick={() => setEditingTracking(false)} className="text-gray-400 hover:text-gray-600">
+                        <X size={14} />
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      onClick={() => { setTrackingInput(order.shipTracking ?? ''); setCarrierInput(order.shipCarrier ?? ''); setEditingTracking(true) }}
+                      className="flex items-center gap-1 font-mono font-medium text-gray-700 hover:text-orange-600 group"
+                      title="Edit tracking number / carrier"
+                    >
+                      {order.shipTracking || <span className="font-sans text-gray-400 italic">+ Add</span>}
+                      <Pencil size={11} className="opacity-0 group-hover:opacity-100 text-gray-400" />
+                    </button>
+                  )}
                 </div>
                 <div>
                   <p className="text-xs text-gray-400">Shipped</p>

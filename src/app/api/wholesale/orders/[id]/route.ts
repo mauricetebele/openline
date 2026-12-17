@@ -206,11 +206,24 @@ export async function PATCH(
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { actualShippingCost } = await req.json()
-  const updated = await prisma.salesOrder.update({
-    where: { id: params.id },
-    data: { actualShippingCost: actualShippingCost != null ? Number(actualShippingCost) : null },
-  })
+  const body = await req.json() as {
+    actualShippingCost?: number | null
+    shipTracking?: string
+    shipCarrier?: string
+  }
+
+  // Build the update from only the fields actually provided, so e.g. editing the
+  // tracking number doesn't wipe the ship cost (and vice-versa).
+  const data: Record<string, unknown> = {}
+  if ('actualShippingCost' in body) data.actualShippingCost = body.actualShippingCost != null ? Number(body.actualShippingCost) : null
+  if (typeof body.shipTracking === 'string') data.shipTracking = body.shipTracking.trim() || null
+  if (typeof body.shipCarrier === 'string') data.shipCarrier = body.shipCarrier.trim() || null
+
+  if (Object.keys(data).length === 0) {
+    return NextResponse.json({ error: 'Nothing to update' }, { status: 400 })
+  }
+
+  const updated = await prisma.salesOrder.update({ where: { id: params.id }, data })
   return NextResponse.json(updated)
 }
 
