@@ -6373,6 +6373,9 @@ export default function UnshippedOrders() {
   const [syncSource, setSyncSource]       = useState<'all' | 'amazon' | 'backmarket'>('all')
   const [noriOpen, setNoriOpen]           = useState(false) // compact "Nori" toolbar menu
   const [refreshingSS, setRefreshingSS]   = useState(false) // "Refresh ShipStation" (store refresh) button
+  // Auto-refresh the ShipStation store pull on an interval (opt-in, persisted).
+  const [autoRefreshSS, setAutoRefreshSS] = useState(false)
+  const [autoRefreshMin, setAutoRefreshMin] = useState(15)
   const [syncStatus, setSyncStatus]       = useState<SyncJob | null>(null)
   const [bmSyncStatus, setBmSyncStatus]   = useState<SyncJob | null>(null)
   const [syncError, setSyncError]         = useState<string | null>(null)
@@ -6822,6 +6825,32 @@ export default function UnshippedOrders() {
       setRefreshingSS(false)
     }
   }
+
+  // Persisted auto-refresh preference — load once on mount (localStorage is
+  // client-only, so read it in an effect, not during render).
+  useEffect(() => {
+    try {
+      setAutoRefreshSS(localStorage.getItem('ssAutoRefresh') === '1')
+      const min = Number(localStorage.getItem('ssAutoRefreshMin'))
+      if (Number.isFinite(min) && min > 0) setAutoRefreshMin(min)
+    } catch { /* */ }
+  }, [])
+  useEffect(() => {
+    try {
+      localStorage.setItem('ssAutoRefresh', autoRefreshSS ? '1' : '0')
+      localStorage.setItem('ssAutoRefreshMin', String(autoRefreshMin))
+    } catch { /* */ }
+  }, [autoRefreshSS, autoRefreshMin])
+
+  // Keep the interval calling the LATEST refresh fn without resetting the timer
+  // every render.
+  const refreshSSRef = useRef(refreshShipStation)
+  refreshSSRef.current = refreshShipStation
+  useEffect(() => {
+    if (!autoRefreshSS || !ssAccount) return
+    const id = window.setInterval(() => { refreshSSRef.current() }, Math.max(1, autoRefreshMin) * 60_000)
+    return () => clearInterval(id)
+  }, [autoRefreshSS, autoRefreshMin, ssAccount])
 
   async function startSync() {
     if (!selectedAccountId) return
@@ -8351,6 +8380,22 @@ export default function UnshippedOrders() {
               ? <><Loader2 size={12} className="animate-spin" /> Refreshing…</>
               : <><RefreshCcw size={12} /> Refresh ShipStation</>}
           </button>
+          <div className={clsx('flex items-center gap-1 h-8 pl-2 pr-1 rounded border text-xs',
+            autoRefreshSS && ssAccount ? 'border-blue-400 bg-blue-50 text-blue-700' : 'border-gray-300 bg-white text-gray-600',
+            !ssAccount && 'opacity-50')}>
+            <label className="flex items-center gap-1 cursor-pointer select-none" title="Automatically refresh ShipStation on an interval">
+              <input type="checkbox" checked={autoRefreshSS} disabled={!ssAccount}
+                onChange={e => setAutoRefreshSS(e.target.checked)}
+                className="h-3 w-3 rounded border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer" />
+              <span className="font-medium">Auto</span>
+            </label>
+            <select value={autoRefreshMin} disabled={!ssAccount || !autoRefreshSS}
+              onChange={e => setAutoRefreshMin(Number(e.target.value))}
+              title="Auto-refresh interval"
+              className="h-6 bg-transparent text-xs font-medium outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60">
+              {[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>{m}m</option>)}
+            </select>
+          </div>
           <div className="flex items-center">
             <select
               value={syncSource}
