@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { clsx } from 'clsx'
 import { Plus, Trash2, X, Loader2, CheckCircle2, XCircle, AlertTriangle, Flag, PackageOpen, MessageSquare, Clock, PauseCircle, Gavel, Archive, ArchiveRestore, Pencil, Printer, ExternalLink } from 'lucide-react'
 import { printSerialLabels } from '@/lib/print-serial-labels'
+import OrderDetailView from './OrderDetailView'
 
 // Administrator processing outcomes
 const OUTCOMES = [
@@ -470,6 +471,10 @@ export default function ProcessReturnsManager() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [printing, setPrinting] = useState(false)
   const [archivingBulk, setArchivingBulk] = useState(false)
+  // Matched order opened in an overlay modal (keeps Process Returns behind it),
+  // plus the RET row it was opened from so we can highlight what we just actioned.
+  const [orderModal, setOrderModal] = useState<{ internalOrderId: string; orderId: string } | null>(null)
+  const [actionedRowId, setActionedRowId] = useState<string | null>(null)
 
   const activeCount = returns.filter(r => !r.archived).length
   const archivedCount = returns.filter(r => r.archived).length
@@ -629,7 +634,7 @@ export default function ProcessReturnsManager() {
             <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
               {visibleReturns.map((r, i) => (
                 <tr key={r.id} onClick={() => (r.completed ? setDetail(r) : setResume(r))}
-                  className={clsx('cursor-pointer', selectedIds.has(r.id) ? 'bg-blue-50 hover:bg-blue-100/70 dark:bg-blue-900/30' : !r.completed ? 'bg-amber-50 hover:bg-amber-100/70 dark:bg-amber-900/20' : r.flagged ? 'bg-red-50 hover:bg-red-100/70 dark:bg-red-900/20' : i % 2 === 0 ? 'bg-white dark:bg-gray-900 hover:bg-blue-50/50' : 'bg-gray-50 dark:bg-gray-800/50 hover:bg-blue-50/50')}>
+                  className={clsx('cursor-pointer', actionedRowId === r.id && 'ring-2 ring-inset ring-amazon-blue relative z-[1]', selectedIds.has(r.id) ? 'bg-blue-50 hover:bg-blue-100/70 dark:bg-blue-900/30' : actionedRowId === r.id ? 'bg-amazon-blue/10 hover:bg-amazon-blue/15 dark:bg-amazon-blue/20' : !r.completed ? 'bg-amber-50 hover:bg-amber-100/70 dark:bg-amber-900/20' : r.flagged ? 'bg-red-50 hover:bg-red-100/70 dark:bg-red-900/20' : i % 2 === 0 ? 'bg-white dark:bg-gray-900 hover:bg-blue-50/50' : 'bg-gray-50 dark:bg-gray-800/50 hover:bg-blue-50/50')}>
                   <td className="px-3 py-2" onClick={e => e.stopPropagation()}>
                     <input type="checkbox" checked={selectedIds.has(r.id)} onChange={() => toggleSelect(r.id)} aria-label={`Select RET-${r.returnNumber}`}
                       className="rounded border-gray-300 text-amazon-blue focus:ring-amazon-blue cursor-pointer" />
@@ -669,14 +674,18 @@ export default function ProcessReturnsManager() {
                       <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title="Serial matches the order for this return's tracking number">
                         <CheckCircle2 size={16} className="text-green-500 shrink-0" />
                         {r.match.orderId && r.match.internalOrderId && (
-                          <a
-                            href={`/orders/${r.match.internalOrderId}`}
-                            target="_blank" rel="noopener noreferrer"
-                            onClick={e => e.stopPropagation()}
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation()
+                              setActionedRowId(r.id)
+                              setOrderModal({ internalOrderId: r.match!.internalOrderId!, orderId: r.match!.orderId! })
+                            }}
+                            title="Open this order without leaving Process Returns"
                             className="font-mono text-[11px] text-amazon-blue hover:underline"
                           >
                             {r.match.orderId}
-                          </a>
+                          </button>
                         )}
                       </span>
                     ) : r.match?.eligible ? (
@@ -711,6 +720,19 @@ export default function ProcessReturnsManager() {
       {showCreate && <ReturnFormModal onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); load() }} />}
       {resume && <ReturnFormModal existing={resume} onClose={() => setResume(null)} onSaved={() => { setResume(null); load() }} />}
       {detail && <DetailModal ret={detail} onClose={() => setDetail(null)} onEdit={(r) => { setDetail(null); setResume(r) }} onUpdated={(r) => { setDetail(r); setReturns(prev => prev.map(x => x.id === r.id ? r : x)) }} />}
+      {orderModal && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 overflow-y-auto" onClick={() => setOrderModal(null)}>
+          <div className="w-full max-w-4xl bg-gray-50 dark:bg-gray-900 rounded-xl shadow-2xl my-8" onClick={e => e.stopPropagation()}>
+            <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-3 border-b border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 rounded-t-xl">
+              <h2 className="text-sm font-semibold text-gray-900 dark:text-white font-mono">Order {orderModal.orderId}</h2>
+              <button onClick={() => setOrderModal(null)} className="text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label="Close"><X size={18} /></button>
+            </div>
+            <div className="p-4">
+              <OrderDetailView orderId={orderModal.internalOrderId} />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
