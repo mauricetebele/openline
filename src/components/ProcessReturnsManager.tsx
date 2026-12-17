@@ -721,13 +721,13 @@ export default function ProcessReturnsManager() {
       {resume && <ReturnFormModal existing={resume} onClose={() => setResume(null)} onSaved={() => { setResume(null); load() }} />}
       {detail && <DetailModal ret={detail} onClose={() => setDetail(null)} onEdit={(r) => { setDetail(null); setResume(r) }} onUpdated={(r) => { setDetail(r); setReturns(prev => prev.map(x => x.id === r.id ? r : x)) }} />}
       {orderModal && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 overflow-y-auto" onClick={() => setOrderModal(null)}>
-          <div className="w-full max-w-4xl bg-gray-50 dark:bg-gray-900 rounded-xl shadow-2xl my-8" onClick={e => e.stopPropagation()}>
-            <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-3 border-b border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 rounded-t-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4" onClick={() => setOrderModal(null)}>
+          <div className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-gray-50 dark:bg-gray-900 rounded-xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900">
               <h2 className="text-sm font-semibold text-gray-900 dark:text-white font-mono">Order {orderModal.orderId}</h2>
               <button onClick={() => setOrderModal(null)} className="text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label="Close"><X size={18} /></button>
             </div>
-            <div className="p-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain">
               <OrderDetailView orderId={orderModal.internalOrderId} />
             </div>
           </div>
