@@ -43,14 +43,18 @@ const ITEMS_DELAY_MS     = 2_100   // after burst: 0.5 req/s
 // already in the DB (a self-correcting data watermark, resumable with no data
 // loss), (2) cap how much time each run covers, and (3) stop processing before
 // the deadline, deferring the rest to the next run.
-// 3h window: Amazon touches a lot of AFN orders (shipped/in-transit/delivered
-// events), so a LastUpdated window pulls far more than the new orders. Keep it
-// small enough that one run's page fetch stays INSIDE the 20-call GetOrders burst
-// (no 65s page-sleeps) and finishes well under the serverless limit — the data
-// watermark then advances EVERY run instead of timing out and going stale. A
-// backlog is walked forward 3h/run; the 4h cron keeps up in steady state. (A 2-day
-// window pulled ~34 pages and never completed; even 6h was ~21 pages.)
-const AFN_WINDOW_CAP_MS = 3 * 60 * 60 * 1000        // max span of order-updates one run ingests
+// Window span per run: keep one run's page fetch INSIDE the 20-call GetOrders
+// burst (no 65s page-sleeps) so it finishes well under the serverless limit and
+// the data watermark advances EVERY run instead of timing out and going stale.
+// The window is time-bounded (not page-capped) so it always fully drains — the
+// watermark can safely jump to the newest order with no skip risk.
+// 2 days: at this account's steady-state AFN update rate (~80/day ≈ 2 pages/2d,
+// and still < the 20-page burst even at ~10× that), a window fully drains without
+// sleeps. A multi-day backlog is walked forward 2 days per run (the old 3h cap
+// advanced only ~1h/run — a 14-day gap would have taken ~8 weeks to recover).
+// If a dense period ever exceeds the budget, the deadline-aware SP-API retry
+// makes the run fail cleanly (recorded on the job) instead of hanging silently.
+const AFN_WINDOW_CAP_MS = 2 * 24 * 60 * 60 * 1000   // max span of order-updates one run ingests
 const AFN_OVERLAP_MS    = 2 * 60 * 60 * 1000        // re-scan the last 2h to avoid boundary gaps
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)) }
@@ -261,7 +265,14 @@ export async function syncUnshippedOrders(
   try {
     const account = await prisma.amazonAccount.findUniqueOrThrow({ where: { id: accountId } })
     console.log(`[SyncOrders] Account: sellerId=${account.sellerId} marketplace=${account.marketplaceId}`)
-    const client = new SpApiClient(accountId)
+    // When a soft deadline is set, give SP-API throttle-retries a hard stop ~20s
+    // before it so a throttled call throws (and the job is marked FAILED with the
+    // real error) instead of sleeping until the serverless function is killed —
+    // which left the watermark frozen and silently stalled the FBA sync.
+    const client = new SpApiClient(
+      accountId,
+      softDeadlineMs ? { deadlineMs: fnStart + Math.max(30_000, softDeadlineMs - 20_000) } : undefined,
+    )
 
     // ── Incremental sync: use LastUpdatedAfter from last successful sync ──
     // This drastically reduces pages on re-syncs (only recently changed orders).
