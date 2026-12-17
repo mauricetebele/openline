@@ -46,7 +46,7 @@ function throttleDelayMs(headers: Record<string, unknown> | undefined, attempt: 
   return Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** attempt)
 }
 
-async function withRetry<T>(fn: () => Promise<T>, attempt = 0): Promise<T> {
+async function withRetry<T>(fn: () => Promise<T>, attempt = 0, deadlineMs?: number): Promise<T> {
   try {
     return await fn()
   } catch (err: unknown) {
@@ -54,9 +54,18 @@ async function withRetry<T>(fn: () => Promise<T>, attempt = 0): Promise<T> {
     const status = res?.status
     if ((status === 429 || status === 503) && attempt < MAX_RETRIES) {
       const delay = throttleDelayMs(res?.headers, attempt) + Math.random() * 400
+      // Deadline guard: a single throttle backoff can be up to MAX_DELAY_MS (60s),
+      // and MAX_RETRIES of them (6×60s=360s) outlives the serverless function limit
+      // (300s). If we'd sleep past the caller's deadline, give up NOW and throw —
+      // otherwise the function is killed mid-sleep before it can record the error
+      // or advance its watermark, silently stalling the sync (the FBA-sync freeze).
+      if (deadlineMs !== undefined && Date.now() + delay >= deadlineMs) {
+        console.error(`[SP-API] Giving up after ${attempt} retr${attempt === 1 ? 'y' : 'ies'} (${status}): next backoff ${Math.round(delay)}ms would exceed the function deadline`)
+        throw new Error(`SP-API throttled (${status}) and retry budget exhausted before deadline: ${JSON.stringify(res?.data)}`)
+      }
       console.warn(`SP-API throttled (${status}). Retry ${attempt + 1}/${MAX_RETRIES} in ${Math.round(delay)}ms`)
       await sleep(delay)
-      return withRetry(fn, attempt + 1)
+      return withRetry(fn, attempt + 1, deadlineMs)
     }
     console.error('[SP-API] Error:', status, JSON.stringify(res?.data))
     throw new Error(`SP-API error (${status}): ${JSON.stringify(res?.data)}`)
@@ -68,9 +77,14 @@ export class SpApiClient {
   private http: AxiosInstance
   private accessToken = ''
   private tokenExpiresAt = new Date(0)
+  // Absolute epoch-ms after which throttle retries should give up instead of
+  // sleeping into the serverless kill. Set by long-running callers (e.g. the
+  // order-sync cron) so a throttled call fails cleanly in time to be recorded.
+  private deadlineMs?: number
 
-  constructor(accountId: string) {
+  constructor(accountId: string, opts?: { deadlineMs?: number }) {
     this.accountId = accountId
+    this.deadlineMs = opts?.deadlineMs
     this.http = axios.create({ baseURL: ENDPOINT, timeout: 30_000 })
   }
 
@@ -123,7 +137,7 @@ export class SpApiClient {
     return withRetry(async () => {
       const { data } = await this.http.get<T>(path, config)
       return data
-    })
+    }, 0, this.deadlineMs)
   }
 
   async post<T>(path: string, body: unknown, params?: Record<string, string>): Promise<T> {
@@ -138,7 +152,7 @@ export class SpApiClient {
     return withRetry(async () => {
       const { data } = await this.http.post<T>(path, body, config)
       return data
-    })
+    }, 0, this.deadlineMs)
   }
 
   async put<T>(path: string, body: unknown, params?: Record<string, string>): Promise<T> {
@@ -153,7 +167,7 @@ export class SpApiClient {
     return withRetry(async () => {
       const { data } = await this.http.put<T>(path, body, config)
       return data
-    })
+    }, 0, this.deadlineMs)
   }
 
   async delete<T = void>(path: string, params?: Record<string, string>): Promise<T> {
@@ -168,7 +182,7 @@ export class SpApiClient {
     return withRetry(async () => {
       const { data } = await this.http.delete<T>(path, config)
       return data
-    })
+    }, 0, this.deadlineMs)
   }
 
   async patch<T>(path: string, body: unknown, params?: Record<string, string>): Promise<T> {
@@ -183,7 +197,7 @@ export class SpApiClient {
     return withRetry(async () => {
       const { data } = await this.http.patch<T>(path, body, config)
       return data
-    })
+    }, 0, this.deadlineMs)
   }
 
   /**
@@ -222,7 +236,7 @@ export class SpApiClient {
     return withRetry(async () => {
       const { data } = await this.http.get<T>(path, config)
       return data
-    })
+    }, 0, this.deadlineMs)
   }
 
   /**
