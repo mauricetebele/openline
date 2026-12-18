@@ -22,6 +22,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -178,6 +179,14 @@ export async function POST(
 
       resolvedSerials.push({ orderItemId: a.orderItemId, serialId: serial.id, serialNumber: sn })
     }
+  }
+
+  // Serials out at a repair vendor (new or pre-assigned to this order) can't be
+  // shipped until they are received back through their repair order.
+  {
+    const preAssigned = await prisma.orderSerialAssignment.findMany({ where: { orderId: params.orderId }, select: { inventorySerialId: true } })
+    const repairBlocked = await repairLockGuard(prisma, [...resolvedSerials.map(r => r.serialId), ...preAssigned.map(a => a.inventorySerialId)])
+    if (repairBlocked) return repairBlocked
   }
 
   // ── Build sale notes ──────────────────────────────────────────────────────

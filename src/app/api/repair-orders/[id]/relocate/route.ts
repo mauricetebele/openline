@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { recordRepairShipment } from '@/lib/repair-location'
+import { repairLockErrorResponse } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -22,6 +23,8 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     }
     return NextResponse.json(result)
   } catch (e) {
+    const locked = repairLockErrorResponse(e)
+    if (locked) return locked
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Relocate failed' }, { status: 500 })
   }
 }

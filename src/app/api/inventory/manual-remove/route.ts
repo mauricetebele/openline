@@ -14,6 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -66,6 +67,10 @@ export async function POST(req: NextRequest) {
       { status: 404 },
     )
   }
+
+  // Serials out at a repair vendor can't be removed until received back.
+  const repairBlocked = await repairLockGuard(prisma, found.map(s => s.id))
+  if (repairBlocked) return repairBlocked
 
   try {
     await prisma.$transaction(async tx => {

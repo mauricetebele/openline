@@ -5,6 +5,7 @@
  */
 import * as XLSX from 'xlsx'
 import { prisma } from '@/lib/prisma'
+import { formatPickupDate } from '@/lib/repair-location'
 
 export interface RepairPoFile {
   buffer: Buffer
@@ -49,6 +50,10 @@ export async function buildRepairPoXlsx(orderId: string): Promise<RepairPoFile |
     ['Date', dateStr],
     ['Units', order.items.length],
     ...(order.outboundTracking ? [[] as (string | number)[], ...trackRows('Outbound', order.outboundCarrier, order.outboundTracking)] : []),
+    // Vendor pickup instead of an outbound shipment (no tracking).
+    ...(!order.outboundTracking && order.outboundPickedUpAt
+      ? [[] as (string | number)[], ['Outbound', 'Picked Up'], ['Pickup Date', formatPickupDate(order.outboundPickedUpAt, 'long')]]
+      : []),
     ...(order.inboundTracking ? [[] as (string | number)[], ...trackRows('Inbound', order.inboundCarrier, order.inboundTracking)] : []),
     [],
     ['Serial / IMEI', 'SKU', 'Model', 'Repair Type', 'Repair Cost'],

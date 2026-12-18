@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const maxDuration = 60
 
@@ -38,6 +39,10 @@ export async function POST(req: NextRequest) {
   if (toChange.length === 0) {
     return NextResponse.json({ error: 'All selected serials already have that grade' }, { status: 400 })
   }
+
+  // Serials out at a repair vendor can't be regraded until received back.
+  const repairBlocked = await repairLockGuard(prisma, toChange.map(s => s.id))
+  if (repairBlocked) return repairBlocked
 
   // Look up old grade names for history notes
   const oldGradeIds = new Set(toChange.map(s => s.gradeId).filter(Boolean) as string[])

@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -54,6 +55,10 @@ export async function POST(req: NextRequest) {
     if (toRegrade.length === 0) {
       return NextResponse.json({ error: 'All selected serials already have the target grade' }, { status: 400 })
     }
+
+    // Serials out at a repair vendor can't be regraded until received back.
+    const repairBlocked = await repairLockGuard(prisma, toRegrade.map(s => s.id))
+    if (repairBlocked) return repairBlocked
 
     // Group serials by (productId, locationId, fromGradeId) for batched inventory adjustments
     const groups = new Map<string, { productId: string; locationId: string; fromGradeId: string | null; count: number }>()

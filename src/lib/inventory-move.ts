@@ -6,6 +6,7 @@
  * callers (manual move, repair ship-out, …) share one correct implementation.
  */
 import type { Prisma } from '@prisma/client'
+import { assertNoRepairLocks } from '@/lib/repair-lock'
 
 export interface MovableSerial {
   id: string
@@ -18,6 +19,10 @@ export interface MovableSerial {
  * Move `serials` to `destLocationId` within transaction `tx`. Serials already at
  * the destination are skipped by the caller (pass only ones that need moving).
  * Returns the number moved.
+ *
+ * Throws RepairLockError if any serial is out at a repair vendor (see
+ * src/lib/repair-lock.ts). The repair order's own ship-out passes
+ * `opts.ignoreRepairOrderId` so its units are exempt from their own lock.
  */
 export async function moveSerialsToLocation(
   tx: Prisma.TransactionClient,
@@ -26,9 +31,12 @@ export async function moveSerialsToLocation(
   userId: string | null,
   notes?: string,
   eventType: Prisma.SerialHistoryCreateManyInput['eventType'] = 'LOCATION_MOVE',
+  opts: { ignoreRepairOrderId?: string } = {},
 ): Promise<number> {
   const toMove = serials.filter(s => s.locationId !== destLocationId)
   if (toMove.length === 0) return 0
+
+  await assertNoRepairLocks(tx, toMove.map(s => s.id), { excludeRepairOrderId: opts.ignoreRepairOrderId })
 
   // 1. Point the serials at the new location.
   await tx.inventorySerial.updateMany({

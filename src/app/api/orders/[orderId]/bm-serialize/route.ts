@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { findRepairLocksBySerialNumber, repairLockResponse } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,6 +65,10 @@ export async function POST(
   if (uniqueSerials.size !== allSerials.length) {
     return NextResponse.json({ error: 'Duplicate serial numbers detected' }, { status: 400 })
   }
+
+  // Serials out at a repair vendor can't be assigned until received back.
+  const repairLocks = await findRepairLocksBySerialNumber(prisma, items.flatMap(i => i.serials))
+  if (repairLocks.size > 0) return repairLockResponse(repairLocks)
 
   // Save serials to each OrderItem
   await prisma.$transaction(

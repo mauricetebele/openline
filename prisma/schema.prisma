@@ -3501,6 +3501,10 @@ model RepairOrder {
   outboundCarrier  String?
   outboundTracking String?
   outboundShipmentId String?
+  // Set when the vendor PICKED UP the units instead of us shipping them out (no
+  // outbound label). Counts as sent out exactly like a shipment; the date is the
+  // pickup date (stored at 12:00 UTC of the chosen calendar day).
+  outboundPickedUpAt DateTime?
   inboundCarrier   String?
   inboundTracking  String?
   inboundShipmentId String?

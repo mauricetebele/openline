@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export async function PUT(req: NextRequest) {
   const user = await getAuthUser()
@@ -15,6 +16,11 @@ export async function PUT(req: NextRequest) {
   if (typeof binLocation !== 'string') {
     return NextResponse.json({ error: 'binLocation is required' }, { status: 400 })
   }
+
+  // Serials out at a repair vendor aren't in a bin here — block bin moves until
+  // they're received back through their repair order.
+  const repairBlocked = await repairLockGuard(prisma, serialIds)
+  if (repairBlocked) return repairBlocked
 
   const trimmed = binLocation.trim() || null
 

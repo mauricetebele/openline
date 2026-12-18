@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,6 +47,9 @@ export async function POST(
   // Shift the reservation to follow the scanned serials: release the pre-serialization
   // soft reservations and re-create them at the serials' actual locations.
   const serialIds = shipment.items.flatMap(i => i.serialAssignments.map(sa => sa.inventorySerialId))
+  // Serials out at a repair vendor can't be committed to the shipment.
+  const repairBlocked = await repairLockGuard(prisma, serialIds)
+  if (repairBlocked) return repairBlocked
   const metaRows = serialIds.length
     ? await prisma.inventorySerial.findMany({ where: { id: { in: serialIds } }, select: { productId: true, gradeId: true, locationId: true } })
     : []

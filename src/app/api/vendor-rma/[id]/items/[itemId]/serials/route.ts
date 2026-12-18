@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { findRepairLocksBySerialNumber, repairLockResponse } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +16,10 @@ export async function POST(
   if (!serialNumber?.trim()) {
     return NextResponse.json({ error: 'Serial number is required' }, { status: 400 })
   }
+
+  // Serials out at a repair vendor can't be put on a vendor RMA until received back.
+  const repairLocks = await findRepairLocksBySerialNumber(prisma, [serialNumber.trim()])
+  if (repairLocks.size > 0) return repairLockResponse(repairLocks)
 
   // Check if serial exists on an active vendor RMA (not yet scanned out).
   // Serials that were shipped on a previous VRMA and then re-received on a new PO

@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -114,6 +115,11 @@ export async function POST(req: NextRequest) {
       select: { id: true, serialNumber: true },
     })
     for (const e of existing) reusableMap.set(e.serialNumber.toUpperCase(), e.id)
+  }
+  // Re-activating a serial that's out at a repair vendor would relocate it — block.
+  {
+    const repairBlocked = await repairLockGuard(prisma, Array.from(reusableMap.values()))
+    if (repairBlocked) return repairBlocked
   }
 
   try {

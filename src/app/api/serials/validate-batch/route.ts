@@ -22,6 +22,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { findRepairLocks, repairLockMessage } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -85,6 +86,9 @@ export async function POST(req: NextRequest) {
       salesOrderAssignment: { include: { salesOrder: { select: { fulfillmentStatus: true, id: true } } } },
     },
   })
+
+  // Serials out at a repair vendor (not yet received back through their repair order)
+  const repairLocks = await findRepairLocks(prisma, allSerials.map(s => s.id))
 
   // Build lookup by serial number (lowercased)
   const serialMap = new Map(allSerials.map(s => [s.serialNumber.toLowerCase(), s]))
@@ -162,6 +166,13 @@ export async function POST(req: NextRequest) {
       serial.salesOrderAssignment.salesOrder.id !== excludeSalesOrderId
     ) {
       results[sn] = { valid: false, reason: 'ALREADY_ASSIGNED', detail: `Serial "${sn}" is already assigned to a wholesale order` }
+      continue
+    }
+
+    // At the repair vendor
+    const repairLock = repairLocks.get(serial.id)
+    if (repairLock) {
+      results[sn] = { valid: false, reason: 'AT_REPAIR_VENDOR', detail: repairLockMessage(repairLock) }
       continue
     }
 

@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { repairLockGuard } from '@/lib/repair-lock'
 import { syncFbaTracking } from '@/lib/amazon/fba-tracking'
 
 export const dynamic = 'force-dynamic'
@@ -40,6 +41,10 @@ export async function POST(
   if (shipment.status !== 'LABELS_READY') {
     return NextResponse.json({ error: 'Shipment must be in LABELS_READY status' }, { status: 409 })
   }
+
+  // Serials out at a repair vendor can't ship until received back.
+  const repairBlocked = await repairLockGuard(prisma, shipment.serialAssignments.map(sa => sa.inventorySerial.id))
+  if (repairBlocked) return repairBlocked
 
   const confirmationLabel = shipment.shipmentConfirmationId
     ? ` (${shipment.shipmentConfirmationId})`

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { findRepairLocks, type RepairLock } from '@/lib/repair-lock'
 
 // Shared include for a full serial lookup (product, grade, location, history, and the
 // receipt→PO line used to resolve landed unit cost).
@@ -36,7 +37,16 @@ async function fetchFullWithCost(id: string) {
     : full.unitCost != null ? Number(full.unitCost)
     : null
   const unitCost = base != null ? Math.round(base * 100) / 100 : null
-  return { ...full, unitCost }
+  const lock = (await findRepairLocks(prisma, [full.id])).get(full.id)
+  return { ...full, unitCost, repairLock: toLockInfo(lock) }
+}
+
+/** At the repair vendor, not yet received back through its repair order
+ *  (src/lib/repair-lock.ts). Drives the blue "At Repair Vendor" badge. */
+function toLockInfo(lock: RepairLock | undefined) {
+  return lock
+    ? { repairOrderId: lock.repairOrderId, orderNumber: lock.orderNumber, vendorName: lock.vendorName }
+    : null
 }
 
 export async function GET(req: NextRequest) {
@@ -97,7 +107,8 @@ export async function GET(req: NextRequest) {
     }
 
     // Multiple partial matches — return lightweight list
-    return NextResponse.json({ matches })
+    const locks = await findRepairLocks(prisma, matches.map(m => m.id))
+    return NextResponse.json({ matches: matches.map(m => ({ ...m, repairLock: toLockInfo(locks.get(m.id)) })) })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[serials/lookup] Prisma error:', msg)

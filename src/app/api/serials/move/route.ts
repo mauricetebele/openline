@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const maxDuration = 60
 
@@ -45,6 +46,12 @@ export async function POST(req: NextRequest) {
   // is unserialized / shipped / cancelled. Keeps a serialized order's reservation
   // aligned with where its serials physically are.
   const moveIds = toMove.map(s => s.id)
+
+  // Serials out at a repair vendor (shipped on a repair order, not yet received
+  // back through its receive-units flow) can't be moved.
+  const repairBlocked = await repairLockGuard(prisma, moveIds)
+  if (repairBlocked) return repairBlocked
+
   const [oAssign, soAssign, fbaAssign] = await Promise.all([
     prisma.orderSerialAssignment.findMany({ where: { inventorySerialId: { in: moveIds }, order: { workflowStatus: { notIn: ['SHIPPED', 'CANCELLED'] } } }, select: { inventorySerialId: true } }),
     prisma.salesOrderSerialAssignment.findMany({ where: { serialId: { in: moveIds }, salesOrder: { fulfillmentStatus: { notIn: ['SHIPPED', 'CANCELLED'] } } }, select: { serialId: true } }),

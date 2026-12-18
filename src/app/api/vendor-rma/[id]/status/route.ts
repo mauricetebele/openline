@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { repairLockGuard } from '@/lib/repair-lock'
 import { getAuthUser } from '@/lib/get-auth-user'
 
 export const dynamic = 'force-dynamic'
@@ -96,6 +97,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       if (existing) existing.count++
       else decrements.set(key, { productId: s.productId, locationId: inv.locationId, gradeId: inv.gradeId, count: 1 })
     }
+
+    // Serials out at a repair vendor can't ship on a vendor RMA until received back.
+    const repairBlocked = await repairLockGuard(prisma, matchedSerials.map(m => m.inv.id))
+    if (repairBlocked) return repairBlocked
 
     const historyNote = `Vendor RMA ${rma.rmaNumber} shipped — ${entries.map(e => `${e.carrier} ${e.tracking}`).join(', ')}`
 

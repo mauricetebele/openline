@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { findRepairLocksBySerialNumber, repairLockMessage } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,6 +47,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const skipped: { serialNumber: string; reason: string }[] = []
   let added = 0
 
+  // Serials out at a repair vendor can't be put on a vendor RMA until received back.
+  const repairLocks = await findRepairLocksBySerialNumber(prisma, serialNumbers)
+
   for (const sn of serialNumbers) {
     // Resolve the serial to a product (prefer the in-stock record).
     const inv = await prisma.inventorySerial.findFirst({
@@ -54,6 +58,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       select: { productId: true },
     })
     if (!inv) { skipped.push({ serialNumber: sn, reason: 'Not found in inventory' }); continue }
+    { const lock = repairLocks.get(sn.toUpperCase()); if (lock) { skipped.push({ serialNumber: sn, reason: repairLockMessage(lock) }); continue } }
 
     // Already on an active (not scanned-out) RMA?
     const onActive = await prisma.vendorRMASerial.findFirst({
