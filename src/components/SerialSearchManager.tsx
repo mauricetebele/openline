@@ -1,6 +1,6 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
-import { Search, Download, AlertCircle, X, Pencil, Check, NotebookPen, MapPin, Copy, Archive, Warehouse, LocateFixed, Building2, Tag, FileText, CircleDot, Printer, Star, ArrowRightLeft, Undo2 } from 'lucide-react'
+import { Search, Download, AlertCircle, X, Pencil, Check, NotebookPen, MapPin, Copy, Archive, Warehouse, LocateFixed, Building2, Tag, FileText, CircleDot, Printer, Star, ArrowRightLeft, Undo2, Zap } from 'lucide-react'
 import { jsPDF } from 'jspdf'
 import { drawSerialLabel } from '@/lib/print-serial-labels'
 import { clsx } from 'clsx'
@@ -45,7 +45,7 @@ interface SerialResult {
 interface WarehouseWithLocations {
   id: string
   name: string
-  locations: { id: string; name: string }[]
+  locations: { id: string; name: string; isFinishedGoods?: boolean }[]
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -184,6 +184,19 @@ export default function SerialSearchManager() {
   // Grade change state
   const [gradeChangeId, setGradeChangeId] = useState<string>('')
   const [gradeChangeLoading, setGradeChangeLoading] = useState(false)
+
+  // 1-Click "Grade As → Move to Ready → Print" state
+  const [readyGradeId, setReadyGradeId] = useState<string>('')
+  const [readyLocationId, setReadyLocationId] = useState<string>('')
+  const [readyBusy, setReadyBusy] = useState(false)
+  // Finished-goods ("ready") locations across all warehouses.
+  const fgLocations = warehouses.flatMap(w =>
+    w.locations.filter(l => l.isFinishedGoods).map(l => ({ id: l.id, name: l.name, warehouseName: w.name })))
+  // Default the destination to the only finished-goods location when there's one.
+  useEffect(() => {
+    if (!readyLocationId && fgLocations.length === 1) setReadyLocationId(fgLocations[0].id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [warehouses])
 
   // Vendor RMA state
   const [rmaLoading, setRmaLoading] = useState(false)
@@ -520,6 +533,49 @@ export default function SerialSearchManager() {
     }
   }
 
+  // ── 1-Click: Grade As → Move to Ready → Print ──────────────────────────────
+  // Grade the selected in-stock serials, move them to the chosen finished-goods
+  // location, then open the serial-label print prompt for exactly those units.
+  async function handleGradeMoveReady() {
+    if (readyBusy || selectedInStock.length === 0 || !readyGradeId || !readyLocationId) return
+    const units = [...selectedInStock] // snapshot before the refresh clears selection
+    const gradeLabel = grades.find(g => g.id === readyGradeId)?.grade ?? null
+    setReadyBusy(true)
+    setErr(null)
+    try {
+      const gradeRes = await fetch('/api/serials/change-grade', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serialIds: units.map(r => r.id), gradeId: readyGradeId }),
+      })
+      if (!gradeRes.ok) throw new Error((await gradeRes.json().catch(() => ({}))).error ?? 'Failed to change grade')
+
+      const moveRes = await fetch('/api/serials/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serialIds: units.map(r => r.id), locationId: readyLocationId }),
+      })
+      if (!moveRes.ok) throw new Error((await moveRes.json().catch(() => ({}))).error ?? 'Failed to move')
+
+      // Print labels with the NEW grade for exactly the units we just processed.
+      const W = 2.25 * 72, H = 1.25 * 72
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: [H, W] })
+      for (let idx = 0; idx < units.length; idx++) {
+        if (idx > 0) doc.addPage([H, W], 'landscape')
+        const r = units[idx]
+        await drawSerialLabel(doc, { serialNumber: r.serialNumber, sku: r.sku, grade: gradeLabel, trgId: r.trgId, kitInstructions: r.kitInstructions })
+      }
+      const url = URL.createObjectURL(doc.output('blob'))
+      const printWindow = window.open(url, '_blank')
+      if (printWindow) printWindow.onload = () => printWindow.print()
+
+      setSelectedIds(new Set())
+      await handleSearch()
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : 'Grade & move to ready failed')
+    } finally {
+      setReadyBusy(false)
+    }
+  }
+
   async function printBulkLabels() {
     const selected = sortedFound.filter(r => selectedIds.has(r.id))
     if (selected.length === 0) return
@@ -833,6 +889,33 @@ export default function SerialSearchManager() {
                     title="Clear selection"
                   >
                     <X size={14} />
+                  </button>
+                </div>
+              </div>
+              {/* 1-Click: Grade As → Move to Ready → Print */}
+              <div className="bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <Zap size={16} className="text-emerald-500 shrink-0" />
+                  <p className="text-[10px] font-semibold text-emerald-600 uppercase tracking-wide">1-Click · Grade &amp; Move to Ready</p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs text-emerald-700 font-medium">Grade as</span>
+                  <select value={readyGradeId} onChange={e => setReadyGradeId(e.target.value)} disabled={selectedInStock.length === 0}
+                    className="text-xs border border-emerald-300 rounded-lg px-2 py-1.5 bg-white focus:outline-none focus:ring-1 focus:ring-emerald-400 disabled:bg-gray-100 disabled:text-gray-400">
+                    <option value="">Grade…</option>
+                    {grades.map(g => <option key={g.id} value={g.id}>{g.grade}</option>)}
+                  </select>
+                  <span className="text-xs text-emerald-700 font-medium">move to</span>
+                  <select value={readyLocationId} onChange={e => setReadyLocationId(e.target.value)} disabled={selectedInStock.length === 0 || fgLocations.length === 0}
+                    className="text-xs border border-emerald-300 rounded-lg px-2 py-1.5 bg-white focus:outline-none focus:ring-1 focus:ring-emerald-400 disabled:bg-gray-100 disabled:text-gray-400">
+                    <option value="">{fgLocations.length ? 'Finished-goods location…' : 'No finished-goods location set'}</option>
+                    {fgLocations.map(l => <option key={l.id} value={l.id}>{l.warehouseName} — {l.name}</option>)}
+                  </select>
+                  <button onClick={handleGradeMoveReady}
+                    disabled={readyBusy || selectedInStock.length === 0 || !readyGradeId || !readyLocationId}
+                    className="flex items-center gap-1.5 text-xs font-semibold bg-emerald-600 text-white px-3 py-1.5 rounded-lg hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap">
+                    <Zap size={12} />
+                    {readyBusy ? 'Processing…' : `Grade, Move & Print (${selectedInStock.length})`}
                   </button>
                 </div>
               </div>
