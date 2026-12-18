@@ -6376,6 +6376,7 @@ export default function UnshippedOrders() {
   // Auto-refresh the ShipStation store pull on an interval (opt-in, persisted).
   const [autoRefreshSS, setAutoRefreshSS] = useState(false)
   const [autoRefreshMin, setAutoRefreshMin] = useState(15)
+  const [lastSSRefresh, setLastSSRefresh] = useState<number | null>(null)
   const [syncStatus, setSyncStatus]       = useState<SyncJob | null>(null)
   const [bmSyncStatus, setBmSyncStatus]   = useState<SyncJob | null>(null)
   const [syncError, setSyncError]         = useState<string | null>(null)
@@ -6817,6 +6818,9 @@ export default function UnshippedOrders() {
           : data.message,
         duration: 10_000,
       })
+      const now = Date.now()
+      setLastSSRefresh(now)
+      try { localStorage.setItem('ssLastRefresh', String(now)) } catch { /* */ }
       // Give ShipStation a moment to import, then reload the grid.
       setTimeout(() => setFetchKey(k => k + 1), 5_000)
     } catch (e) {
@@ -6827,20 +6831,19 @@ export default function UnshippedOrders() {
   }
 
   // Persisted auto-refresh preference — load once on mount (localStorage is
-  // client-only, so read it in an effect, not during render).
+  // client-only, so read it in an effect, not during render). Preference is
+  // written in the change handlers below, NOT in a persist effect — an effect
+  // keyed on the state would fire on mount with the pre-load default and clobber
+  // the saved value (which is why the toggle reset on every refresh).
   useEffect(() => {
     try {
       setAutoRefreshSS(localStorage.getItem('ssAutoRefresh') === '1')
       const min = Number(localStorage.getItem('ssAutoRefreshMin'))
       if (Number.isFinite(min) && min > 0) setAutoRefreshMin(min)
+      const last = Number(localStorage.getItem('ssLastRefresh'))
+      if (Number.isFinite(last) && last > 0) setLastSSRefresh(last)
     } catch { /* */ }
   }, [])
-  useEffect(() => {
-    try {
-      localStorage.setItem('ssAutoRefresh', autoRefreshSS ? '1' : '0')
-      localStorage.setItem('ssAutoRefreshMin', String(autoRefreshMin))
-    } catch { /* */ }
-  }, [autoRefreshSS, autoRefreshMin])
 
   // Keep the interval calling the LATEST refresh fn without resetting the timer
   // every render.
@@ -8380,22 +8383,34 @@ export default function UnshippedOrders() {
               ? <><Loader2 size={12} className="animate-spin" /> Refreshing…</>
               : <><RefreshCcw size={12} /> Refresh ShipStation</>}
           </button>
-          <div className={clsx('flex items-center gap-1 h-8 pl-2 pr-1 rounded border text-xs',
-            autoRefreshSS && ssAccount ? 'border-blue-400 bg-blue-50 text-blue-700' : 'border-gray-300 bg-white text-gray-600',
-            !ssAccount && 'opacity-50')}>
-            <label className="flex items-center gap-1 cursor-pointer select-none" title="Automatically refresh ShipStation on an interval">
-              <input type="checkbox" checked={autoRefreshSS} disabled={!ssAccount}
-                onChange={e => setAutoRefreshSS(e.target.checked)}
-                className="h-3 w-3 rounded border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer" />
-              <span className="font-medium">Auto</span>
-            </label>
-            <select value={autoRefreshMin} disabled={!ssAccount || !autoRefreshSS}
-              onChange={e => setAutoRefreshMin(Number(e.target.value))}
-              title="Auto-refresh interval"
-              className="h-6 bg-transparent text-xs font-medium outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60">
-              {[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>{m}m</option>)}
-            </select>
-          </div>
+          <button
+            onClick={() => {
+              const next = !autoRefreshSS
+              setAutoRefreshSS(next)
+              try { localStorage.setItem('ssAutoRefresh', next ? '1' : '0') } catch { /* */ }
+            }}
+            disabled={!ssAccount}
+            role="switch"
+            aria-checked={autoRefreshSS}
+            title={!ssAccount ? 'Connect a ShipStation account first' : 'Toggle automatic ShipStation refresh'}
+            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded border text-xs font-medium transition-colors',
+              !ssAccount ? 'opacity-50 cursor-not-allowed border-gray-300 bg-white text-gray-400'
+                : autoRefreshSS ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                  : 'border-gray-300 bg-white text-gray-600 hover:border-blue-400 hover:text-blue-700')}>
+            <span className={clsx('inline-block h-2 w-2 rounded-full', autoRefreshSS ? 'bg-white' : 'bg-gray-400')} />
+            Auto {autoRefreshSS ? 'On' : 'Off'}
+          </button>
+          <select value={autoRefreshMin} disabled={!ssAccount || !autoRefreshSS}
+            onChange={e => { const v = Number(e.target.value); setAutoRefreshMin(v); try { localStorage.setItem('ssAutoRefreshMin', String(v)) } catch { /* */ } }}
+            title="Auto-refresh interval"
+            className="h-8 px-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50">
+            {[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>every {m}m</option>)}
+          </select>
+          {lastSSRefresh && (
+            <span className="text-[11px] text-gray-400 whitespace-nowrap" title={`Last ShipStation refresh: ${new Date(lastSSRefresh).toLocaleString()}`}>
+              Last refreshed {new Date(lastSSRefresh).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+            </span>
+          )}
           <div className="flex items-center">
             <select
               value={syncSource}
