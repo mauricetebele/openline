@@ -7,6 +7,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { recordRepairShipment } from '@/lib/repair-location'
+import { findRepairLocksForOrderItems, repairLockResponse, REPAIR_LOCK_ORDER_STATUSES } from '@/lib/repair-lock'
+import type { RepairOrderStatus } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
 
@@ -59,6 +61,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     id: order.id, orderNumber: order.orderNumber, status: order.status, notes: order.notes,
     vendor: order.vendor,
     outboundCarrier: order.outboundCarrier, outboundTracking: order.outboundTracking,
+    outboundPickedUpAt: order.outboundPickedUpAt ? order.outboundPickedUpAt.toISOString() : null,
     inboundCarrier: order.inboundCarrier, inboundTracking: order.inboundTracking,
     createdAt: order.createdAt,
     items,
@@ -74,6 +77,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (typeof b?.status === 'string' && STATUSES.includes(b.status)) data.status = b.status
   if ('notes' in b) data.notes = typeof b.notes === 'string' ? (b.notes.trim() || null) : null
   if (Object.keys(data).length === 0) return NextResponse.json({ error: 'Nothing to update' }, { status: 400 })
+  // Back to DRAFT = not sent out, so it can't still be "picked up by the vendor".
+  if (data.status === 'DRAFT') data.outboundPickedUpAt = null
+  // Sending the order out (DRAFT/CANCELLED → a vendor status) would put its units
+  // "at the vendor"; refuse if any of them is already out on another repair order.
+  if (data.status && REPAIR_LOCK_ORDER_STATUSES.includes(data.status as RepairOrderStatus)) {
+    const cur = await prisma.repairOrder.findUnique({ where: { id: params.id }, select: { status: true } })
+    if (cur && !REPAIR_LOCK_ORDER_STATUSES.includes(cur.status)) {
+      const locks = await findRepairLocksForOrderItems(prisma, params.id)
+      if (locks.size > 0) return repairLockResponse(locks)
+    }
+  }
   const order = await prisma.repairOrder.update({ where: { id: params.id }, data }).catch(() => null)
   if (!order) return NextResponse.json({ error: 'Repair order not found' }, { status: 404 })
 

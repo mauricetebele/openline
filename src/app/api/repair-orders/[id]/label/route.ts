@@ -12,6 +12,7 @@ import { prisma } from '@/lib/prisma'
 import { WHOLESALE_SHIP_FROM } from '@/lib/ups-tracking'
 import { createManualShipment, rateManualShipment, type LabelAddress, type ManualLabelInput } from '@/lib/shipping-labels'
 import { recordRepairShipment } from '@/lib/repair-location'
+import { findRepairLocksForOrderItems, repairLockResponse } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -63,6 +64,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   const b = await req.json().catch(() => ({}))
   const direction = b?.direction === 'inbound' ? 'inbound' : 'outbound'
+  if (direction === 'outbound' && order.outboundPickedUpAt) {
+    return NextResponse.json({ error: 'This order was picked up by the vendor. Undo the pickup first to create an outbound label instead.' }, { status: 409 })
+  }
   const v = order.vendor
   if (!v.address1 || !v.city || !v.state || !v.postal) {
     return NextResponse.json({ error: `Vendor "${v.companyName}" has no shipping address — add one on the vendor first.` }, { status: 400 })
@@ -93,6 +97,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : 'Rate failed' }, { status: 400 })
     }
+  }
+
+  // Don't buy an outbound label for units that are already out at a repair
+  // vendor on another repair order (check before any carrier charge).
+  if (direction === 'outbound') {
+    const locks = await findRepairLocksForOrderItems(prisma, params.id)
+    if (locks.size > 0) return repairLockResponse(locks)
   }
 
   let result

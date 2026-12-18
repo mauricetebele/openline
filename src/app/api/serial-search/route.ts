@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { isRepairLockItem } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -129,7 +130,7 @@ export async function GET(req: NextRequest) {
       },
       repairOrderItems: {
         orderBy: { createdAt: 'desc' },
-        select: { repairOrder: { select: { id: true, orderNumber: true, status: true } } },
+        select: { receivedAt: true, repairOrder: { select: { id: true, orderNumber: true, status: true } } },
       },
     },
   })
@@ -196,9 +197,13 @@ export async function GET(req: NextRequest) {
     const lastMovement = r.history.find(h => h.eventType !== 'BIN_ASSIGNED' && h.eventType !== 'NOTE_ADDED') ?? null
     // Repair Order # — only when the unit is currently IN STOCK, and showing the
     // most recent repair order it's on (ignoring cancelled ones).
-    const roItem = r.status === 'IN_STOCK'
+    // Out at the repair vendor and not yet received back through its repair
+    // order's Receive Units (same definition as the movement lock in
+    // src/lib/repair-lock.ts). Independent of serial status.
+    const lockItem = r.repairOrderItems.find(isRepairLockItem) ?? null
+    const roItem = lockItem ?? (r.status === 'IN_STOCK'
       ? r.repairOrderItems.find(it => it.repairOrder.status !== 'CANCELLED') ?? null
-      : null
+      : null)
     return {
       id:            r.id,
       serialNumber:  r.serialNumber,
@@ -226,6 +231,7 @@ export async function GET(req: NextRequest) {
       vrma:          getActiveVrma(r.serialNumber, r.history),
       repairOrderId:     roItem?.repairOrder.id ?? null,
       repairOrderNumber: roItem ? `RO-${String(roItem.repairOrder.orderNumber).padStart(4, '0')}` : null,
+      atRepairVendor:    lockItem != null,
       kitInstructions:   r.product.kitInstruction?.instructions ?? null,
     }
   })

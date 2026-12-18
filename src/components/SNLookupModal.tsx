@@ -37,7 +37,12 @@ interface LookupSerial {
   grade:        { id: string; grade: string } | null
   location:     { name: string; warehouse: { name: string } }
   history: HistoryEvent[]
+  /** Set while the unit is out at a repair vendor and not yet received back
+   *  through its repair order's Receive Units (movement-locked). */
+  repairLock?:  RepairLockInfo | null
 }
+
+interface RepairLockInfo { repairOrderId: string; orderNumber: number; vendorName: string | null }
 
 interface WarehouseWithLocations {
   id: string
@@ -52,6 +57,7 @@ interface PartialMatch {
   product:      { description: string; sku: string; kitInstruction?: { instructions: string | null } | null }
   grade:        { id: string; grade: string } | null
   location:     { name: string; warehouse: { name: string } }
+  repairLock?:  RepairLockInfo | null
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -63,6 +69,16 @@ const STATUS_LABEL: Record<string, string> = {
 const STATUS_COLOR: Record<string, string> = {
   IN_STOCK:     'bg-green-100 text-green-700',
   OUT_OF_STOCK: 'bg-gray-100 text-gray-500',
+}
+/** Status badge — a unit out at the repair vendor (not yet received back
+ *  through its repair order) shows a blue "At Repair Vendor" badge instead of
+ *  the normal status. */
+function statusBadge(s: { status: string; repairLock?: RepairLockInfo | null }) {
+  if (s.repairLock) return { label: 'At Repair Vendor', color: 'bg-blue-100 text-blue-700' }
+  return { label: STATUS_LABEL[s.status] ?? s.status, color: STATUS_COLOR[s.status] ?? 'bg-gray-100 text-gray-500' }
+}
+function repairLockTitle(l: RepairLockInfo) {
+  return `On RO-${String(l.orderNumber).padStart(4, '0')}${l.vendorName ? ` at ${l.vendorName}` : ''} — can't be moved until received back in through the repair order`
 }
 const EVENT_LABEL: Record<string, string> = {
   PO_RECEIPT:     'PO Receipt',
@@ -331,8 +347,9 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         {m.grade && <GradeBadge grade={m.grade.grade} size="xs" />}
-                        <span className={`text-[10px] font-semibold rounded-full px-2 py-0.5 ${STATUS_COLOR[m.status] ?? 'bg-gray-100 text-gray-500'}`}>
-                          {STATUS_LABEL[m.status] ?? m.status}
+                        <span className={`text-[10px] font-semibold rounded-full px-2 py-0.5 ${statusBadge(m).color}`}
+                          title={m.repairLock ? repairLockTitle(m.repairLock) : undefined}>
+                          {statusBadge(m).label}
                         </span>
                       </div>
                     </div>
@@ -364,8 +381,9 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
                     <p className="text-sm font-medium text-gray-700 mt-0.5">{result.product.description}</p>
                     <p className="text-xs font-mono text-gray-400">{result.product.sku}</p>
                   </div>
-                  <span className={`shrink-0 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold mt-0.5 ${STATUS_COLOR[result.status] ?? 'bg-gray-100 text-gray-500'}`}>
-                    {STATUS_LABEL[result.status] ?? result.status}
+                  <span className={`shrink-0 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold mt-0.5 ${statusBadge(result).color}`}
+                    title={result.repairLock ? repairLockTitle(result.repairLock) : undefined}>
+                    {statusBadge(result).label}
                   </span>
                 </div>
                 {result.grade && (
@@ -377,7 +395,12 @@ export default function SNLookupModal({ onClose, initialQuery }: { onClose: () =
                   <span className="font-medium text-gray-700">
                     {result.location.warehouse.name} / {result.location.name}
                   </span>
-                  {result.status === 'IN_STOCK' && !moving && (
+                  {result.status === 'IN_STOCK' && result.repairLock && (
+                    <span className="ml-auto text-[11px] text-blue-600" title={repairLockTitle(result.repairLock)}>
+                      Locked — receive back through RO-{String(result.repairLock.orderNumber).padStart(4, '0')}
+                    </span>
+                  )}
+                  {result.status === 'IN_STOCK' && !result.repairLock && !moving && (
                     <button
                       onClick={() => {
                         setMoving(true)

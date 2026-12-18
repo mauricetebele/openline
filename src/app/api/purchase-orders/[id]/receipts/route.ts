@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { findRepairLocks, repairLockResponse } from '@/lib/repair-lock'
 
 // Receiving a large PO (many lines/serials) runs a sizable transaction; give the
 // function and the transaction room so it doesn't time out mid-write.
@@ -153,6 +154,10 @@ export async function POST(
         select: { id: true, serialNumber: true, status: true, productId: true, product: { select: { sku: true } } },
       })
       console.log('[PO Receipt] Serial DB check:', { submitted: cleaned, found: existing.map(e => `${e.serialNumber}(${e.status})`) })
+      // Hard block: serials out at a repair vendor (not yet received back through
+      // their repair order) — only the repair order's Receive Units may bring them back.
+      const locks = await findRepairLocks(prisma, existing.map(e => e.id))
+      if (locks.size > 0) return repairLockResponse(locks)
       // Hard block: serials currently IN_STOCK
       const inStock = existing.filter(e => e.status === 'IN_STOCK')
       if (inStock.length > 0) {

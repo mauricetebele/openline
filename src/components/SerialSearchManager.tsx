@@ -36,6 +36,9 @@ interface SerialResult {
   vrma: string | null
   repairOrderId: string | null
   repairOrderNumber: string | null
+  /** Out at the repair vendor, not yet received back through its repair order
+   *  (movement-locked — see src/lib/repair-lock.ts). */
+  atRepairVendor?: boolean
   kitInstructions: string | null
 }
 
@@ -74,7 +77,7 @@ function exportCSV(found: SerialResult[], notFound: string[], showUnlockCode = f
   const headers = ['Serial #', 'Status', 'SKU', 'Grade', 'Description', 'Vendor', 'Last Event Type', 'Date of Last Event', 'Last Movement', 'Date of Last Movement', 'Current Location', 'Bin', ...(showUnlockCode ? ['Unlock Code'] : []), ...(showTrgId ? ['TRG ID'] : []), ...(showBatteryHealth ? ['Battery Health %'] : []), 'PO #', 'VRMA', 'Repair Order #', 'Cost', 'Note']
   const rows = found.map(r => [
     r.serialNumber,
-    r.status.replace('_', ' '),
+    r.atRepairVendor ? 'AT REPAIR VENDOR' : r.status.replace('_', ' '),
     r.sku,
     r.grade ?? '',
     r.description,
@@ -357,7 +360,9 @@ export default function SerialSearchManager() {
   }
 
   // Count how many selected serials are IN_STOCK
-  const selectedInStock = found.filter(r => selectedIds.has(r.id) && r.status === 'IN_STOCK')
+  // Units at the repair vendor are movement-locked, so bulk actions skip them.
+  const selectedInStock = found.filter(r => selectedIds.has(r.id) && r.status === 'IN_STOCK' && !r.atRepairVendor)
+  const selectedAtRepair = found.filter(r => selectedIds.has(r.id) && r.atRepairVendor).length
 
   async function applyBulkBin() {
     if (selectedInStock.length === 0) return
@@ -962,8 +967,11 @@ export default function SerialSearchManager() {
                     {rmaMixedVendors && (
                       <p className="text-[11px] text-red-500">Mixed vendors — select from one vendor only</p>
                     )}
-                    {selectedInStock.length > 0 && selectedInStock.length < selectedIds.size && (
-                      <p className="text-[11px] text-amber-600">{selectedIds.size - selectedInStock.length} non-IN_STOCK excluded</p>
+                    {selectedInStock.length > 0 && selectedIds.size - selectedInStock.length - selectedAtRepair > 0 && (
+                      <p className="text-[11px] text-amber-600">{selectedIds.size - selectedInStock.length - selectedAtRepair} non-IN_STOCK excluded</p>
+                    )}
+                    {selectedAtRepair > 0 && (
+                      <p className="text-[11px] text-blue-600">{selectedAtRepair} at repair vendor excluded (receive back through the repair order first)</p>
                     )}
                     {rmaReady && (
                       <p className="text-[11px] text-indigo-600">{rmaEligible.length} serial(s) from {rmaEligible[0].vendor}</p>
@@ -1182,9 +1190,16 @@ export default function SerialSearchManager() {
                       <td className="px-3 py-2.5">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs font-semibold text-gray-900">{r.serialNumber}</span>
-                          <span className={clsx('text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap', STATUS_COLOR[r.status] ?? 'bg-gray-100 text-gray-600')}>
-                            {r.status.replace('_', ' ')}
-                          </span>
+                          {r.atRepairVendor ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap bg-blue-100 text-blue-700"
+                              title={`On ${r.repairOrderNumber ?? 'a repair order'} — can't be moved until received back in through the repair order`}>
+                              At Repair Vendor
+                            </span>
+                          ) : (
+                            <span className={clsx('text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap', STATUS_COLOR[r.status] ?? 'bg-gray-100 text-gray-600')}>
+                              {r.status.replace('_', ' ')}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">

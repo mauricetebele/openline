@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useState, useCallback, useMemo } from 'react'
-import { Plus, X, Loader2, Trash2, Truck, Printer, RefreshCcw, Wrench, Building2, ArrowLeft, CheckCircle2, Ban, DollarSign, FileSpreadsheet, MapPin, Pencil, ChevronUp, ChevronDown, ChevronsUpDown, Download, Mail } from 'lucide-react'
+import { Plus, X, Loader2, Trash2, Truck, Printer, RefreshCcw, Wrench, Building2, ArrowLeft, CheckCircle2, Ban, DollarSign, FileSpreadsheet, MapPin, Pencil, ChevronUp, ChevronDown, ChevronsUpDown, Download, Mail, PackageCheck, Undo2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { toast } from 'sonner'
 import { printAllLabels, openLabel } from '@/lib/print-labels'
@@ -11,12 +11,15 @@ import { printAllLabels, openLabel } from '@/lib/print-labels'
 interface Vendor { id: string; companyName: string; email: string | null; phone: string | null; address1: string | null; address2: string | null; city: string | null; state: string | null; postal: string | null; country: string; isActive: boolean; repairLocationId: string | null }
 interface LocOption { id: string; label: string }
 interface RepairType { id: string; name: string; isActive: boolean }
-interface OrderRow { id: string; orderNumber: number; status: string; vendorName: string; itemCount: number; totalCost: number; createdAt: string; outboundTracking: string | null; inboundTracking: string | null }
+interface OrderRow { id: string; orderNumber: number; status: string; vendorName: string; itemCount: number; totalCost: number; createdAt: string; outboundTracking: string | null; inboundTracking: string | null; outboundPickedUpAt?: string | null }
 interface Item { id: string; serialNumber: string; serialStatus: string | null; sku: string | null; model: string | null; grade: string | null; location: string | null; repairTypeId: string | null; repairTypeName: string | null; repairCost: number | null; status: string; repairSummary: string | null; receivedAt: string | null; receivedLocation: string | null }
-interface OrderDetail { id: string; orderNumber: number; status: string; notes: string | null; vendor: Vendor; outboundCarrier: string | null; outboundTracking: string | null; inboundCarrier: string | null; inboundTracking: string | null; items: Item[]; totalCost: number }
+interface OrderDetail { id: string; orderNumber: number; status: string; notes: string | null; vendor: Vendor; outboundCarrier: string | null; outboundTracking: string | null; outboundPickedUpAt: string | null; inboundCarrier: string | null; inboundTracking: string | null; items: Item[]; totalCost: number }
 
 const money = (n: number | null | undefined) => n == null ? '—' : `$${Number(n).toFixed(2)}`
 const fmtD = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+// Pickup dates are calendar days stored at 12:00 UTC — format in UTC so they never shift a day.
+const fmtPickup = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+const todayYmd = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 function statusTone(st: string | null | undefined): string {
   const s = (st ?? '').toLowerCase()
   if (s.includes('deliver') && !s.includes('out for')) return 'bg-green-100 text-green-700'
@@ -110,7 +113,7 @@ function OrdersList({ onOpen }: { onOpen: (id: string) => void }) {
                   <tr key={o.id} onClick={() => onOpen(o.id)} className="cursor-pointer hover:bg-blue-50/50 dark:hover:bg-gray-800/60">
                     <td className="px-3 py-1.5 font-semibold text-amazon-blue">RO-{String(o.orderNumber).padStart(4, '0')}</td>
                     <td className="px-3 py-1.5 text-gray-700 dark:text-gray-300">{o.vendorName}</td>
-                    <td className="px-3 py-1.5"><span className={clsx('inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium', STATUS_COLOR[o.status])}>{o.status.replace('_', ' ')}</span></td>
+                    <td className="px-3 py-1.5"><span className={clsx('inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium', STATUS_COLOR[o.status])}>{o.status.replace('_', ' ')}</span>{o.outboundPickedUpAt && <span className="ml-1 text-[10px] text-teal-700" title="Picked up by the repair vendor">· Picked up {fmtPickup(o.outboundPickedUpAt)}</span>}</td>
                     <td className="px-3 py-1.5 text-right text-gray-600">{o.itemCount}</td>
                     <td className="px-3 py-1.5 text-right text-gray-800 dark:text-gray-200">{money(o.totalCost)}</td>
                     <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">{new Date(o.createdAt).toLocaleDateString()}</td>
@@ -240,6 +243,32 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
     } finally { setVoiding(null) }
   }
 
+  // Vendor pickup (instead of shipping out with an outbound label).
+  const [pickupOpen, setPickupOpen] = useState(false)
+  const [pickupDate, setPickupDate] = useState('')
+  const [pickupBusy, setPickupBusy] = useState(false)
+  function openPickup() {
+    setPickupDate(order?.outboundPickedUpAt ? order.outboundPickedUpAt.slice(0, 10) : todayYmd())
+    setPickupOpen(true)
+  }
+  async function savePickup() {
+    if (!pickupDate) { toast.error('Choose the pickup date'); return }
+    setPickupBusy(true)
+    try {
+      const r = await api(`/api/repair-orders/${id}/pickup`, 'POST', { date: pickupDate })
+      toast.success(r.corrected ? 'Pickup date updated'
+        : `Marked picked up by vendor${r.relocation?.moved ? ` — moved ${r.relocation.moved} unit${r.relocation.moved !== 1 ? 's' : ''} into ${r.relocation.locationName}` : ''}`)
+      setPickupOpen(false)
+      await load()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Failed') } finally { setPickupBusy(false) }
+  }
+  async function undoPickup() {
+    if (!confirm('Undo the vendor pickup? The order goes back to DRAFT (like voiding an outbound label) and its units are no longer locked as at the repair vendor. Units are not moved back automatically.')) return
+    setPickupBusy(true)
+    try { await api(`/api/repair-orders/${id}/pickup`, 'DELETE'); toast.success('Pickup undone'); setPickupOpen(false); await load() }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Failed') } finally { setPickupBusy(false) }
+  }
+
   // Column sorting for the items grid.
   const sortVal = (it: Item): string | number => {
     switch (sortKey) {
@@ -286,6 +315,7 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-lg font-bold">RO-{String(order.orderNumber).padStart(4, '0')}</h2>
         <span className={clsx('inline-flex px-2 py-0.5 rounded text-xs font-medium', STATUS_COLOR[order.status])}>{order.status.replace('_', ' ')}</span>
+        {order.outboundPickedUpAt && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-teal-100 text-teal-700"><PackageCheck size={12} /> Picked up {fmtPickup(order.outboundPickedUpAt)}</span>}
         <span className="text-sm text-gray-500">{order.vendor.companyName}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {order.vendor.repairLocationId && order.status !== 'DRAFT' && order.status !== 'CANCELLED' && (
@@ -333,10 +363,34 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
                   {trk && <a href={`/api/repair-orders/${id}/label/pdf?direction=${dir}`} target="_blank" rel="noopener noreferrer" className="text-xs text-gray-500 hover:text-amazon-blue flex items-center gap-1"><Printer size={12} /> Print</a>}
                   {trk && <a href={`/api/repair-orders/${id}/label/pdf?direction=${dir}&dl=1`} className="text-xs text-gray-500 hover:text-amazon-blue flex items-center gap-1"><Download size={12} /> Download</a>}
                   {trk && <button onClick={() => voidLabel(dir)} disabled={voiding === dir} className="text-xs text-red-600 hover:underline flex items-center gap-1 disabled:opacity-50">{voiding === dir ? <Loader2 size={12} className="animate-spin" /> : <Ban size={12} />} Void</button>}
-                  <button onClick={() => setLabelDir(dir)} className="text-xs text-amazon-blue hover:underline flex items-center gap-1"><Truck size={12} /> {trk ? 'New label' : 'Create label'}</button>
+                  {dir === 'outbound' && order.outboundPickedUpAt ? (<>
+                    <button onClick={openPickup} disabled={pickupBusy} className="text-xs text-teal-700 hover:underline flex items-center gap-1 disabled:opacity-50"><Pencil size={12} /> Edit date</button>
+                    <button onClick={undoPickup} disabled={pickupBusy} className="text-xs text-red-600 hover:underline flex items-center gap-1 disabled:opacity-50">{pickupBusy ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />} Undo pickup</button>
+                  </>) : (<>
+                    {dir === 'outbound' && !trk && order.status !== 'CANCELLED' && (
+                      <button onClick={openPickup} title="The vendor picked the units up — no outbound label"
+                        className="text-xs text-teal-700 hover:underline flex items-center gap-1"><PackageCheck size={12} /> Picked up by vendor</button>
+                    )}
+                    <button onClick={() => setLabelDir(dir)} className="text-xs text-amazon-blue hover:underline flex items-center gap-1"><Truck size={12} /> {trk ? 'New label' : 'Create label'}</button>
+                  </>)}
                 </div>
               </div>
-              {parcels.length > 0 ? (
+              {dir === 'outbound' && pickupOpen && (
+                <div className="mb-2 flex flex-wrap items-center gap-2 rounded border border-teal-200 bg-teal-50/60 dark:bg-teal-900/20 p-2">
+                  <span className="text-xs text-teal-800 dark:text-teal-200">Picked up by {order.vendor.companyName} on</span>
+                  <input type="date" value={pickupDate} max={todayYmd()} onChange={e => setPickupDate(e.target.value)}
+                    className="h-7 px-1.5 rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-800 text-xs" />
+                  <button onClick={savePickup} disabled={pickupBusy || !pickupDate}
+                    className="inline-flex items-center gap-1 h-7 px-3 rounded bg-teal-600 text-white text-xs font-medium disabled:opacity-50">
+                    {pickupBusy ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />} {order.outboundPickedUpAt ? 'Save date' : 'Mark picked up'}
+                  </button>
+                  <button onClick={() => setPickupOpen(false)} disabled={pickupBusy} className="text-xs text-gray-500 hover:text-gray-700">Cancel</button>
+                  {!order.outboundPickedUpAt && <span className="basis-full text-[11px] text-gray-500">Sends the order out like a shipment: status → SHIPPED OUT, units move to the vendor&apos;s in-repair location and stay locked until received back.</span>}
+                </div>
+              )}
+              {dir === 'outbound' && order.outboundPickedUpAt && parcels.length === 0 ? (
+                <div className="text-xs"><span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium bg-teal-100 text-teal-700"><PackageCheck size={12} /> Picked up by vendor · {fmtPickup(order.outboundPickedUpAt)}</span></div>
+              ) : parcels.length > 0 ? (
                 <div className="space-y-1">
                   {parcels.map((tn, i) => {
                     const s = stByTn.get(tn)

@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -95,6 +96,10 @@ export async function POST(
       }
       resolvedSerials = serials.map(s => ({ serialId: s.serialId!, salesOrderItemId: s.salesOrderItemId }))
     }
+
+    // Serials out at a repair vendor can't be assigned until received back.
+    const repairBlocked = await repairLockGuard(prisma, resolvedSerials.map(s => s.serialId))
+    if (repairBlocked) return repairBlocked
 
     // Actual location/product/grade of each assigned serial — the reservation is
     // shifted to follow the serials regardless of where they were pre-reserved.

@@ -22,6 +22,7 @@ export async function GET() {
     id: o.id, orderNumber: o.orderNumber, status: o.status, notes: o.notes,
     vendorName: o.vendor.companyName, createdAt: o.createdAt,
     outboundTracking: o.outboundTracking, inboundTracking: o.inboundTracking,
+    outboundPickedUpAt: o.outboundPickedUpAt,
     itemCount: o.items.length,
     totalCost: Math.round(o.items.reduce((s, i) => s + (i.repairCost ? Number(i.repairCost) : 0), 0) * 100) / 100,
   }))

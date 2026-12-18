@@ -6,11 +6,12 @@
  *   { valid: true,  serialId, location, productDescription }  — serial is good to use
  *   { valid: false, reason, detail }                          — explains why it's invalid
  *
- * Reasons: NOT_FOUND | WRONG_SKU | WRONG_GRADE | NOT_IN_STOCK | ALREADY_ASSIGNED
+ * Reasons: NOT_FOUND | WRONG_SKU | WRONG_GRADE | NOT_IN_STOCK | ALREADY_ASSIGNED | AT_REPAIR_VENDOR
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { findRepairLocks, repairLockMessage } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -114,6 +115,12 @@ export async function GET(req: NextRequest) {
       reason: 'ALREADY_ASSIGNED',
       detail: `Serial "${sn}" is already assigned to a wholesale order`,
     })
+  }
+
+  // Out at a repair vendor (not yet received back through its repair order)
+  const repairLock = (await findRepairLocks(prisma, [serial.id])).get(serial.id)
+  if (repairLock) {
+    return NextResponse.json({ valid: false, reason: 'AT_REPAIR_VENDOR', detail: repairLockMessage(repairLock) })
   }
 
   // Not in stock

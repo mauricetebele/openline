@@ -14,6 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 import { pushQtyForProducts } from '@/lib/push-qty-for-product'
 
 export const dynamic = 'force-dynamic'
@@ -102,6 +103,16 @@ export async function POST(
           salesOrderItemId: s.salesOrderItemId ?? null,
         }))
       }
+    }
+
+    // Serials out at a repair vendor (body or pre-assigned) can't ship until
+    // they're received back through their repair order.
+    {
+      const shipIds = hasBodySerials && resolvedBodySerials.length > 0
+        ? resolvedBodySerials.map(s => s.serialId)
+        : so.serialAssignments.map(a => a.serialId)
+      const repairBlocked = await repairLockGuard(prisma, shipIds)
+      if (repairBlocked) return repairBlocked
     }
 
     // Load reservations for inventory decrement

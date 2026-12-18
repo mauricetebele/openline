@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { repairLockGuard } from '@/lib/repair-lock'
 import { decrypt } from '@/lib/crypto'
 import { BackMarketClient } from '@/lib/backmarket/client'
 
@@ -163,6 +164,10 @@ export async function POST(
       resolvedSerials.push({ orderItemId: a.orderItemId, serialId: serial.id, serialNumber: sn, alreadyAssigned })
     }
   }
+
+  // Serials out at a repair vendor can't be assigned / shipped until received back.
+  const repairBlocked = await repairLockGuard(prisma, resolvedSerials.map(r => r.serialId))
+  if (repairBlocked) return repairBlocked
 
   // ── Build sale notes with all available context ──────────────────────────
   const label = order.label

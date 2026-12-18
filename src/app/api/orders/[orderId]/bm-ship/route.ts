@@ -26,6 +26,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { findRepairLocksBySerialNumber, repairLockResponse } from '@/lib/repair-lock'
 import { decrypt } from '@/lib/crypto'
 import { BackMarketClient } from '@/lib/backmarket/client'
 
@@ -92,6 +93,8 @@ export async function POST(
 
   // If inline assignments provided, save bmSerials on each OrderItem before proceeding
   if (body.assignments && body.assignments.length > 0) {
+    const inlineLocks = await findRepairLocksBySerialNumber(prisma, body.assignments.flatMap(a => a.serials ?? []))
+    if (inlineLocks.size > 0) return repairLockResponse(inlineLocks)
     await prisma.$transaction(
       body.assignments.map(a =>
         prisma.orderItem.update({
@@ -127,6 +130,13 @@ export async function POST(
     return NextResponse.json({
       error: `Missing serial numbers for: ${names}`,
     }, { status: 400 })
+  }
+
+  // Serials out at a repair vendor can't be shipped until received back. Checked
+  // before any BackMarket API call so nothing is pushed for a blocked unit.
+  {
+    const repairLocks = await findRepairLocksBySerialNumber(prisma, order.items.flatMap(i => i.bmSerials ?? []))
+    if (repairLocks.size > 0) return repairLockResponse(repairLocks)
   }
 
   const bmOrderId = order.amazonOrderId

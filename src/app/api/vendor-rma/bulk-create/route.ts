@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,6 +42,10 @@ export async function POST(req: NextRequest) {
   if (serials.length === 0) {
     return NextResponse.json({ error: 'No matching serials found' }, { status: 400 })
   }
+
+  // Serials out at a repair vendor can't be put on a vendor RMA until received back.
+  const repairBlocked = await repairLockGuard(prisma, serials.map(s => s.id))
+  if (repairBlocked) return repairBlocked
 
   // Check if any serial already exists on another vendor RMA
   const serialNumbers = serials.map(s => s.serialNumber)

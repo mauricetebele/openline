@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { findRepairLocksBySerialNumber, repairLockResponse } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -60,6 +61,13 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       results.push({ serialNumber: sn, status: 'scanned' })
       toUpdate.push(match.id)
     }
+  }
+
+  // Serials out at a repair vendor can't be scanned out until received back.
+  if (toUpdate.length > 0) {
+    const toScanSns = allSerials.filter(s => toUpdate.includes(s.id)).map(s => s.serialNumber)
+    const repairLocks = await findRepairLocksBySerialNumber(prisma, toScanSns)
+    if (repairLocks.size > 0) return repairLockResponse(repairLocks)
   }
 
   // Batch update in a single transaction

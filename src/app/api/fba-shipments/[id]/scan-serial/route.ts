@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { findRepairLocks, repairLockMessage } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -82,12 +83,15 @@ export async function POST(
     },
   })
   const serialMap = new Map(allSerials.map(s => [s.serialNumber.toUpperCase(), s]))
+  // Serials out at a repair vendor can't be scanned into a shipment.
+  const repairLocks = await findRepairLocks(prisma, allSerials.map(s => s.id))
 
   for (const sn of inputSerials) {
     const serial = serialMap.get(sn.toUpperCase())
 
     if (!serial) { errors.push(`"${sn}" not found`); continue }
     if (serial.status !== 'IN_STOCK') { errors.push(`"${sn}" not in stock (${serial.status})`); continue }
+    { const lock = repairLocks.get(serial.id); if (lock) { errors.push(repairLockMessage(lock)); continue } }
     if (serial.fbaShipmentAssignment && serial.fbaShipmentAssignment.fbaShipmentId !== params.id) {
       errors.push(`"${sn}" assigned to another shipment`); continue
     }

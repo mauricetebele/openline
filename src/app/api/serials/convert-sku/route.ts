@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { repairLockGuard } from '@/lib/repair-lock'
 
 // Converting a large selection runs several writes; give the function room so it
 // doesn't get killed mid-transaction and return an empty (non-JSON) 500 body.
@@ -48,6 +49,10 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     )
   }
+
+  // Serials out at a repair vendor can't be converted until received back.
+  const repairBlocked = await repairLockGuard(prisma, serials.map(s => s.id))
+  if (repairBlocked) return repairBlocked
 
   // Skip serials already on the target product
   const toConvert = serials.filter(s => s.productId !== toProductId)

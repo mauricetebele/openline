@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { findRepairLocksBySerialNumber, repairLockResponse } from '@/lib/repair-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,6 +32,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       const dupes = existingVrmaSerials.map(s => `${s.serialNumber} (${s.rmaItem.rma.rmaNumber})`)
       return NextResponse.json({ error: `Serial(s) already on a Vendor RMA: ${dupes.join(', ')}` }, { status: 409 })
     }
+
+    // Serials out at a repair vendor can't be put on a vendor RMA until received back.
+    const repairLocks = await findRepairLocksBySerialNumber(prisma, trimmedSerials)
+    if (repairLocks.size > 0) return repairLockResponse(repairLocks)
   } else {
     if (!quantity || quantity < 1) {
       return NextResponse.json({ error: 'Quantity must be at least 1' }, { status: 400 })
