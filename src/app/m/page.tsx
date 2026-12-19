@@ -19,13 +19,13 @@ export const metadata: Metadata = {
 
 type Tile = { href: string; label: string; icon: ElementType; tint: string; notEmployee?: boolean }
 
-// Quick links. Fulfillment opens the phone-first /m/fulfillment; the rest open the
+// Quick links. Tiles with an /m/* href open phone-first pages; the rest open the
 // regular (desktop) pages. Reports pages are hidden from EMPLOYEE, mirroring the
 // desktop nav's `notEmployee` rule (middleware would bounce them anyway).
 const TILES: Tile[] = [
   { href: '/m/scan',            label: 'SCAN',                   icon: ScanLine,      tint: 'bg-cyan-100 text-cyan-700' },
   { href: '/m/fulfillment',     label: 'Fulfillment',            icon: Package,       tint: 'bg-amazon-blue/10 text-amazon-blue' },
-  { href: '/shipping-manifest', label: 'Live Shipping Manifest', icon: ClipboardList, tint: 'bg-violet-100 text-violet-600', notEmployee: true },
+  { href: '/m/shipping-manifest', label: 'Live Shipping Manifest', icon: ClipboardList, tint: 'bg-violet-100 text-violet-600', notEmployee: true },
   { href: '/m/inventory',       label: 'View Stock',             icon: LayoutGrid,    tint: 'bg-emerald-100 text-emerald-600' },
   { href: '/m/marketplace-skus', label: 'Marketplace SKUs',       icon: Tags,          tint: 'bg-amber-100 text-amber-600' },
   { href: '/profitability',     label: 'Profitability',          icon: TrendingUp,    tint: 'bg-rose-100 text-rose-600', notEmployee: true },

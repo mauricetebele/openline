@@ -1,60 +1,12 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Loader2, Search, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
-
-interface ManifestRow {
-  id: string
-  source: 'marketplace' | 'wholesale' | 'vendorRMA' | 'fba' | 'repair' | 'accessorial'
-  olmNumber: number | null
-  amazonOrderId: string | null
-  orderRef: string | null
-  customerName: string | null
-  carrier: string | null
-  carrierNorm: string | null
-  serviceCode: string | null
-  orderSource: string | null
-  shipDate: string | null
-  trackingNumber: string | null
-}
-
-interface TrackingInfo {
-  status: string
-  deliveredAt: string | null
-  estimatedDelivery: string | null
-}
-
-type TrackingResult = TrackingInfo | { error: string }
-
-const PAGE_SIZES = [25, 50, 100] as const
-
-function formatDate(iso: string | null) {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  })
-}
-
-// "No scans out" — the carrier has a label on file but hasn't physically
-// scanned/taken possession of the package yet (still pre-transit).
-const NOT_SCANNED_RE = /label created|shipment ready|pre-?shipment|order processed|ready for ups|shipment information|information sent|billing information|awaiting|pending|not yet|no status|manifest/i
-
-/**
- * True when a package has received no carrier scans yet: a pre-transit status
- * (Label Created, Shipment info sent to FedEx, …) OR a tracking error / no data.
- * Rows still loading (undefined info) are NOT counted to avoid flicker.
- */
-function isNotScanned(info: TrackingResult | undefined): boolean {
-  if (!info) return false
-  if ('error' in info) return true
-  return NOT_SCANNED_RE.test(info.status)
-}
+import {
+  PAGE_SIZES, formatDate, trackingTone, useShippingManifest,
+  type ChannelFilter, type TrackingResult,
+} from '@/components/useShippingManifest'
 
 function statusBadge(info: TrackingResult | undefined, loading: boolean) {
   if (loading) {
@@ -74,15 +26,15 @@ function statusBadge(info: TrackingResult | undefined, loading: boolean) {
     )
   }
 
-  const s = info.status.toLowerCase()
-  if (s.includes('delivered')) {
+  const tone = trackingTone(info)
+  if (tone === 'delivered') {
     return (
       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-green-100 text-green-700 border border-green-200">
         {info.status}
       </span>
     )
   }
-  if (s.includes('out for delivery')) {
+  if (tone === 'outForDelivery') {
     return (
       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-700 border border-blue-200">
         {info.status}
@@ -90,7 +42,7 @@ function statusBadge(info: TrackingResult | undefined, loading: boolean) {
     )
   }
   // Not-scanned (pre-transit) — split out into its own attention badge.
-  if (NOT_SCANNED_RE.test(s)) {
+  if (tone === 'notScanned') {
     return (
       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300"
         title="No carrier scans yet — label created but not picked up">
@@ -98,14 +50,14 @@ function statusBadge(info: TrackingResult | undefined, loading: boolean) {
       </span>
     )
   }
-  if (s.includes('in transit') || s.includes('on the way') || s.includes('picked up')) {
+  if (tone === 'inTransit') {
     return (
       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 border border-gray-200">
         {info.status}
       </span>
     )
   }
-  if (s.includes('cancel')) {
+  if (tone === 'cancelled') {
     return (
       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-100 text-red-700 border border-red-200">
         {info.status}
@@ -119,163 +71,17 @@ function statusBadge(info: TrackingResult | undefined, loading: boolean) {
   )
 }
 
-// The manifest filters by Eastern (warehouse) calendar day, NOT UTC — otherwise
-// an afternoon EST shipment lands on the next UTC day and "Today" misses it.
-function easternToday(): string {
-  // en-CA formats as YYYY-MM-DD.
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date())
-}
-function ymdMinusDays(ymd: string, days: number): string {
-  // Noon UTC keeps whole-day stepping safe across DST; we only use the date part.
-  const d = new Date(ymd + 'T12:00:00Z')
-  d.setUTCDate(d.getUTCDate() - days)
-  return d.toISOString().slice(0, 10)
-}
-
 export default function ShippingManifest() {
-  const today = easternToday()
-
-  const [startDate, setStartDate] = useState(today)
-  const [endDate, setEndDate] = useState(today)
-  const [rows, setRows] = useState<ManifestRow[]>([])
-  const [loading, setLoading] = useState(false)
-  const [trackingMap, setTrackingMap] = useState<Record<string, TrackingResult>>({})
-  const [trackingLoading, setTrackingLoading] = useState<Set<string>>(new Set())
-  // Mirror of trackingMap read inside the tracking effect without making it a
-  // dependency (which would retrigger the pull every time a result comes back).
-  const trackingMapRef = useRef(trackingMap)
-  trackingMapRef.current = trackingMap
-
-  // Filters
-  const [channelFilter, setChannelFilter] = useState<'all' | 'marketplace' | 'wholesale' | 'vendorRMA' | 'fba' | 'repair' | 'accessorial'>('all')
-  const [carrierFilter, setCarrierFilter] = useState('')
-  const [marketplaceFilter, setMarketplaceFilter] = useState('')
-  const [notScannedOnly, setNotScannedOnly] = useState(false)
-  const [search, setSearch] = useState('')
-
-  const q = search.trim().toLowerCase()
-  const filtered = rows.filter((r) => {
-    if (channelFilter !== 'all' && r.source !== channelFilter) return false
-    if (carrierFilter && (r.carrierNorm || '') !== carrierFilter) return false
-    if (marketplaceFilter) {
-      if (r.source === 'wholesale') return marketplaceFilter === 'wholesale'
-      if ((r.orderSource || 'amazon') !== marketplaceFilter) return false
-    }
-    if (notScannedOnly && !isNotScanned(r.trackingNumber ? trackingMap[r.trackingNumber] : undefined)) return false
-    if (q) {
-      const hay = [r.orderRef, r.customerName, r.trackingNumber, r.carrier, r.amazonOrderId, r.olmNumber]
-        .filter(Boolean).join(' ').toLowerCase()
-      if (!hay.includes(q)) return false
-    }
-    return true
-  })
-
-  // Trackable (UPS/FedEx) numbers for the CURRENTLY-FILTERED shipments — the only
-  // ones we pull live tracking for. Excludes the notScannedOnly filter (it depends
-  // on tracking results) and pagination, so narrowing channel/carrier/marketplace/
-  // search shrinks the pull. Memoized so results arriving don't retrigger it.
-  const trackTargets = useMemo(() => {
-    const nums = rows.filter((r) => {
-      if (channelFilter !== 'all' && r.source !== channelFilter) return false
-      if (carrierFilter && (r.carrierNorm || '') !== carrierFilter) return false
-      if (marketplaceFilter) {
-        if (r.source === 'wholesale') return marketplaceFilter === 'wholesale'
-        if ((r.orderSource || 'amazon') !== marketplaceFilter) return false
-      }
-      if (q) {
-        const hay = [r.orderRef, r.customerName, r.trackingNumber, r.carrier, r.amazonOrderId, r.olmNumber]
-          .filter(Boolean).join(' ').toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-      return true
-    })
-      .map((r) => r.trackingNumber)
-      .filter((tn): tn is string => {
-        if (!tn) return false
-        const c = detectCarrier(tn)
-        return c === 'UPS' || c === 'FEDEX'
-      })
-    return Array.from(new Set(nums))
-  }, [rows, channelFilter, carrierFilter, marketplaceFilter, q])
-
-  // Pagination
-  const [page, setPage] = useState(0)
-  const [pageSize, setPageSize] = useState<number>(25)
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const paged = filtered.slice(page * pageSize, (page + 1) * pageSize)
-
-  const fetchOrders = useCallback(async () => {
-    setLoading(true)
-    setTrackingMap({})
-    setPage(0)
-    try {
-      const res = await fetch(`/api/shipping-manifest?startDate=${startDate}&endDate=${endDate}`)
-      if (!res.ok) throw new Error('Failed to fetch')
-      const data: ManifestRow[] = await res.json()
-      setRows(data)
-    } catch {
-      setRows([])
-    } finally {
-      setLoading(false)
-    }
-  }, [startDate, endDate])
-
-  // Fetch on mount (today's orders)
-  useEffect(() => { fetchOrders() }, [fetchOrders])
-
-  // Batch-fetch UPS + FedEx tracking for ONLY the currently-filtered shipments,
-  // and only for numbers not already fetched — so narrowing the filter (or a
-  // narrow date range) keeps the pull small instead of hitting every shipment.
-  useEffect(() => {
-    if (trackTargets.length === 0) return
-    const cached = trackingMapRef.current
-    const toFetch = trackTargets.filter((tn) => !(tn in cached))
-    if (toFetch.length === 0) return
-
-    const batches: string[][] = []
-    for (let i = 0; i < toFetch.length; i += 20) {
-      batches.push(toFetch.slice(i, i + 20))
-    }
-
-    setTrackingLoading((prev) => {
-      const next = new Set(prev)
-      toFetch.forEach((tn) => next.add(tn))
-      return next
-    })
-
-    let cancelled = false
-    ;(async () => {
-      for (const batch of batches) {
-        if (cancelled) return
-        try {
-          const res = await fetch('/api/ups/batch-track', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ trackingNumbers: batch }),
-          })
-          if (res.ok) {
-            const data: { results: Record<string, TrackingResult> } = await res.json()
-            if (!cancelled) setTrackingMap((prev) => ({ ...prev, ...data.results }))
-          }
-        } catch { /* ignore */ }
-        setTrackingLoading((prev) => {
-          const next = new Set(prev)
-          batch.forEach((tn) => next.delete(tn))
-          return next
-        })
-      }
-    })()
-
-    return () => { cancelled = true }
-  }, [trackTargets])
-
-  function setQuickRange(daysBack: number) {
-    setStartDate(ymdMinusDays(today, daysBack))
-    setEndDate(today)
-  }
+  // All state, filtering, pagination and the live UPS/FedEx tracking pull live in
+  // the shared hook (also used by the phone page /m/shipping-manifest).
+  const {
+    today, startDate, setStartDate, endDate, setEndDate,
+    rows, loading, fetchOrders, trackingMap, trackingLoading,
+    channelFilter, setChannelFilter, carrierFilter, setCarrierFilter,
+    marketplaceFilter, setMarketplaceFilter, notScannedOnly, setNotScannedOnly,
+    search, setSearch, filtered, page, setPage, pageSize, setPageSize, totalPages, paged,
+    setQuickRange, isQuickActive,
+  } = useShippingManifest()
 
   const quickFilters = [
     { label: 'Today', days: 0 },
@@ -283,10 +89,6 @@ export default function ShippingManifest() {
     { label: 'Last 3 Days', days: 3 },
     { label: 'Last 7 Days', days: 7 },
   ]
-
-  function isQuickActive(days: number) {
-    return startDate === ymdMinusDays(today, days) && endDate === today
-  }
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -353,7 +155,7 @@ export default function ShippingManifest() {
         {/* Channel filter */}
         <select
           value={channelFilter}
-          onChange={(e) => { setChannelFilter(e.target.value as 'all' | 'marketplace' | 'wholesale' | 'vendorRMA' | 'fba' | 'repair' | 'accessorial'); setPage(0) }}
+          onChange={(e) => { setChannelFilter(e.target.value as ChannelFilter); setPage(0) }}
           className="px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 bg-white font-medium text-gray-600 focus:outline-none focus:ring-2 focus:ring-amazon-blue dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
         >
           <option value="all">All Channels</option>

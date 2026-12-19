@@ -114,7 +114,7 @@ export function middleware(req: NextRequest) {
   if (role === 'EMPLOYEE') {
     const REPORTS = [
       '/profitability', '/backmarket-financials', '/sales-stats', '/m/sales-stats', '/return-rates', '/fba-sales-report',
-      '/shipping-manifest', '/transactions', '/amazon-refunds', '/fedex-bill-audit', '/orphan-labels',
+      '/shipping-manifest', '/m/shipping-manifest', '/transactions', '/amazon-refunds', '/fedex-bill-audit', '/orphan-labels',
       '/label-print-history',
       '/api/profitability', '/api/backmarket-financials', '/api/sales-stats', '/api/return-rates',
       '/api/fba-sales-report', '/api/shipping-manifest', '/api/transactions', '/api/amazon-refunds',
