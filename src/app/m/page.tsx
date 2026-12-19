@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { cookies } from 'next/headers'
-import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight } from 'lucide-react'
+import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine } from 'lucide-react'
 import type { ElementType } from 'react'
 
 export const dynamic = 'force-dynamic'
@@ -23,6 +23,7 @@ type Tile = { href: string; label: string; icon: ElementType; tint: string; notE
 // regular (desktop) pages. Reports pages are hidden from EMPLOYEE, mirroring the
 // desktop nav's `notEmployee` rule (middleware would bounce them anyway).
 const TILES: Tile[] = [
+  { href: '/m/scan',            label: 'SCAN',                   icon: ScanLine,      tint: 'bg-cyan-100 text-cyan-700' },
   { href: '/m/fulfillment',     label: 'Fulfillment',            icon: Package,       tint: 'bg-amazon-blue/10 text-amazon-blue' },
   { href: '/shipping-manifest', label: 'Live Shipping Manifest', icon: ClipboardList, tint: 'bg-violet-100 text-violet-600', notEmployee: true },
   { href: '/inventory',         label: 'View Stock',             icon: LayoutGrid,    tint: 'bg-emerald-100 text-emerald-600' },
