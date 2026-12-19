@@ -48,7 +48,18 @@ export type SalesStatsResult = {
   rows: SalesStatsRow[]
 }
 
-const ORDER_PAGE = 200
+export type SalesStatsProgressPhase = 'lookups' | 'counting' | 'orders' | 'finishing'
+
+export type SalesStatsProgress = {
+  phase: SalesStatsProgressPhase
+  processed: number
+  total: number | null
+  label: string
+}
+
+export type SalesStatsProgressFn = (progress: SalesStatsProgress) => void
+
+const ORDER_PAGE = 1000
 const SERIAL_PAGE = 500
 
 const serialCostSelect = {
@@ -79,6 +90,241 @@ type SerialCost = {
   } | null
 }
 
+type LoadedMpItem = {
+  id: string
+  sellerSku: string | null
+  asin: string | null
+  title: string | null
+  quantityOrdered: number
+  itemPrice: unknown
+  shippingPrice: unknown
+  bmSerials: string[] | null
+}
+
+type LoadedMpOrder = {
+  id: string
+  orderSource: string
+  isReplacement: boolean | null
+  marketplaceCommission: unknown
+  manualShipCost: unknown
+  label: { shipmentCost: unknown } | null
+  items: LoadedMpItem[]
+  serialAssignments: { orderItemId: string; inventorySerial: SerialCost }[]
+}
+
+type LoadedWsItem = {
+  id: string
+  sku: string | null
+  title: string | null
+  quantity: unknown
+  total: unknown
+  productId: string | null
+}
+
+type LoadedWsOrder = {
+  id: string
+  total: unknown
+  shippingCost: unknown
+  items: LoadedWsItem[]
+  serialAssignments: { salesOrderItemId: string | null; inventorySerial: SerialCost }[]
+}
+
+function serialCostFromRow(row: {
+  productId: string
+  gradeId: string | null
+  unitCost: unknown
+  polUnitCost: unknown
+  costCodeAmount: unknown
+}): SerialCost {
+  return {
+    productId: row.productId,
+    gradeId: row.gradeId,
+    unitCost: row.unitCost,
+    receiptLine: row.polUnitCost == null ? null : {
+      purchaseOrderLine: {
+        unitCost: row.polUnitCost,
+        costCode: row.costCodeAmount == null ? null : { amount: row.costCodeAmount },
+      },
+    },
+  }
+}
+
+async function loadMarketplaceOrderPage(opts: {
+  dateFrom: Date
+  dateTo: Date
+  channel: string
+  includeFba: boolean
+  cursor?: string
+}): Promise<LoadedMpOrder[]> {
+  const channelFilter = opts.channel === 'amazon' || opts.channel === 'backmarket'
+    ? Prisma.sql`AND o."orderSource" = ${opts.channel}`
+    : Prisma.empty
+  const fbaFilter = opts.includeFba
+    ? Prisma.empty
+    : Prisma.sql`AND o."fulfillmentChannel" <> 'AFN'`
+  const cursorFilter = opts.cursor
+    ? Prisma.sql`AND o.id > ${opts.cursor}`
+    : Prisma.empty
+
+  const orders = await prisma.$queryRaw<Array<{
+    id: string
+    orderSource: string
+    isReplacement: boolean | null
+    marketplaceCommission: unknown
+    manualShipCost: unknown
+    shipmentCost: unknown
+  }>>(Prisma.sql`
+    SELECT o.id, o."orderSource", o."isReplacement", o."marketplaceCommission",
+           o."manualShipCost", l."shipmentCost"
+    FROM orders o
+    LEFT JOIN order_labels l ON l."orderId" = o.id
+    WHERE o."workflowStatus" = 'SHIPPED'
+      AND (
+        (o."shippedAt" >= ${opts.dateFrom} AND o."shippedAt" <= ${opts.dateTo})
+        OR (o."shippedAt" IS NULL AND o."purchaseDate" >= ${opts.dateFrom} AND o."purchaseDate" <= ${opts.dateTo})
+      )
+      ${channelFilter}
+      ${fbaFilter}
+      ${cursorFilter}
+    ORDER BY o.id ASC
+    LIMIT ${ORDER_PAGE}
+  `)
+  if (orders.length === 0) return []
+
+  const ids = orders.map((o) => o.id)
+  const [items, serials] = await Promise.all([
+    prisma.$queryRaw<Array<LoadedMpItem & { orderId: string }>>(Prisma.sql`
+      SELECT id, "orderId", "sellerSku", asin, title, "quantityOrdered",
+             "itemPrice", "shippingPrice", "bmSerials"
+      FROM order_items
+      WHERE "orderId" IN (${Prisma.join(ids)})
+    `),
+    prisma.$queryRaw<Array<{
+      orderId: string
+      orderItemId: string
+      productId: string
+      gradeId: string | null
+      unitCost: unknown
+      polUnitCost: unknown
+      costCodeAmount: unknown
+    }>>(Prisma.sql`
+      SELECT sa."orderId", sa."orderItemId", s."productId", s."gradeId", s."unitCost",
+             pol."unitCost" AS "polUnitCost", cc.amount AS "costCodeAmount"
+      FROM order_serial_assignments sa
+      JOIN inventory_serials s ON s.id = sa."inventorySerialId"
+      LEFT JOIN po_receipt_lines rl ON rl.id = s."receiptLineId"
+      LEFT JOIN purchase_order_lines pol ON pol.id = rl."purchaseOrderLineId"
+      LEFT JOIN cost_codes cc ON cc.id = pol."costCodeId"
+      WHERE sa."orderId" IN (${Prisma.join(ids)})
+    `),
+  ])
+
+  const itemsByOrder = new Map<string, LoadedMpItem[]>()
+  for (const item of items) {
+    const list = itemsByOrder.get(item.orderId) ?? []
+    list.push(item)
+    itemsByOrder.set(item.orderId, list)
+  }
+  const serialsByOrder = new Map<string, LoadedMpOrder['serialAssignments']>()
+  for (const row of serials) {
+    const list = serialsByOrder.get(row.orderId) ?? []
+    list.push({ orderItemId: row.orderItemId, inventorySerial: serialCostFromRow(row) })
+    serialsByOrder.set(row.orderId, list)
+  }
+
+  return orders.map((o) => ({
+    id: o.id,
+    orderSource: o.orderSource,
+    isReplacement: o.isReplacement,
+    marketplaceCommission: o.marketplaceCommission,
+    manualShipCost: o.manualShipCost,
+    label: o.shipmentCost == null ? null : { shipmentCost: o.shipmentCost },
+    items: itemsByOrder.get(o.id) ?? [],
+    serialAssignments: serialsByOrder.get(o.id) ?? [],
+  }))
+}
+
+async function loadWholesaleOrderPage(opts: {
+  dateFrom: Date
+  dateTo: Date
+  customerId: string
+  cursor?: string
+}): Promise<LoadedWsOrder[]> {
+  const customerFilter = opts.customerId
+    ? Prisma.sql`AND o."customerId" = ${opts.customerId}`
+    : Prisma.empty
+  const cursorFilter = opts.cursor
+    ? Prisma.sql`AND o.id > ${opts.cursor}`
+    : Prisma.empty
+
+  const orders = await prisma.$queryRaw<Array<{
+    id: string
+    total: unknown
+    shippingCost: unknown
+  }>>(Prisma.sql`
+    SELECT o.id, o.total, o."shippingCost"
+    FROM sales_orders o
+    WHERE o."fulfillmentStatus" = 'SHIPPED'
+      AND (
+        (o."shippedAt" >= ${opts.dateFrom} AND o."shippedAt" <= ${opts.dateTo})
+        OR (o."shippedAt" IS NULL AND o."orderDate" >= ${opts.dateFrom} AND o."orderDate" <= ${opts.dateTo})
+      )
+      ${customerFilter}
+      ${cursorFilter}
+    ORDER BY o.id ASC
+    LIMIT ${ORDER_PAGE}
+  `)
+  if (orders.length === 0) return []
+
+  const ids = orders.map((o) => o.id)
+  const [items, serials] = await Promise.all([
+    prisma.$queryRaw<Array<LoadedWsItem & { orderId: string }>>(Prisma.sql`
+      SELECT id, "orderId", sku, title, quantity, total, "productId"
+      FROM sales_order_items
+      WHERE "orderId" IN (${Prisma.join(ids)})
+    `),
+    prisma.$queryRaw<Array<{
+      salesOrderId: string
+      salesOrderItemId: string | null
+      productId: string
+      gradeId: string | null
+      unitCost: unknown
+      polUnitCost: unknown
+      costCodeAmount: unknown
+    }>>(Prisma.sql`
+      SELECT sa."salesOrderId", sa."salesOrderItemId", s."productId", s."gradeId", s."unitCost",
+             pol."unitCost" AS "polUnitCost", cc.amount AS "costCodeAmount"
+      FROM sales_order_serial_assignments sa
+      JOIN inventory_serials s ON s.id = sa."serialId"
+      LEFT JOIN po_receipt_lines rl ON rl.id = s."receiptLineId"
+      LEFT JOIN purchase_order_lines pol ON pol.id = rl."purchaseOrderLineId"
+      LEFT JOIN cost_codes cc ON cc.id = pol."costCodeId"
+      WHERE sa."salesOrderId" IN (${Prisma.join(ids)})
+    `),
+  ])
+
+  const itemsByOrder = new Map<string, LoadedWsItem[]>()
+  for (const item of items) {
+    const list = itemsByOrder.get(item.orderId) ?? []
+    list.push(item)
+    itemsByOrder.set(item.orderId, list)
+  }
+  const serialsByOrder = new Map<string, LoadedWsOrder['serialAssignments']>()
+  for (const row of serials) {
+    const list = serialsByOrder.get(row.salesOrderId) ?? []
+    list.push({ salesOrderItemId: row.salesOrderItemId, inventorySerial: serialCostFromRow(row) })
+    serialsByOrder.set(row.salesOrderId, list)
+  }
+
+  return orders.map((o) => ({
+    id: o.id,
+    total: o.total,
+    shippingCost: o.shippingCost,
+    items: itemsByOrder.get(o.id) ?? [],
+    serialAssignments: serialsByOrder.get(o.id) ?? [],
+  }))
+}
+
 type SkuBucket = {
   sku: string
   title: string
@@ -91,7 +337,10 @@ type SkuBucket = {
   costCodes: number
 }
 
-export async function computeSalesStats(query: SalesStatsQuery): Promise<SalesStatsResult> {
+export async function computeSalesStats(
+  query: SalesStatsQuery,
+  onProgress?: SalesStatsProgressFn,
+): Promise<SalesStatsResult> {
   const startDate = query.startDate
   const endDate = query.endDate
   const channel = query.channel || 'all'
@@ -101,6 +350,9 @@ export async function computeSalesStats(query: SalesStatsQuery): Promise<SalesSt
 
   const dateFrom = new Date(startDate + 'T00:00:00Z')
   const dateTo = new Date(endDate + 'T23:59:59.999Z')
+
+  const report = (progress: SalesStatsProgress) => { onProgress?.(progress) }
+  report({ phase: 'lookups', processed: 0, total: null, label: 'Loading cost lookups…' })
 
   const [cogsRows, costCodeRows, allProducts, mskuRows] = await Promise.all([
     prisma.$queryRaw<
@@ -188,51 +440,46 @@ export async function computeSalesStats(query: SalesStatsQuery): Promise<SalesSt
   }
 
   const wantMarketplace = channel === 'all' || channel === 'amazon' || channel === 'backmarket'
-  if (wantMarketplace) {
-    const marketplaceWhere: Prisma.OrderWhereInput = {
-      workflowStatus: 'SHIPPED',
-      ...(!includeFba ? { fulfillmentChannel: { not: 'AFN' } } : {}),
-      OR: [
-        { shippedAt: { gte: dateFrom, lte: dateTo } },
-        { shippedAt: null, purchaseDate: { gte: dateFrom, lte: dateTo } },
-      ],
-    }
-    if (channel === 'amazon') marketplaceWhere.orderSource = 'amazon'
-    if (channel === 'backmarket') marketplaceWhere.orderSource = 'backmarket'
+  const marketplaceWhere: Prisma.OrderWhereInput = {
+    workflowStatus: 'SHIPPED',
+    ...(!includeFba ? { fulfillmentChannel: { not: 'AFN' } } : {}),
+    OR: [
+      { shippedAt: { gte: dateFrom, lte: dateTo } },
+      { shippedAt: null, purchaseDate: { gte: dateFrom, lte: dateTo } },
+    ],
+  }
+  if (channel === 'amazon') marketplaceWhere.orderSource = 'amazon'
+  if (channel === 'backmarket') marketplaceWhere.orderSource = 'backmarket'
 
+  const wantWholesale = channel === 'all' || channel === 'wholesale'
+  const wholesaleWhere: Prisma.SalesOrderWhereInput = {
+    fulfillmentStatus: 'SHIPPED',
+    OR: [
+      { shippedAt: { gte: dateFrom, lte: dateTo } },
+      { shippedAt: null, orderDate: { gte: dateFrom, lte: dateTo } },
+    ],
+  }
+  if (customerId) wholesaleWhere.customerId = customerId
+
+  report({ phase: 'counting', processed: 0, total: null, label: 'Counting orders in this date range…' })
+  const [marketplaceTotal, wholesaleTotal] = await Promise.all([
+    wantMarketplace ? prisma.order.count({ where: marketplaceWhere }) : Promise.resolve(0),
+    wantWholesale ? prisma.salesOrder.count({ where: wholesaleWhere }) : Promise.resolve(0),
+  ])
+  const ordersTotal = marketplaceTotal + wholesaleTotal
+  let processed = 0
+  report({
+    phase: 'orders',
+    processed,
+    total: ordersTotal,
+    label: ordersTotal === 0 ? 'No matching orders' : `Processed 0 of ${ordersTotal.toLocaleString()} orders`,
+  })
+
+  if (wantMarketplace) {
     let cursor: string | undefined
     for (;;) {
-      const marketplaceOrders = await prisma.order.findMany({
-        where: marketplaceWhere,
-        take: ORDER_PAGE,
-        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-        orderBy: { id: 'asc' },
-        select: {
-          id: true,
-          orderSource: true,
-          isReplacement: true,
-          marketplaceCommission: true,
-          manualShipCost: true,
-          label: { select: { shipmentCost: true } },
-          items: {
-            select: {
-              id: true,
-              sellerSku: true,
-              asin: true,
-              title: true,
-              quantityOrdered: true,
-              itemPrice: true,
-              shippingPrice: true,
-              bmSerials: true,
-            },
-          },
-          serialAssignments: {
-            select: {
-              orderItemId: true,
-              inventorySerial: { select: serialCostSelect },
-            },
-          },
-        },
+      const marketplaceOrders = await loadMarketplaceOrderPage({
+        dateFrom, dateTo, channel, includeFba, cursor,
       })
       if (marketplaceOrders.length === 0) break
       cursor = marketplaceOrders[marketplaceOrders.length - 1].id
@@ -339,49 +586,23 @@ export async function computeSalesStats(query: SalesStatsQuery): Promise<SalesSt
         }
       }
 
+      processed += marketplaceOrders.length
+      report({
+        phase: 'orders',
+        processed,
+        total: ordersTotal,
+        label: `Processed ${processed.toLocaleString()} of ${ordersTotal.toLocaleString()} orders`,
+      })
+
       if (marketplaceOrders.length < ORDER_PAGE) break
     }
   }
 
-  const wantWholesale = channel === 'all' || channel === 'wholesale'
   if (wantWholesale) {
-    const wholesaleWhere: Prisma.SalesOrderWhereInput = {
-      fulfillmentStatus: 'SHIPPED',
-      OR: [
-        { shippedAt: { gte: dateFrom, lte: dateTo } },
-        { shippedAt: null, orderDate: { gte: dateFrom, lte: dateTo } },
-      ],
-    }
-    if (customerId) wholesaleWhere.customerId = customerId
-
     let cursor: string | undefined
     for (;;) {
-      const wholesaleOrders = await prisma.salesOrder.findMany({
-        where: wholesaleWhere,
-        take: ORDER_PAGE,
-        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-        orderBy: { id: 'asc' },
-        select: {
-          id: true,
-          total: true,
-          shippingCost: true,
-          items: {
-            select: {
-              id: true,
-              sku: true,
-              title: true,
-              quantity: true,
-              total: true,
-              productId: true,
-            },
-          },
-          serialAssignments: {
-            select: {
-              salesOrderItemId: true,
-              inventorySerial: { select: serialCostSelect },
-            },
-          },
-        },
+      const wholesaleOrders = await loadWholesaleOrderPage({
+        dateFrom, dateTo, customerId, cursor,
       })
       if (wholesaleOrders.length === 0) break
       cursor = wholesaleOrders[wholesaleOrders.length - 1].id
@@ -441,9 +662,24 @@ export async function computeSalesStats(query: SalesStatsQuery): Promise<SalesSt
         }
       }
 
+      processed += wholesaleOrders.length
+      report({
+        phase: 'orders',
+        processed,
+        total: ordersTotal,
+        label: `Processed ${processed.toLocaleString()} of ${ordersTotal.toLocaleString()} orders`,
+      })
+
       if (wholesaleOrders.length < ORDER_PAGE) break
     }
   }
+
+  report({
+    phase: 'finishing',
+    processed: ordersTotal,
+    total: ordersTotal,
+    label: 'Building SKU totals…',
+  })
 
   let rows: SalesStatsRow[] = Array.from(skuBuckets.values()).map((b) => {
     const profit = b.revenue - b.cogs - b.commission - b.shipping - b.costCodes

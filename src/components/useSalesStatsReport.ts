@@ -63,6 +63,34 @@ export function salesStatsToday() {
   return new Date().toISOString().slice(0, 10)
 }
 
+export type SalesStatsLoadProgress = {
+  phase: 'lookups' | 'counting' | 'orders' | 'finishing'
+  processed: number
+  total: number | null
+  label: string
+}
+
+export function salesStatsProgressPercent(progress: SalesStatsLoadProgress | null): number | null {
+  if (!progress || progress.total == null) return null
+  if (progress.total <= 0) return progress.phase === 'finishing' ? 100 : 0
+  return Math.min(100, Math.round((progress.processed / progress.total) * 100))
+}
+
+/** Remaining time from orders processed so far. Null until at least one order is done. */
+export function salesStatsEtaMs(progress: SalesStatsLoadProgress | null, elapsedMs: number): number | null {
+  if (!progress || progress.total == null || progress.processed <= 0 || elapsedMs <= 0) return null
+  if (progress.processed >= progress.total) return 0
+  return Math.round(elapsedMs * (progress.total - progress.processed) / progress.processed)
+}
+
+export function formatSalesStatsEta(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000))
+  if (seconds < 60) return `About ${seconds}s remaining`
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  return rest ? `About ${minutes}m ${rest}s remaining` : `About ${minutes}m remaining`
+}
+
 export function useSalesStatsReport() {
   const today = salesStatsToday()
   const [startDate, setStartDate] = useState(today)
@@ -75,6 +103,8 @@ export function useSalesStatsReport() {
   const [rows, setRows] = useState<StatsRow[]>([])
   const [summary, setSummary] = useState<Summary>(EMPTY_SUMMARY)
   const [loading, setLoading] = useState(false)
+  const [progress, setProgress] = useState<SalesStatsLoadProgress | null>(null)
+  const [loadStartedAt, setLoadStartedAt] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('revenue')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
@@ -137,23 +167,74 @@ export function useSalesStatsReport() {
     abortRef.current = ac
     setLoading(true)
     setError('')
+    setLoadStartedAt(Date.now())
+    setProgress({ phase: 'lookups', processed: 0, total: null, label: 'Loading cost lookups…' })
     try {
-      const res = await fetch(`/api/sales-stats?${queryParams()}`, { signal: ac.signal })
+      const params = queryParams()
+      params.set('stream', '1')
+      const res = await fetch(`/api/sales-stats?${params}`, { signal: ac.signal })
       if (!res.ok) {
         const body = await res.json().catch(() => null) as { error?: string } | null
         throw new Error(body?.error || `Failed to load sales statistics (${res.status})`)
       }
-      const data = await res.json()
+      if (!res.body) throw new Error('Failed to load sales statistics')
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      let result: { rows?: StatsRow[]; summary?: Summary } | null = null
+
+      const handleLine = (line: string) => {
+        if (!line.trim()) return
+        const msg = JSON.parse(line) as {
+          type?: string
+          error?: string
+          rows?: StatsRow[]
+          summary?: Summary
+          phase?: SalesStatsLoadProgress['phase']
+          processed?: number
+          total?: number | null
+          label?: string
+        }
+        if (msg.type === 'progress') {
+          setProgress({
+            phase: msg.phase ?? 'orders',
+            processed: msg.processed ?? 0,
+            total: msg.total ?? null,
+            label: msg.label ?? 'Loading sales statistics…',
+          })
+        } else if (msg.type === 'result') {
+          result = { rows: msg.rows, summary: msg.summary }
+        } else if (msg.type === 'error') {
+          throw new Error(msg.error || 'Failed to load sales statistics')
+        }
+      }
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        const lines = buf.split('\n')
+        buf = lines.pop() ?? ''
+        for (const line of lines) handleLine(line)
+      }
+      if (buf.trim()) handleLine(buf)
       if (ac.signal.aborted) return
-      setRows(data.rows ?? [])
-      setSummary(data.summary ?? EMPTY_SUMMARY)
+      const loaded = result as { rows?: StatsRow[]; summary?: Summary } | null
+      if (!loaded) throw new Error('Failed to load sales statistics')
+      setRows(loaded.rows ?? [])
+      setSummary(loaded.summary ?? EMPTY_SUMMARY)
     } catch (err) {
       if (ac.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
       setRows([])
       setSummary(EMPTY_SUMMARY)
       setError(err instanceof Error ? err.message : 'Failed to load sales statistics')
     } finally {
-      if (!ac.signal.aborted) setLoading(false)
+      if (!ac.signal.aborted) {
+        setLoading(false)
+        setProgress(null)
+        setLoadStartedAt(null)
+      }
     }
   }, [queryParams])
 
@@ -190,7 +271,7 @@ export function useSalesStatsReport() {
     customerId, setCustomerId,
     skuInput, setSkuInput,
     includeFba, setIncludeFba,
-    rows, summary, loading, error, setError,
+    rows, summary, loading, progress, loadStartedAt, error, setError,
     sortKey, sortDir, toggleSort, setSortKey, setSortDir,
     page, setPage, pageSize,
     customers, customerDisabled,

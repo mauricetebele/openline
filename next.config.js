@@ -1,6 +1,19 @@
 const withPWA = require('@ducanh2912/next-pwa').default({
   dest: 'public',
   disable: process.env.NODE_ENV === 'development',
+  // Default /api/ caching is NetworkFirst with a 10s timeout. A long Sales Stats
+  // range can take longer than that; with no cached response the service worker
+  // fails the fetch as "no-response". Sales Stats must wait for the network.
+  extendDefaultRuntimeCaching: true,
+  workboxOptions: {
+    runtimeCaching: [
+      {
+        urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith('/api/sales-stats'),
+        handler: 'NetworkOnly',
+        method: 'GET',
+      },
+    ],
+  },
 })
 
 /** @type {import('next').NextConfig} */
