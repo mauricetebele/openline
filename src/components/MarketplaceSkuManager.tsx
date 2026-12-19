@@ -8,19 +8,19 @@ import CalculationTemplateManager from './CalculationTemplateManager'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface MskuProduct {
+export interface MskuProduct {
   id: string
   sku: string
   description: string
   defaultPackagePresetId: string | null
 }
 
-interface MskuGrade {
+export interface MskuGrade {
   id: string
   grade: string
 }
 
-interface MarketplaceSku {
+export interface MarketplaceSku {
   id: string
   productId: string
   product: MskuProduct
@@ -63,7 +63,7 @@ interface MarketplaceSku {
   fbaInboundQty: number | null
 }
 
-interface MarketplaceListing {
+export interface MarketplaceListing {
   id: string
   marketplace: string
   sellerSku: string
@@ -79,18 +79,18 @@ interface MarketplaceListing {
   } | null
 }
 
-interface ProductSearchResult {
+export interface ProductSearchResult {
   id: string
   sku: string
   description: string
 }
 
-interface GradeOption {
+export interface GradeOption {
   id: string
   grade: string
 }
 
-interface QtyBreakdown {
+export interface QtyBreakdown {
   mskuId: string
   onHand: number
   readyForSale: number
@@ -113,14 +113,14 @@ interface QtyBreakdown {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-async function apiFetch(url: string) {
+export async function apiFetch(url: string) {
   const res = await fetch(url)
   const data = await res.json()
   if (!res.ok) throw new Error(data.error ?? 'Request failed')
   return data
 }
 
-async function apiPost(url: string, body: unknown) {
+export async function apiPost(url: string, body: unknown) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -134,7 +134,7 @@ async function apiPost(url: string, body: unknown) {
   return data
 }
 
-async function apiPatch(url: string, body: unknown) {
+export async function apiPatch(url: string, body: unknown) {
   const res = await fetch(url, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -154,16 +154,16 @@ async function apiDelete(url: string) {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const TABS = [
+export const TABS = [
   { key: 'all',         label: 'All' },
   { key: 'amazon',      label: 'Amazon' },
   { key: 'backmarket',  label: 'Back Market' },
   { key: 'wholesale',   label: 'Wholesale' },
 ] as const
 
-type TabKey = typeof TABS[number]['key']
+export type TabKey = typeof TABS[number]['key']
 
-type ViewMode = 'mapped' | 'synced'
+export type ViewMode = 'mapped' | 'synced'
 
 // ─── Error Banner ─────────────────────────────────────────────────────────────
 
@@ -557,13 +557,43 @@ function InlineMappingRow({
 
 // ─── Target Margin ────────────────────────────────────────────────────────────
 
-interface MarginTarget {
+export interface MarginTarget {
   row: MarketplaceSku
   avgUnitCost: number
   avgCostCode: number
   fees: TemplateFees
   margin: number
   target: number
+}
+
+/** Target-margin derivation for a row (shared by the desktop cell and the mobile card). */
+export function targetMarginState(row: MarketplaceSku, template: CalcTemplate | null, breakdown: QtyBreakdown | undefined) {
+  const margin = row.targetMarginPct != null ? parseFloat(row.targetMarginPct) : null
+  const fees = resolveFees(template, row.product.defaultPackagePresetId)
+  const avgUnitCost = breakdown?.avgUnitCost ?? null
+  const avgCostCode = breakdown?.avgCostCode ?? 0
+  // Target margin only applies to items with stock in a Ready-for-Sale (finished-goods) location.
+  const inStock = (breakdown?.readyForSale ?? 0) > 0
+  const target = margin != null && fees && avgUnitCost != null && inStock
+    ? computeTargetPrice(avgUnitCost, avgCostCode, fees, margin)
+    : null
+  return { margin, fees, avgUnitCost, avgCostCode, inStock, target }
+}
+
+/** Avg landed cost (unit + cost code) shown in the Margin column; null when no ready-for-sale stock. */
+export function avgLandedCost(b: QtyBreakdown | undefined): { cost: number; unit: number; code: number } | null {
+  if (!b || b.avgUnitCost == null || (b.readyForSale ?? 0) <= 0) return null
+  return { cost: b.avgUnitCost + (b.avgCostCode ?? 0), unit: b.avgUnitCost, code: b.avgCostCode ?? 0 }
+}
+
+/** Net margin at the current price + the breakdown-modal payload (mirrors the desktop "@Price" cell). */
+export function marginAtCurrentPrice(s: MarketplaceSku, b: QtyBreakdown | undefined, template: CalcTemplate | null): { m: number; detail: MarginDetail } | null {
+  const fees = resolveFees(template, s.product.defaultPackagePresetId)
+  const price = s.price != null ? parseFloat(s.price) : null
+  if (!fees || !b || b.avgUnitCost == null || price == null || (b.readyForSale ?? 0) <= 0) return null
+  const m = marginAtPrice(price, b.avgUnitCost, b.avgCostCode ?? 0, fees)
+  if (m == null) return null
+  return { m, detail: { row: s, price, avgUnitCost: b.avgUnitCost, avgCostCode: b.avgCostCode ?? 0, fees, readyForSale: b.readyForSale ?? 0, templateName: template?.name ?? null } }
 }
 
 /** Per-row target-margin control: a % input plus the computed target price (click to apply). */
@@ -574,15 +604,7 @@ function TargetMarginCell({ row, template, breakdown, onSetMargin, onApply }: {
   onSetMargin: (id: string, val: number | null) => void
   onApply: (t: MarginTarget) => void
 }) {
-  const margin = row.targetMarginPct != null ? parseFloat(row.targetMarginPct) : null
-  const fees = resolveFees(template, row.product.defaultPackagePresetId)
-  const avgUnitCost = breakdown?.avgUnitCost ?? null
-  const avgCostCode = breakdown?.avgCostCode ?? 0
-  // Target margin only applies to items with stock in a Ready-for-Sale (finished-goods) location.
-  const inStock = (breakdown?.readyForSale ?? 0) > 0
-  const target = margin != null && fees && avgUnitCost != null && inStock
-    ? computeTargetPrice(avgUnitCost, avgCostCode, fees, margin)
-    : null
+  const { margin, fees, avgUnitCost, avgCostCode, inStock, target } = targetMarginState(row, template, breakdown)
   return (
     <div className="inline-flex flex-col items-center gap-1">
       <div className="inline-flex items-center gap-0.5">
@@ -673,7 +695,7 @@ function TargetMarginConfirmModal({ t, currentPrice, saving, onClose, onConfirm 
   )
 }
 
-interface MarginDetail {
+export interface MarginDetail {
   row: MarketplaceSku
   price: number
   avgUnitCost: number
@@ -723,7 +745,7 @@ function MarginBreakdownModal({ d, onClose }: { d: MarginDetail; onClose: () => 
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function MarketplaceSkuManager() {
+export function useMarketplaceSkuManager() {
   const [skus, setSkus] = useState<MarketplaceSku[]>([])
   const [listings, setListings] = useState<MarketplaceListing[]>([])
   const [loading, setLoading] = useState(true)
@@ -1578,6 +1600,20 @@ export default function MarketplaceSkuManager() {
     }
   }
 
+  // Max-qty cap edit (shared by desktop + mobile views). Saves on blur when changed.
+  function saveMaxQty(s: MarketplaceSku, input: string) {
+    const raw = input.trim()
+    const val = raw === '' ? null : Math.max(0, parseInt(raw, 10))
+    if (val !== s.maxQty && !(val === null && s.maxQty === null) && !(Number.isNaN(val as number))) {
+      apiPatch(`/api/marketplace-skus/${s.id}`, { maxQty: val })
+        .then(() => {
+          setSkus((prev) => prev.map((sk) => (sk.id === s.id ? { ...sk, maxQty: val } : sk)))
+          scheduleQtyBreakdown()
+        })
+        .catch((err: Error) => setErr(err.message))
+    }
+  }
+
   async function handleFetchFnsku(skuRecord: MarketplaceSku) {
     if (!skuRecord.accountId) { setErr('No account ID for this SKU'); return }
     setFetchingFnskuIds(prev => { const next = new Set(prev); next.add(skuRecord.id); return next })
@@ -1726,6 +1762,71 @@ export default function MarketplaceSkuManager() {
   const syncPageEnd = syncPageStart + SYNC_PAGE_SIZE
   const pagedSyncedListings = allSyncedListings.slice(syncPageStart, syncPageEnd)
 
+  return {
+    skus, setSkus, listings, setListings, loading, setLoading, err, setErr, toast, setToast, tab, setTab,
+    fbaOnly, setFbaOnly, viewMode, setViewMode, deletingId, setDeletingId, filterText, setFilterText,
+    gradeFilter, setGradeFilter, statusFilter, setStatusFilter, suspendedFilter, setSuspendedFilter, syncing,
+    setSyncing, pushing, setPushing, lastPushAt, setLastPushAt, togglingIds, setTogglingIds,
+    fetchingFnskuIds, setFetchingFnskuIds, syncQtySort, setSyncQtySort, createdSort, setCreatedSort,
+    readyForSaleSort, setReadyForSaleSort, parentSkuSort, setParentSkuSort, syncPage, setSyncPage,
+    SYNC_PAGE_SIZE, mainPage, setMainPage, MAIN_PAGE_SIZE, qtyMap, setQtyMap, activeAccountId,
+    setActiveAccountId, editingPriceId, setEditingPriceId, priceEditValue, setPriceEditValue, priceError,
+    setPriceError, savingPriceId, setSavingPriceId, refreshingPriceId, setRefreshingPriceId,
+    refreshingAllPrices, setRefreshingAllPrices, priceProgress, setPriceProgress, refreshingFiltered,
+    setRefreshingFiltered, filteredProgress, setFilteredProgress, priceInputRef, accountIdFor, marginConfirm,
+    setMarginConfirm, marginDetail, setMarginDetail, applyingMargin, setApplyingMargin, calcTemplates,
+    setCalcTemplates, showTemplates, setShowTemplates, templateById, loadCalcTemplates, handleSetTemplate,
+    bulkAssignCalcTemplate, handleSetTargetMargin, clearingTargets, setClearingTargets, clearUnpushedTargets,
+    applyTargetPrice, shippingTemplates, setShippingTemplates, selectedIds, setSelectedIds, bulkTemplate,
+    setBulkTemplate, changingTemplate, setChangingTemplate, templateJob, setTemplateJob, bulkCalcTemplate,
+    setBulkCalcTemplate, assigningCalc, setAssigningCalc, isFba, isTemplateRow, toggleIdSelected,
+    changeTemplates, startPriceEdit, cancelPriceEdit, savePrice, refreshPrice, refreshAllPrices,
+    refreshFilteredPricing, exportFilteredCsv, showForm, setShowForm, selectedProduct, setSelectedProduct,
+    grades, setGrades, formGradeId, setFormGradeId, formMarketplace, setFormMarketplace, formAccountId,
+    setFormAccountId, formSellerSku, setFormSellerSku, adding, setAdding, loadSkus, loadListings,
+    loadQtyBreakdown, qtyBreakdownTimer, scheduleQtyBreakdown, loadAll, syncProgress, setSyncProgress,
+    syncPollRef, handleSync, syncingFba, setSyncingFba, handleSyncFbaInventory, handleAdd, handleDelete,
+    handleToggleSyncQty, handleToggleSuspend, bulkSuspending, setBulkSuspending, bulkSetSuspended,
+    bulkDeleting, setBulkDeleting, bulkDelete, sameGroupAs, handleSetDefaultSku, handleSetSeeSaw,
+    handleSetSimulList, multiListingGroups, showStrategyToggles, handlePushQty, handleFetchFnsku, saveMaxQty,
+    filteredSkus, groupPosMap, mainTotalPages, pagedSkus, visibleIds, allVisibleSelected, toggleAllVisible,
+    selectedFbmSkus, unmappedListings, mappedListings, counts, unmappedCount, allSyncedListings,
+    syncTotalPages, syncPageStart, syncPageEnd, pagedSyncedListings
+  }
+}
+
+export default function MarketplaceSkuManager() {
+  const {
+    skus, setSkus, listings, setListings, loading, setLoading, err, setErr, toast, setToast, tab, setTab,
+    fbaOnly, setFbaOnly, viewMode, setViewMode, deletingId, setDeletingId, filterText, setFilterText,
+    gradeFilter, setGradeFilter, statusFilter, setStatusFilter, suspendedFilter, setSuspendedFilter, syncing,
+    setSyncing, pushing, setPushing, lastPushAt, setLastPushAt, togglingIds, setTogglingIds,
+    fetchingFnskuIds, setFetchingFnskuIds, syncQtySort, setSyncQtySort, createdSort, setCreatedSort,
+    readyForSaleSort, setReadyForSaleSort, parentSkuSort, setParentSkuSort, syncPage, setSyncPage,
+    SYNC_PAGE_SIZE, mainPage, setMainPage, MAIN_PAGE_SIZE, qtyMap, setQtyMap, activeAccountId,
+    setActiveAccountId, editingPriceId, setEditingPriceId, priceEditValue, setPriceEditValue, priceError,
+    setPriceError, savingPriceId, setSavingPriceId, refreshingPriceId, setRefreshingPriceId,
+    refreshingAllPrices, setRefreshingAllPrices, priceProgress, setPriceProgress, refreshingFiltered,
+    setRefreshingFiltered, filteredProgress, setFilteredProgress, priceInputRef, accountIdFor, marginConfirm,
+    setMarginConfirm, marginDetail, setMarginDetail, applyingMargin, setApplyingMargin, calcTemplates,
+    setCalcTemplates, showTemplates, setShowTemplates, templateById, loadCalcTemplates, handleSetTemplate,
+    bulkAssignCalcTemplate, handleSetTargetMargin, clearingTargets, setClearingTargets, clearUnpushedTargets,
+    applyTargetPrice, shippingTemplates, setShippingTemplates, selectedIds, setSelectedIds, bulkTemplate,
+    setBulkTemplate, changingTemplate, setChangingTemplate, templateJob, setTemplateJob, bulkCalcTemplate,
+    setBulkCalcTemplate, assigningCalc, setAssigningCalc, isFba, isTemplateRow, toggleIdSelected,
+    changeTemplates, startPriceEdit, cancelPriceEdit, savePrice, refreshPrice, refreshAllPrices,
+    refreshFilteredPricing, exportFilteredCsv, showForm, setShowForm, selectedProduct, setSelectedProduct,
+    grades, setGrades, formGradeId, setFormGradeId, formMarketplace, setFormMarketplace, formAccountId,
+    setFormAccountId, formSellerSku, setFormSellerSku, adding, setAdding, loadSkus, loadListings,
+    loadQtyBreakdown, qtyBreakdownTimer, scheduleQtyBreakdown, loadAll, syncProgress, setSyncProgress,
+    syncPollRef, handleSync, syncingFba, setSyncingFba, handleSyncFbaInventory, handleAdd, handleDelete,
+    handleToggleSyncQty, handleToggleSuspend, bulkSuspending, setBulkSuspending, bulkSetSuspended,
+    bulkDeleting, setBulkDeleting, bulkDelete, sameGroupAs, handleSetDefaultSku, handleSetSeeSaw,
+    handleSetSimulList, multiListingGroups, showStrategyToggles, handlePushQty, handleFetchFnsku, saveMaxQty,
+    filteredSkus, groupPosMap, mainTotalPages, pagedSkus, visibleIds, allVisibleSelected, toggleAllVisible,
+    selectedFbmSkus, unmappedListings, mappedListings, counts, unmappedCount, allSyncedListings,
+    syncTotalPages, syncPageStart, syncPageEnd, pagedSyncedListings
+  } = useMarketplaceSkuManager()
   return (
     <div className="flex-1 overflow-auto px-6 py-4 space-y-4">
       {/* Toolbar */}
@@ -2676,18 +2777,7 @@ export default function MarketplaceSkuManager() {
                             disabled={!s.syncQty}
                             defaultValue={s.maxQty ?? ''}
                             key={`${s.id}-${s.maxQty}`}
-                            onBlur={(e) => {
-                              const raw = e.target.value.trim()
-                              const val = raw === '' ? null : Math.max(0, parseInt(raw, 10))
-                              if (val !== s.maxQty && !(val === null && s.maxQty === null) && !(Number.isNaN(val as number))) {
-                                apiPatch(`/api/marketplace-skus/${s.id}`, { maxQty: val })
-                                  .then(() => {
-                                    setSkus((prev) => prev.map((sk) => (sk.id === s.id ? { ...sk, maxQty: val } : sk)))
-                                    scheduleQtyBreakdown()
-                                  })
-                                  .catch((err: Error) => setErr(err.message))
-                              }
-                            }}
+                            onBlur={(e) => saveMaxQty(s, e.target.value)}
                             onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
                             className={clsx(
                               'w-16 text-center font-mono text-xs rounded border px-1.5 py-1 focus:outline-none focus:ring-1 focus:ring-blue-400',
