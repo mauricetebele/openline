@@ -8,6 +8,7 @@ import {
 import {
   SALES_STATS_COLUMNS, useSalesStatsReport, type SortKey,
 } from '@/components/useSalesStatsReport'
+import SalesStatsLoadProgress from '@/components/SalesStatsLoadProgress'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -66,7 +67,7 @@ export default function SalesStatsReport() {
   const h = useSalesStatsReport()
   const {
     today, startDate, endDate, channel, customerId, skuInput, includeFba,
-    summary, loading, error, sortKey, sortDir, page, customers, customerDisabled,
+    summary, loading, progress, loadStartedAt, error, sortKey, sortDir, page, customers, customerDisabled,
     sortedRows, pagedRows, totalPages,
   } = h
 
@@ -191,9 +192,14 @@ export default function SalesStatsReport() {
           Export CSV
         </button>
 
-        {loading && <span className="text-xs text-gray-400 animate-pulse">Loading...</span>}
         {error && !loading && <span className="text-xs text-red-600">{error}</span>}
       </div>
+
+      {loading && (
+        <div className="px-6 py-3 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900">
+          <SalesStatsLoadProgress progress={progress} startedAt={loadStartedAt} compact />
+        </div>
+      )}
 
       {/* ── Summary cards ───────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-7 gap-3 px-6 py-4 shrink-0 bg-gray-50 dark:bg-gray-800/50 border-b border-gray-200 dark:border-gray-700">

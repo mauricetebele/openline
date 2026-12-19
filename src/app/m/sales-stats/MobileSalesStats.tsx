@@ -9,11 +9,12 @@
 import { useState } from 'react'
 import { clsx } from 'clsx'
 import {
-  ArrowUpDown, ChevronDown, ChevronUp, Download, Loader2, SlidersHorizontal,
+  ArrowUpDown, ChevronDown, ChevronUp, Download, SlidersHorizontal,
 } from 'lucide-react'
 import {
   SALES_STATS_COLUMNS, useSalesStatsReport, type SortKey, type StatsRow,
 } from '@/components/useSalesStatsReport'
+import SalesStatsLoadProgress from '@/components/SalesStatsLoadProgress'
 import {
   Btn, Chip, ErrorNote, Field, HeaderButton, KV, MobileHeader, MSheet, Pager,
   Switch, inputCls, selectCls,
@@ -172,9 +173,8 @@ export default function MobileSalesStats() {
         {h.error && <ErrorNote msg={h.error} onClose={() => h.setError('')} />}
 
         {h.loading ? (
-          <div className="py-16 text-center text-sm text-gray-400">
-            <Loader2 size={22} className="mx-auto animate-spin mb-2" />
-            Loading sales statistics…
+          <div className="py-10 px-1">
+            <SalesStatsLoadProgress progress={h.progress} startedAt={h.loadStartedAt} />
           </div>
         ) : (
           <>
