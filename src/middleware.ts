@@ -33,6 +33,7 @@ export function middleware(req: NextRequest) {
     pathname.startsWith('/favicon') ||
     pathname === '/manifest.json' ||
     pathname === '/manifest-removals.webmanifest' ||
+    pathname === '/manifest-mobile.webmanifest' ||
     pathname === '/sw.js' ||
     pathname.startsWith('/workbox-') ||
     pathname.startsWith('/icons/') ||
