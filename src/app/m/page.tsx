@@ -1,31 +1,79 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
-import { Package, Camera, ChevronRight } from 'lucide-react'
+import { cookies } from 'next/headers'
+import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight } from 'lucide-react'
+import type { ElementType } from 'react'
 
 export const dynamic = 'force-dynamic'
 
-const TOOLS = [
-  { href: '/m/fulfillment', label: 'Order Fulfillment', desc: 'Process, label, serialize & ship orders', icon: Package },
-  { href: '/m/removals', label: 'Removal Photos', desc: 'Upload photos to a removal case', icon: Camera },
+// /m is the phone home screen. Override the shared /m layout (Removal Photos manifest)
+// for this page only, so iPhone "Add to Home Screen" from /m installs an "Openline"
+// shortcut that launches here. Scope is "/" (see manifest) so login and the desktop
+// pages the tiles open stay inside the standalone app.
+export const metadata: Metadata = {
+  title: 'Openline Mobile',
+  manifest: '/manifest-mobile.webmanifest',
+  icons: { icon: '/icon.svg', apple: '/apple-touch-icon.png' },
+  appleWebApp: { capable: true, title: 'Openline', statusBarStyle: 'black-translucent' },
+}
+
+type Tile = { href: string; label: string; icon: ElementType; tint: string; notEmployee?: boolean }
+
+// Quick links. Fulfillment opens the phone-first /m/fulfillment; the rest open the
+// regular (desktop) pages. Reports pages are hidden from EMPLOYEE, mirroring the
+// desktop nav's `notEmployee` rule (middleware would bounce them anyway).
+const TILES: Tile[] = [
+  { href: '/m/fulfillment',     label: 'Fulfillment',            icon: Package,       tint: 'bg-amazon-blue/10 text-amazon-blue' },
+  { href: '/shipping-manifest', label: 'Live Shipping Manifest', icon: ClipboardList, tint: 'bg-violet-100 text-violet-600', notEmployee: true },
+  { href: '/inventory',         label: 'View Stock',             icon: LayoutGrid,    tint: 'bg-emerald-100 text-emerald-600' },
+  { href: '/marketplace-skus',  label: 'Marketplace SKUs',       icon: Tags,          tint: 'bg-amber-100 text-amber-600' },
+  { href: '/profitability',     label: 'Profitability',          icon: TrendingUp,    tint: 'bg-rose-100 text-rose-600', notEmployee: true },
 ]
 
 export default function MobileHome() {
+  const role = cookies().get('__role')?.value
+  const tiles = TILES.filter(t => !(t.notEmployee && role === 'EMPLOYEE'))
+
   return (
-    <div className="min-h-[100dvh] bg-gray-50">
+    <div className="min-h-[100dvh] bg-gray-50 pb-[calc(env(safe-area-inset-bottom)+16px)]">
       <header className="bg-amazon-blue text-white px-4 pt-[calc(env(safe-area-inset-top)+16px)] pb-4">
         <h1 className="text-lg font-bold">Openline Mobile</h1>
-        <p className="text-xs text-white/70 mt-0.5">Warehouse tools</p>
+        <p className="text-xs text-white/70 mt-0.5">Quick links</p>
       </header>
-      <div className="p-3 space-y-2">
-        {TOOLS.map(t => (
-          <Link key={t.href} href={t.href} className="flex items-center gap-3 bg-white rounded-xl p-4 shadow-sm active:bg-gray-50">
-            <span className="w-10 h-10 rounded-lg bg-amazon-blue/10 text-amazon-blue flex items-center justify-center shrink-0"><t.icon size={20} /></span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold text-gray-900">{t.label}</span>
-              <span className="block text-[12px] text-gray-500">{t.desc}</span>
+
+      <div className="p-3 grid grid-cols-2 gap-3">
+        {tiles.map(t => (
+          <Link
+            key={t.href}
+            href={t.href}
+            className="flex flex-col items-center justify-center gap-2.5 aspect-square bg-white rounded-2xl p-3 shadow-sm active:bg-gray-100 active:scale-[0.98] transition"
+          >
+            <span className={`w-16 h-16 rounded-2xl flex items-center justify-center ${t.tint}`}>
+              <t.icon size={32} />
             </span>
-            <ChevronRight size={18} className="text-gray-300" />
+            <span className="text-sm font-semibold text-gray-900 text-center leading-tight">{t.label}</span>
           </Link>
         ))}
+      </div>
+
+      <div className="px-3 space-y-2">
+        <h2 className="px-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">More</h2>
+        <Link href="/m/removals" className="flex items-center gap-3 bg-white rounded-xl p-4 shadow-sm active:bg-gray-50">
+          <span className="w-10 h-10 rounded-lg bg-amazon-blue/10 text-amazon-blue flex items-center justify-center shrink-0"><Camera size={20} /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-gray-900">Removal Photos</span>
+            <span className="block text-[12px] text-gray-500">Upload photos to a removal case</span>
+          </span>
+          <ChevronRight size={18} className="text-gray-300" />
+        </Link>
+      </div>
+
+      <div className="px-3 pt-6">
+        {/* Plain <a> so the desktop app loads fresh (its own shell/providers) */}
+        <a href="/" className="flex items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white p-4 text-sm font-semibold text-gray-700 active:bg-gray-100">
+          <Monitor size={18} />
+          Go to full site
+        </a>
       </div>
     </div>
   )
