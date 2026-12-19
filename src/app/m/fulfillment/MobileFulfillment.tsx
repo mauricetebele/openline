@@ -36,6 +36,7 @@ import {
   Btn, Chip, ErrorNote, Field, HeaderButton, HeaderSearch, MSheet, MobileHeader,
   Pager, SuccessNote, TapCheck, WarnNote, inputCls, selectCls,
 } from '@/components/mobile/MobileKit'
+import MarketplaceWatermark from './MarketplaceWatermark'
 import './phone-frame.css'
 
 type Channel = 'all' | 'amazon' | 'backmarket' | 'wholesale' | 'accessorial'
@@ -1461,9 +1462,10 @@ function OrderCard({ order: o, tab, selected, rating, retrieving, tracking, trac
   const missingSs = (o.orderSource === 'amazon' || o.orderSource === 'backmarket') && o.ssOrderId == null && !o.shipToCity
 
   return (
-    <div className={clsx('rounded-2xl bg-white border shadow-sm overflow-hidden',
+    <div className={clsx('relative isolate rounded-2xl bg-white border shadow-sm overflow-hidden',
       selected && 'ring-2 ring-amazon-blue',
       mystery ? 'border-fuchsia-400 bg-fuchsia-50' : o.isBuyerRequestedCancel ? 'border-amber-300 bg-amber-50' : needsSerialize ? 'border-violet-400 bg-violet-50' : wantsWeight ? 'border-yellow-400 bg-yellow-50' : hasWeight ? 'border-green-300 bg-green-50' : missingSs ? 'border-yellow-200' : 'border-gray-200')}>
+      <MarketplaceWatermark source={o.orderSource} />
       <div className="flex items-start gap-1 px-1 pt-1">
         <TapCheck checked={selected} onChange={onToggle} label={`Select ${orderLabel(o)}`} />
         <button type="button" onClick={onOpen} className="flex-1 min-w-0 text-left py-2 pr-2">
