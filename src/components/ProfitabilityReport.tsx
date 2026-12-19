@@ -4,8 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { clsx } from 'clsx'
 import { toast } from 'sonner'
 import {
-  ChevronDown, ChevronRight, ChevronUp, DollarSign, TrendingUp, TrendingDown, Package, Wrench,
-  Search, X, RefreshCw,
+  ChevronDown, ChevronRight, ChevronUp, Search, X, RefreshCw,
 } from 'lucide-react'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -116,13 +115,13 @@ function formatDate(iso: string) {
 function sourceBadge(source: string) {
   switch (source) {
     case 'amazon':
-      return <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">Amazon</span>
+      return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-50 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">Amazon</span>
     case 'backmarket':
-      return <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">BackMarket</span>
+      return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">BackMarket</span>
     case 'wholesale':
-      return <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">Wholesale</span>
+      return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">Wholesale</span>
     default:
-      return <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-600">{source}</span>
+      return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 text-gray-600">{source}</span>
   }
 }
 
@@ -169,7 +168,7 @@ function ExpandableRow({ row, index, selected, onToggle }: { row: ProfitRow; ind
         className={clsx(
           'border-b border-gray-200 dark:border-gray-700 last:border-0 cursor-pointer transition-colors',
           stripeBg,
-          'hover:bg-blue-50/50 dark:hover:bg-blue-900/10',
+          'hover:bg-blue-50/60 dark:hover:bg-blue-900/10',
         )}
       >
         <td className="px-2 py-1.5 w-8" onClick={(e) => e.stopPropagation()}>
@@ -191,7 +190,7 @@ function ExpandableRow({ row, index, selected, onToggle }: { row: ProfitRow; ind
         <td className="px-3 py-1.5 font-mono text-[11px]">
           {row.marketplaceOrderId}
           {row.isReplacement && (
-            <span className="ml-1.5 px-1.5 py-0.5 text-[9px] font-semibold rounded bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400">
+            <span className="ml-1.5 px-1.5 py-0.5 text-[9px] font-semibold rounded-full bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400">
               REPLACEMENT
             </span>
           )}
@@ -203,7 +202,7 @@ function ExpandableRow({ row, index, selected, onToggle }: { row: ProfitRow; ind
         <td className="px-3 py-1.5 text-right">
           {row.commissionSynced
             ? <FeeCell amount={row.commission} breakdown={row.feeBreakdown} />
-            : <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300">Not synced</span>}
+            : <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">Not synced</span>}
         </td>
         <td className="px-3 py-1.5 text-right">{fmt.format(row.customerShipping)}</td>
         <td className="px-3 py-1.5 text-right">{fmt.format(row.shippingCost)}</td>
@@ -279,7 +278,7 @@ function LineItemTableRow({ row, index }: { row: LineItemRow; index: number }) {
       className={clsx(
         'border-b border-gray-200 dark:border-gray-700 last:border-0 transition-colors',
         stripeBg,
-        'hover:bg-blue-50/50 dark:hover:bg-blue-900/10',
+        'hover:bg-blue-50/60 dark:hover:bg-blue-900/10',
       )}
     >
       <td className="px-3 py-1.5 font-medium">
@@ -288,7 +287,7 @@ function LineItemTableRow({ row, index }: { row: LineItemRow; index: number }) {
       <td className="px-3 py-1.5 font-mono text-[11px]">
         {row.marketplaceOrderId}
         {row.isReplacement && (
-          <span className="ml-1.5 px-1.5 py-0.5 text-[9px] font-semibold rounded bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400">
+          <span className="ml-1.5 px-1.5 py-0.5 text-[9px] font-semibold rounded-full bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400">
             REPLACEMENT
           </span>
         )}
@@ -304,7 +303,7 @@ function LineItemTableRow({ row, index }: { row: LineItemRow; index: number }) {
       <td className="px-3 py-1.5 text-right">
         {row.commissionSynced
           ? fmt.format(row.commission)
-          : <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300">Not synced</span>}
+          : <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">Not synced</span>}
       </td>
       <td className="px-3 py-1.5 text-right">{fmt.format(row.customerShipping)}</td>
       <td className="px-3 py-1.5 text-right">{fmt.format(row.shippingCost)}</td>
@@ -319,26 +318,22 @@ function LineItemTableRow({ row, index }: { row: LineItemRow; index: number }) {
 
 // ─── Summary Card ───────────────────────────────────────────────────────────
 
-function SummaryCard({ label, value, icon: Icon, color }: {
-  label: string; value: number; icon: React.ElementType; color: string
+function SummaryCard({ label, value, formatted, valueClass }: {
+  label: string; value?: number; formatted?: string; valueClass?: string
 }) {
   return (
-    <div className={clsx(
-      'flex items-center gap-3 rounded-lg border px-4 py-3',
-      'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700',
-    )}>
-      <div className={clsx('w-9 h-9 rounded-lg flex items-center justify-center', color)}>
-        <Icon size={18} className="text-white" />
-      </div>
-      <div>
-        <p className="text-xs text-gray-500 dark:text-gray-400">{label}</p>
-        <p className={clsx('text-lg font-bold', label === 'Net Profit' ? profitColor(value) : 'text-gray-900 dark:text-gray-100')}>
-          {fmt.format(value)}
-        </p>
-      </div>
+    <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm dark:border-gray-700 dark:bg-gray-900">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">{label}</p>
+      <p className={clsx('mt-1 text-lg font-bold tabular-nums', valueClass ?? 'text-gray-900 dark:text-gray-100')}>
+        {formatted ?? fmt.format(value ?? 0)}
+      </p>
     </div>
   )
 }
+
+const FILTER_IDLE = 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800'
+const FILTER_ACTIVE = 'bg-amazon-blue text-white border-amazon-blue'
+const FIELD = 'px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-amazon-blue/25 focus:border-amazon-blue'
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
@@ -518,7 +513,7 @@ export default function ProfitabilityReport() {
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
       {/* ── Filter bar ──────────────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-3 px-6 py-3 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0">
+      <div className="flex flex-wrap items-center gap-3 px-6 py-3 border-b border-gray-200/80 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0">
         <div className="flex gap-1">
           {[
             { label: 'Today', days: 0 },
@@ -534,9 +529,7 @@ export default function ProfitabilityReport() {
                 onClick={() => setQuickRange(days)}
                 className={clsx(
                   'px-3 py-1.5 text-xs rounded-lg border font-medium transition-colors',
-                  isActive
-                    ? 'bg-amazon-orange text-white border-amazon-orange'
-                    : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:border-gray-400',
+                  isActive ? FILTER_ACTIVE : FILTER_IDLE,
                 )}
               >
                 {label}
@@ -548,14 +541,14 @@ export default function ProfitabilityReport() {
         <div className="flex items-center gap-2">
           <input
             type="date"
-            className="px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-36"
+            className={clsx(FIELD, 'w-36')}
             value={startDate}
             onChange={(e) => { setStartDate(e.target.value); setPage(1) }}
           />
           <span className="text-xs text-gray-400">to</span>
           <input
             type="date"
-            className="px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-36"
+            className={clsx(FIELD, 'w-36')}
             value={endDate}
             onChange={(e) => { setEndDate(e.target.value); setPage(1) }}
           />
@@ -581,9 +574,7 @@ export default function ProfitabilityReport() {
             onClick={() => handleViewChange('order')}
             className={clsx(
               'px-3 py-1.5 text-xs rounded-lg border font-medium transition-colors',
-              viewMode === 'order'
-                ? 'bg-amazon-orange text-white border-amazon-orange'
-                : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:border-gray-400',
+              viewMode === 'order' ? FILTER_ACTIVE : FILTER_IDLE,
             )}
           >
             Order View
@@ -592,9 +583,7 @@ export default function ProfitabilityReport() {
             onClick={() => handleViewChange('lineItem')}
             className={clsx(
               'px-3 py-1.5 text-xs rounded-lg border font-medium transition-colors',
-              viewMode === 'lineItem'
-                ? 'bg-amazon-orange text-white border-amazon-orange'
-                : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:border-gray-400',
+              viewMode === 'lineItem' ? FILTER_ACTIVE : FILTER_IDLE,
             )}
           >
             Line Item View
@@ -606,7 +595,7 @@ export default function ProfitabilityReport() {
           value={channel}
           onChange={e => { setChannel(e.target.value as typeof channel); setPage(1) }}
           title="Filter by sales channel"
-          className="ml-2 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 font-medium"
+          className={clsx(FIELD, 'ml-2 font-medium text-gray-700 dark:text-gray-300')}
         >
           <option value="all">All Channels</option>
           <option value="amazon">Amazon (MFN)</option>
@@ -619,7 +608,7 @@ export default function ProfitabilityReport() {
             onClick={syncCommissions}
             disabled={syncingComm}
             title="Pull marketplace commission figures for the selected orders"
-            className="ml-2 px-3 py-1.5 text-xs rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1.5"
+            className="ml-2 px-3 py-1.5 text-xs rounded-lg bg-amazon-blue text-white font-medium hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-1.5"
           >
             <RefreshCw size={13} className={syncingComm ? 'animate-spin' : ''} />
             {syncingComm && commProgress ? `Syncing ${commProgress.synced}/${commProgress.total}…` : `Sync Commissions (${selectedIds.size})`}
@@ -635,7 +624,7 @@ export default function ProfitabilityReport() {
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={handleSearchKeyDown}
-            className="pl-8 pr-7 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-52 placeholder:text-gray-400"
+            className={clsx(FIELD, 'pl-8 pr-7 w-52 placeholder:text-gray-400')}
           />
           {searchInput && (
             <button
@@ -650,42 +639,33 @@ export default function ProfitabilityReport() {
         {loading && <span className="text-xs text-gray-400 animate-pulse">Loading...</span>}
       </div>
 
-      {/* ── Net Margin ────────────────────────────────────────────────────── */}
-      {summary.totalRevenue !== 0 && (
-        <div className="flex items-center gap-3 px-6 py-3 shrink-0 bg-gray-50 dark:bg-gray-800/50 border-b border-gray-200 dark:border-gray-700">
-          <div className={clsx(
-            'flex items-center gap-2 rounded-lg border px-4 py-2.5',
-            'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700',
-          )}>
-            <span className="text-xs text-gray-500 dark:text-gray-400">Net Margin</span>
-            <span className={clsx('text-lg font-bold', profitColor(summary.totalNetProfit))}>
-              {(summary.totalNetProfit / summary.totalRevenue * 100).toFixed(1)}%
-            </span>
-          </div>
-        </div>
-      )}
-
       {/* ── Summary cards ───────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-7 gap-3 px-6 py-4 shrink-0 bg-gray-50 dark:bg-gray-800/50 border-b border-gray-200 dark:border-gray-700">
-        <SummaryCard label="Total Revenue" value={summary.totalRevenue} icon={DollarSign} color="bg-blue-500" />
-        <SummaryCard label="Total COGS" value={summary.totalCogs} icon={Package} color="bg-gray-500" />
-        <SummaryCard label="Total Fees" value={summary.totalCommission} icon={TrendingDown} color="bg-orange-500" />
-        <SummaryCard label="Cust. Shipping" value={summary.totalCustomerShipping} icon={TrendingUp} color="bg-teal-500" />
-        <SummaryCard label="Ship Cost" value={summary.totalShipping} icon={Package} color="bg-indigo-500" />
-        <SummaryCard label="Cost Codes" value={summary.totalCostCodes} icon={Wrench} color="bg-amber-500" />
-        <SummaryCard label="Repair Cost" value={summary.totalRepairCost} icon={Wrench} color="bg-rose-500" />
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 px-6 py-4 shrink-0">
+        <SummaryCard label="Total Revenue" value={summary.totalRevenue} />
+        <SummaryCard label="Total COGS" value={summary.totalCogs} />
+        <SummaryCard label="Total Fees" value={summary.totalCommission} />
+        <SummaryCard label="Cust. Shipping" value={summary.totalCustomerShipping} />
+        <SummaryCard label="Ship Cost" value={summary.totalShipping} />
+        <SummaryCard label="Cost Codes" value={summary.totalCostCodes} />
+        <SummaryCard label="Repair Cost" value={summary.totalRepairCost} />
         <SummaryCard
           label="Net Profit"
           value={summary.totalNetProfit}
-          icon={summary.totalNetProfit >= 0 ? TrendingUp : TrendingDown}
-          color={summary.totalNetProfit >= 0 ? 'bg-emerald-500' : 'bg-red-500'}
+          valueClass={profitColor(summary.totalNetProfit)}
         />
+        {summary.totalRevenue !== 0 && (
+          <SummaryCard
+            label="Net Margin"
+            formatted={`${(summary.totalNetProfit / summary.totalRevenue * 100).toFixed(1)}%`}
+            valueClass={profitColor(summary.totalNetProfit)}
+          />
+        )}
       </div>
 
       {/* ── Table ───────────────────────────────────────────────────────────── */}
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1 overflow-auto border-t border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
         <table className="w-full text-xs dark:text-gray-200">
-          <thead className="sticky top-0 bg-gray-800 border-b-2 border-gray-700 z-10">
+          <thead className="sticky top-0 bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 z-10">
             <tr>
               {viewMode === 'order' && (
                 <th className="px-2 py-2.5 w-8">
@@ -693,7 +673,7 @@ export default function ProfitabilityReport() {
                     type="checkbox"
                     checked={sortedRows.length > 0 && selectedIds.size === sortedRows.length}
                     onChange={toggleSelectAll}
-                    className="rounded border-gray-500 text-amazon-blue focus:ring-amazon-blue cursor-pointer"
+                    className="rounded border-gray-300 text-amazon-blue focus:ring-amazon-blue cursor-pointer"
                   />
                 </th>
               )}
@@ -703,7 +683,7 @@ export default function ProfitabilityReport() {
                   key={key}
                   onClick={() => toggleSort(key)}
                   className={clsx(
-                    'px-3 py-2.5 font-semibold text-gray-100 whitespace-nowrap cursor-pointer select-none hover:text-white transition-colors',
+                    'px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 whitespace-nowrap cursor-pointer select-none hover:text-gray-800 dark:hover:text-gray-200 transition-colors',
                     align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left',
                   )}
                 >
@@ -742,7 +722,7 @@ export default function ProfitabilityReport() {
       </div>
 
       {/* ── Pagination ──────────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between px-6 py-3 border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0 text-xs">
+      <div className="flex items-center justify-between px-6 py-3 shrink-0 text-xs">
         <span className="text-gray-500 dark:text-gray-400">
           {totalCount} {viewMode === 'lineItem' ? 'line items' : 'orders'}
           {searchQuery && ' (filtered)'}
@@ -754,7 +734,7 @@ export default function ProfitabilityReport() {
             <select
               value={pageSize}
               onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1) }}
-              className="h-7 rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 px-1.5 text-xs"
+              className="h-7 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 px-1.5 text-xs"
             >
               {[50, 100, 200, 500].map((n) => (
                 <option key={n} value={n}>{n}</option>
@@ -766,14 +746,14 @@ export default function ProfitabilityReport() {
               <button
                 disabled={page <= 1}
                 onClick={() => setPage((p) => p - 1)}
-                className="px-3 py-1.5 rounded border border-gray-200 dark:border-gray-600 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+                className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white dark:border-gray-600 dark:bg-gray-800 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
               >
                 Previous
               </button>
               <button
                 disabled={page >= totalPages}
                 onClick={() => setPage((p) => p + 1)}
-                className="px-3 py-1.5 rounded border border-gray-200 dark:border-gray-600 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+                className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white dark:border-gray-600 dark:bg-gray-800 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
               >
                 Next
               </button>
