@@ -9,13 +9,13 @@ import GradeBadge from '@/components/GradeBadge'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface Warehouse { id: string; name: string }
-interface Location  { id: string; name: string; warehouseId: string; warehouse: Warehouse; isFinishedGoods?: boolean }
-interface Product   { id: string; description: string; sku: string; isSerializable: boolean; marketplaceSkus?: { marketplace: string; gradeId: string | null; sellerSku: string; fulfillmentChannel: string | null; suspended?: boolean }[] }
+export interface Warehouse { id: string; name: string }
+export interface Location  { id: string; name: string; warehouseId: string; warehouse: Warehouse; isFinishedGoods?: boolean }
+export interface Product   { id: string; description: string; sku: string; isSerializable: boolean; marketplaceSkus?: { marketplace: string; gradeId: string | null; sellerSku: string; fulfillmentChannel: string | null; suspended?: boolean }[] }
 
-interface InventoryGrade { id: string; grade: string; description: string | null }
+export interface InventoryGrade { id: string; grade: string; description: string | null }
 
-interface InventoryItem {
+export interface InventoryItem {
   id: string
   qty: number
   reserved: number
@@ -27,9 +27,9 @@ interface InventoryItem {
   mpSalesRecent?: number
 }
 
-interface Serial { id: string; serialNumber: string; binLocation: string | null; createdAt: string }
+export interface Serial { id: string; serialNumber: string; binLocation: string | null; createdAt: string }
 
-interface HistoryEvent {
+export interface HistoryEvent {
   id:            string
   eventType:     string
   createdAt:     string
@@ -44,7 +44,7 @@ interface HistoryEvent {
   toProduct:     { id: string; description: string; sku: string } | null
 }
 
-interface BulkSerial {
+export interface BulkSerial {
   id:           string
   serialNumber: string
   status:       string
@@ -54,11 +54,11 @@ interface BulkSerial {
   grade:        { id: string; grade: string } | null
 }
 
-interface SimpleProduct {
+export interface SimpleProduct {
   id: string; description: string; sku: string; isSerializable: boolean
 }
 
-interface SimpleGrade { id: string; grade: string; description: string | null }
+export interface SimpleGrade { id: string; grade: string; description: string | null }
 
 // ─── Error Banner ─────────────────────────────────────────────────────────────
 
@@ -317,7 +317,7 @@ function SerialRow({ serial, index }: { serial: Serial; index: number }) {
 
 // ─── Serial Row (for SerialsModal) ────────────────────────────────────────────
 
-function ModalSerialRow({ serial, index }: { serial: Serial; index: number }) {
+export function useModalSerialRow({ serial, index }: { serial: Serial; index: number }) {
   const [expanded, setExpanded]   = useState(false)
   const [history,  setHistory]    = useState<HistoryEvent[]>([])
   const [loading,  setLoading]    = useState(false)
@@ -337,6 +337,17 @@ function ModalSerialRow({ serial, index }: { serial: Serial; index: number }) {
     setExpanded(e => !e)
   }
 
+  return {
+    serial, index, expanded, setExpanded, history, setHistory, loading, setLoading, loaded, setLoaded,
+    toggle
+  }
+}
+
+function ModalSerialRow(props: Parameters<typeof useModalSerialRow>[0]) {
+  const {
+    serial, index, expanded, setExpanded, history, setHistory, loading, setLoading, loaded, setLoaded,
+    toggle
+  } = useModalSerialRow(props)
   return (
     <div className="border-b border-gray-100 last:border-0">
       <div className="flex items-center gap-3 px-3 py-2.5 hover:bg-gray-50 transition-colors">
@@ -412,7 +423,7 @@ function ModalSerialRow({ serial, index }: { serial: Serial; index: number }) {
 
 // ─── SKU Convert Modal ────────────────────────────────────────────────────────
 
-function SKUConvertModal({ onClose }: { onClose: () => void }) {
+export function useSKUConvertModal({ onClose }: { onClose: () => void }) {
   const [input,       setInput]       = useState('')
   const [results,     setResults]     = useState<{ found: BulkSerial[]; notFound: string[] } | null>(null)
   const [selected,    setSelected]    = useState<Set<string>>(new Set())
@@ -489,6 +500,19 @@ function SKUConvertModal({ onClose }: { onClose: () => void }) {
     if (refreshRes.ok) { setResults(refreshData); setSelected(new Set()) }
   }
 
+  return {
+    onClose, input, setInput, results, setResults, selected, setSelected, loading, setLoading, err, setErr,
+    successMsg, setSuccessMsg, showConfirm, setShowConfirm, textareaRef, handleLookup, eligible, allSelected,
+    someSelected, toggleAll, toggleOne, handleConvert
+  }
+}
+
+function SKUConvertModal(props: Parameters<typeof useSKUConvertModal>[0]) {
+  const {
+    onClose, input, setInput, results, setResults, selected, setSelected, loading, setLoading, err, setErr,
+    successMsg, setSuccessMsg, showConfirm, setShowConfirm, textareaRef, handleLookup, eligible, allSelected,
+    someSelected, toggleAll, toggleOne, handleConvert
+  } = useSKUConvertModal(props)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="bg-white rounded-xl shadow-2xl w-[760px] max-h-[88vh] flex flex-col">
@@ -648,7 +672,7 @@ function SKUConvertModal({ onClose }: { onClose: () => void }) {
   )
 }
 
-function SKUConvertConfirmModal({
+export function useSKUConvertConfirmModal({
   count, onConvert, onClose,
 }: {
   count:     number
@@ -708,6 +732,19 @@ function SKUConvertConfirmModal({
     }
   }
 
+  return {
+    count, onConvert, onClose, toProductId, setToProductId, selectedLabel, setSelectedLabel, converting,
+    setConverting, err, setErr, skuSearch, setSkuSearch, skuResults, setSkuResults, skuOpen, setSkuOpen,
+    skuRef, selectProduct, handleConfirm
+  }
+}
+
+function SKUConvertConfirmModal(props: Parameters<typeof useSKUConvertConfirmModal>[0]) {
+  const {
+    count, onConvert, onClose, toProductId, setToProductId, selectedLabel, setSelectedLabel, converting,
+    setConverting, err, setErr, skuSearch, setSkuSearch, skuResults, setSkuResults, skuOpen, setSkuOpen,
+    skuRef, selectProduct, handleConfirm
+  } = useSKUConvertConfirmModal(props)
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
       <div className="bg-white rounded-xl shadow-2xl w-[420px]">
@@ -778,9 +815,9 @@ function SKUConvertConfirmModal({
 
 // ─── Move Inventory Modal ─────────────────────────────────────────────────────
 
-type WarehouseWithLocs = { id: string; name: string; locations: { id: string; name: string }[] }
+export type WarehouseWithLocs = { id: string; name: string; locations: { id: string; name: string }[] }
 
-function MoveConfirmModal({
+export function useMoveConfirmModal({
   count,
   onMove,
   onClose,
@@ -816,6 +853,17 @@ function MoveConfirmModal({
     }
   }
 
+  return {
+    count, onMove, onClose, warehouses, setWarehouses, warehouseId, setWarehouseId, locationId,
+    setLocationId, moving, setMoving, err, setErr, locations, handleConfirm
+  }
+}
+
+function MoveConfirmModal(props: Parameters<typeof useMoveConfirmModal>[0]) {
+  const {
+    count, onMove, onClose, warehouses, setWarehouses, warehouseId, setWarehouseId, locationId,
+    setLocationId, moving, setMoving, err, setErr, locations, handleConfirm
+  } = useMoveConfirmModal(props)
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
       <div className="bg-white rounded-xl shadow-2xl w-[380px]">
@@ -877,7 +925,7 @@ function MoveConfirmModal({
   )
 }
 
-function MoveInventoryModal({ onClose }: { onClose: () => void }) {
+export function useMoveInventoryModal({ onClose }: { onClose: () => void }) {
   const [input,        setInput]        = useState('')
   const [results,      setResults]      = useState<{ found: BulkSerial[]; notFound: string[] } | null>(null)
   const [selected,     setSelected]     = useState<Set<string>>(new Set())
@@ -955,6 +1003,19 @@ function MoveInventoryModal({ onClose }: { onClose: () => void }) {
     }
   }
 
+  return {
+    onClose, input, setInput, results, setResults, selected, setSelected, loading, setLoading, err, setErr,
+    successMsg, setSuccessMsg, showConfirm, setShowConfirm, textareaRef, handleLookup, allSelected,
+    someSelected, toggleAll, toggleOne, handleMove
+  }
+}
+
+function MoveInventoryModal(props: Parameters<typeof useMoveInventoryModal>[0]) {
+  const {
+    onClose, input, setInput, results, setResults, selected, setSelected, loading, setLoading, err, setErr,
+    successMsg, setSuccessMsg, showConfirm, setShowConfirm, textareaRef, handleLookup, allSelected,
+    someSelected, toggleAll, toggleOne, handleMove
+  } = useMoveInventoryModal(props)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="bg-white rounded-xl shadow-2xl w-[760px] max-h-[88vh] flex flex-col">
@@ -1128,7 +1189,7 @@ function MoveInventoryModal({ onClose }: { onClose: () => void }) {
 
 // ─── Regrade Modal ───────────────────────────────────────────────────────────
 
-function RegradeModal({ warehouses, onClose }: {
+export function useRegradeModal({ warehouses, onClose }: {
   warehouses: Array<{ id: string; name: string; locations: { id: string; name: string }[] }>
   onClose:   () => void
 }) {
@@ -1331,6 +1392,29 @@ function RegradeModal({ warehouses, onClose }: {
     }
   }
 
+  return {
+    warehouses, onClose, mode, setMode, err, setErr, successMsg, setSuccessMsg, submitting, setSubmitting,
+    input, setInput, results, setResults, selected, setSelected, toGradeId, setToGradeId, gradeOptions,
+    setGradeOptions, loadingLookup, setLoadingLookup, textareaRef, handleLookup, allSelected, someSelected,
+    toggleAll, toggleOne, selectedSerials, canRegradeSerial, handleRegradeSerials, sku, setSku, suggestions,
+    setSuggestions, showDropdown, setShowDropdown, itemProduct, setItemProduct, itemGrades, setItemGrades,
+    skuLoading, setSkuLoading, skuErr, setSkuErr, warehouseId, setWarehouseId, locationId, setLocationId,
+    fromGradeId, setFromGradeId, toItemGradeId, setToItemGradeId, qtyStr, setQtyStr, qtyNum, debounceRef,
+    dropdownRef, handleItemSkuChange, selectItemProduct, filteredLocations, canSubmitItem, handleRegradeItem
+  }
+}
+
+function RegradeModal(props: Parameters<typeof useRegradeModal>[0]) {
+  const {
+    warehouses, onClose, mode, setMode, err, setErr, successMsg, setSuccessMsg, submitting, setSubmitting,
+    input, setInput, results, setResults, selected, setSelected, toGradeId, setToGradeId, gradeOptions,
+    setGradeOptions, loadingLookup, setLoadingLookup, textareaRef, handleLookup, allSelected, someSelected,
+    toggleAll, toggleOne, selectedSerials, canRegradeSerial, handleRegradeSerials, sku, setSku, suggestions,
+    setSuggestions, showDropdown, setShowDropdown, itemProduct, setItemProduct, itemGrades, setItemGrades,
+    skuLoading, setSkuLoading, skuErr, setSkuErr, warehouseId, setWarehouseId, locationId, setLocationId,
+    fromGradeId, setFromGradeId, toItemGradeId, setToItemGradeId, qtyStr, setQtyStr, qtyNum, debounceRef,
+    dropdownRef, handleItemSkuChange, selectItemProduct, filteredLocations, canSubmitItem, handleRegradeItem
+  } = useRegradeModal(props)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="bg-white rounded-xl shadow-2xl w-[760px] max-h-[88vh] flex flex-col">
@@ -1620,7 +1704,7 @@ function RegradeModal({ warehouses, onClose }: {
 
 // ─── Serials Modal ────────────────────────────────────────────────────────────
 
-function SerialsModal({
+export function useSerialsModal({
   product,
   location,
   gradeId,
@@ -1666,6 +1750,17 @@ function SerialsModal({
     return () => { cancelled = true }
   }, [product.id, location.id, gradeId])
 
+  return {
+    product, location, gradeId, onClose, serials, setSerials, loading, setLoading, err, setErr, copied,
+    setCopied, copySerials
+  }
+}
+
+function SerialsModal(props: Parameters<typeof useSerialsModal>[0]) {
+  const {
+    product, location, gradeId, onClose, serials, setSerials, loading, setLoading, err, setErr, copied,
+    setCopied, copySerials
+  } = useSerialsModal(props)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="bg-white rounded-xl shadow-2xl w-[520px] max-h-[82vh] flex flex-col">
@@ -1740,10 +1835,10 @@ function SerialsModal({
 
 // ─── Manual Add Modal ─────────────────────────────────────────────────────────
 
-const ADD_REASONS    = ['New Stock', 'Return', 'Order Edit'] as const
-const REMOVE_REASONS = ['Damaged', 'Lost', 'Theft', 'Adjustment', 'Manual FBA', 'Other'] as const
+export const ADD_REASONS    = ['New Stock', 'Return', 'Order Edit'] as const
+export const REMOVE_REASONS = ['Damaged', 'Lost', 'Theft', 'Adjustment', 'Manual FBA', 'Other'] as const
 
-function AddRemoveInventoryModal({ warehouses, onClose, onDone }: {
+export function useAddRemoveInventoryModal({ warehouses, onClose, onDone }: {
   warehouses: Array<{ id: string; name: string; locations: { id: string; name: string }[] }>
   onClose: () => void
   onDone:  () => void
@@ -1984,6 +2079,39 @@ function AddRemoveInventoryModal({ warehouses, onClose, onDone }: {
     } finally { setRemoveSubmitting(false) }
   }
 
+  return {
+    warehouses, onClose, onDone, mode, setMode, warehouseId, setWarehouseId, locationId, setLocationId,
+    filteredLocations, sku, setSku, suggestions, setSuggestions, showDropdown, setShowDropdown, product,
+    setProduct, skuLoading, setSkuLoading, skuErr, setSkuErr, grades, setGrades, gradeId, setGradeId, qtyStr,
+    setQtyStr, qty, addReason, setAddReason, vendors, setVendors, vendorId, setVendorId, costStr, setCostStr,
+    serials, setSerials, bulkText, setBulkText, bulkErr, setBulkErr, addSubmitting, setAddSubmitting, addErr,
+    setAddErr, debounceRef, serialRefs, dropdownRef, handleSkuChange, selectProduct, handleBulkChange,
+    confirmBulkPaste, bulkLines, bulkReady, handleSerialKeyDown, serialsFilled, serialsComplete,
+    serialValidationErr, setSerialValidationErr, serialsValidated, setSerialsValidated, canAdd,
+    serialsValidating, setSerialsValidating, validateSerials, handleAdd, removeInput, setRemoveInput,
+    removeResults, setRemoveResults, removeLoading, setRemoveLoading, removeReason, setRemoveReason,
+    fbaReference, setFbaReference, removeSubmitting, setRemoveSubmitting, removeErr, setRemoveErr,
+    removeSuccessMsg, setRemoveSuccessMsg, textareaRef, locationSelected, serialCount, handleRemoveLookup,
+    handleRemove
+  }
+}
+
+function AddRemoveInventoryModal(props: Parameters<typeof useAddRemoveInventoryModal>[0]) {
+  const {
+    warehouses, onClose, onDone, mode, setMode, warehouseId, setWarehouseId, locationId, setLocationId,
+    filteredLocations, sku, setSku, suggestions, setSuggestions, showDropdown, setShowDropdown, product,
+    setProduct, skuLoading, setSkuLoading, skuErr, setSkuErr, grades, setGrades, gradeId, setGradeId, qtyStr,
+    setQtyStr, qty, addReason, setAddReason, vendors, setVendors, vendorId, setVendorId, costStr, setCostStr,
+    serials, setSerials, bulkText, setBulkText, bulkErr, setBulkErr, addSubmitting, setAddSubmitting, addErr,
+    setAddErr, debounceRef, serialRefs, dropdownRef, handleSkuChange, selectProduct, handleBulkChange,
+    confirmBulkPaste, bulkLines, bulkReady, handleSerialKeyDown, serialsFilled, serialsComplete,
+    serialValidationErr, setSerialValidationErr, serialsValidated, setSerialsValidated, canAdd,
+    serialsValidating, setSerialsValidating, validateSerials, handleAdd, removeInput, setRemoveInput,
+    removeResults, setRemoveResults, removeLoading, setRemoveLoading, removeReason, setRemoveReason,
+    fbaReference, setFbaReference, removeSubmitting, setRemoveSubmitting, removeErr, setRemoveErr,
+    removeSuccessMsg, setRemoveSuccessMsg, textareaRef, locationSelected, serialCount, handleRemoveLookup,
+    handleRemove
+  } = useAddRemoveInventoryModal(props)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
@@ -2321,11 +2449,11 @@ function AddRemoveInventoryModal({ warehouses, onClose, onDone }: {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-type OpenModal = 'add' | 'sn-lookup' | 'move' | 'convert' | 'regrade'
+export type OpenModal = 'add' | 'sn-lookup' | 'move' | 'convert' | 'regrade'
 
 // ─── MP Sales detail modal (hover/click from the "MP Sales Recent" column) ────
 
-interface MpOrder {
+export interface MpOrder {
   orderId: string
   olmNumber: number | null
   marketplace: string
@@ -2335,7 +2463,7 @@ interface MpOrder {
   date: string
 }
 
-function MpSalesModal({
+export function useMpSalesModal({
   product, gradeId, gradeLabel, onClose,
 }: {
   product: Product
@@ -2376,6 +2504,17 @@ function MpSalesModal({
   const rangeBtn = (active: boolean) =>
     `h-7 px-2.5 rounded-md text-xs font-medium ${active ? 'bg-amazon-blue text-white' : 'bg-white border border-gray-300 text-gray-600 hover:bg-gray-50'}`
 
+  return {
+    product, gradeId, gradeLabel, onClose, rangeKey, setRangeKey, from, setFrom, to, setTo, units, setUnits,
+    orders, setOrders, loading, setLoading, err, setErr, load, mpLabel, rangeBtn
+  }
+}
+
+function MpSalesModal(props: Parameters<typeof useMpSalesModal>[0]) {
+  const {
+    product, gradeId, gradeLabel, onClose, rangeKey, setRangeKey, from, setFrom, to, setTo, units, setUnits,
+    orders, setOrders, loading, setLoading, err, setErr, load, mpLabel, rangeBtn
+  } = useMpSalesModal(props)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
       <div className="bg-white rounded-xl shadow-2xl w-[660px] max-h-[82vh] flex flex-col" onClick={e => e.stopPropagation()}>
@@ -2453,8 +2592,8 @@ function MpSalesModal({
   )
 }
 
-type MpFacet = 'amazon' | 'backmarket' | 'none' | 'not_amazon' | 'not_backmarket'
-const MP_FACETS: { key: MpFacet; label: string; divider?: boolean }[] = [
+export type MpFacet = 'amazon' | 'backmarket' | 'none' | 'not_amazon' | 'not_backmarket'
+export const MP_FACETS: { key: MpFacet; label: string; divider?: boolean }[] = [
   { key: 'amazon', label: 'Amazon' },
   { key: 'backmarket', label: 'Back Market' },
   { key: 'none', label: 'None' },
@@ -2467,13 +2606,31 @@ const MP_FACETS: { key: MpFacet; label: string; divider?: boolean }[] = [
  * Marketplace column cell: a mapping is matched only when its gradeId equals
  * the row's grade (both-null included). "none" = live on neither marketplace.
  */
-function marketplaceFlags(item: InventoryItem) {
+export function marketplaceFlags(item: InventoryItem) {
   const matched = (item.product.marketplaceSkus ?? []).filter(
     s => (s.gradeId ?? null) === (item.grade?.id ?? null),
   )
   const amazon = matched.some(s => s.marketplace === 'amazon')
   const backmarket = matched.some(s => s.marketplace === 'backmarket')
   return { amazon, backmarket, none: !amazon && !backmarket }
+}
+
+/**
+ * Marketplace-column presence for a row (mirrors the desktop "Market" cell):
+ * Amazon MFN / FBA / Back Market at the row's grade, and whether every SKU on
+ * that marketplace is suspended (rendered red).
+ */
+export function marketplacePresence(item: InventoryItem) {
+  const matched = (item.product.marketplaceSkus ?? []).filter(s => (s.gradeId ?? null) === (item.grade?.id ?? null))
+  const amazonSkus = matched.filter(s => s.marketplace === 'amazon')
+  const bmSkus = matched.filter(s => s.marketplace === 'backmarket')
+  return {
+    hasMfn: amazonSkus.some(s => s.fulfillmentChannel !== 'FBA'),
+    hasFba: amazonSkus.some(s => s.fulfillmentChannel === 'FBA'),
+    hasBm: bmSkus.length > 0,
+    amazonSuspended: amazonSkus.length > 0 && amazonSkus.every(s => s.suspended),
+    bmSuspended: bmSkus.length > 0 && bmSkus.every(s => s.suspended),
+  }
 }
 
 /** Checkbox dropdown to filter rows by which marketplace(s) a SKU is live on. */
@@ -2544,7 +2701,9 @@ function MarketplaceFilter({
   )
 }
 
-export default function InventoryView({ openModal }: { openModal?: OpenModal } = {}) {
+export type SortKey = 'sku' | 'description' | 'grade' | 'warehouse' | 'location' | 'type' | 'onHand' | 'reserved' | 'available' | 'mpSales' | 'value' | 'marketplace' | 'avgCost'
+
+export function useInventoryView({ openModal }: { openModal?: OpenModal } = {}) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [items,        setItems]        = useState<InventoryItem[]>([])
@@ -2592,8 +2751,33 @@ export default function InventoryView({ openModal }: { openModal?: OpenModal } =
   // Track pre-aged filter values so we can restore on toggle off
   const prevFiltersRef = useRef<{ warehouseId: string; locationId: string } | null>(null)
 
+  // Aged >30d FG toggle (shared by desktop + mobile views).
+  function toggleAgedFg() {
+    setAgedFg(prev => {
+      if (!prev) {
+        // Turning ON — save current filters and auto-select FG location
+        prevFiltersRef.current = { warehouseId, locationId }
+        const fgLoc = warehouses.flatMap(w => w.locations).find(l => l.isFinishedGoods)
+        if (fgLoc) {
+          const parentWh = warehouses.find(w => w.locations.some(loc => loc.id === fgLoc.id))
+          if (parentWh) setWarehouseId(parentWh.id)
+          // locationId will reset via useEffect on warehouseId change, so set it after a tick
+          setTimeout(() => setLocationId(fgLoc.id), 0)
+        }
+      } else {
+        // Turning OFF — restore previous filters
+        const prev = prevFiltersRef.current
+        if (prev) {
+          setWarehouseId(prev.warehouseId)
+          setTimeout(() => setLocationId(prev.locationId), 0)
+          prevFiltersRef.current = null
+        }
+      }
+      return !prev
+    })
+  }
+
   // Sort state
-  type SortKey = 'sku' | 'description' | 'grade' | 'warehouse' | 'location' | 'type' | 'onHand' | 'reserved' | 'available' | 'mpSales' | 'value' | 'marketplace' | 'avgCost'
   const [sortKey, setSortKey] = useState<SortKey | null>(null)
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
 
@@ -2765,6 +2949,29 @@ export default function InventoryView({ openModal }: { openModal?: OpenModal } =
     XLSX.writeFile(wb, `inventory-${stamp}.xlsx`)
   }
 
+  return {
+    openModal, router, searchParams, items, setItems, warehouses, setWarehouses, loading, setLoading, err,
+    setErr, warehouseId, setWarehouseId, locationId, setLocationId, search, setSearch, gradeId, setGradeId,
+    allGrades, setAllGrades, mpFilter, setMpFilter, toggleMpFacet, serialTarget, setSerialTarget, mpTarget,
+    setMpTarget, mpHoverTimer, mpTargetFor, scheduleMpOpen, cancelMpOpen, openMpNow, showLookup,
+    setShowLookup, showMove, setShowMove, showConvert, setShowConvert, showInventory, setShowInventory,
+    showRegrade, setShowRegrade, agedFg, setAgedFg, toggleAgedFg, prevFiltersRef, sortKey, setSortKey, sortDir, setSortDir,
+    toggleSort, sortArrow, visibleItems, sortedItems, filteredLocations, load, totalOnHand, totalReserved,
+    totalAvailable, totalValue, skusCopied, setSkusCopied, copyFilteredSkus, exportXlsx
+  }
+}
+
+export default function InventoryView(props: Parameters<typeof useInventoryView>[0]) {
+  const {
+    openModal, router, searchParams, items, setItems, warehouses, setWarehouses, loading, setLoading, err,
+    setErr, warehouseId, setWarehouseId, locationId, setLocationId, search, setSearch, gradeId, setGradeId,
+    allGrades, setAllGrades, mpFilter, setMpFilter, toggleMpFacet, serialTarget, setSerialTarget, mpTarget,
+    setMpTarget, mpHoverTimer, mpTargetFor, scheduleMpOpen, cancelMpOpen, openMpNow, showLookup,
+    setShowLookup, showMove, setShowMove, showConvert, setShowConvert, showInventory, setShowInventory,
+    showRegrade, setShowRegrade, agedFg, setAgedFg, toggleAgedFg, prevFiltersRef, sortKey, setSortKey, sortDir, setSortDir,
+    toggleSort, sortArrow, visibleItems, sortedItems, filteredLocations, load, totalOnHand, totalReserved,
+    totalAvailable, totalValue, skusCopied, setSkusCopied, copyFilteredSkus, exportXlsx
+  } = useInventoryView(props)
   return (
     <div className="flex-1 overflow-auto px-6 py-4">
       {/* Toolbar */}
@@ -2804,30 +3011,7 @@ export default function InventoryView({ openModal }: { openModal?: OpenModal } =
 
         <button
           type="button"
-          onClick={() => {
-            setAgedFg(prev => {
-              if (!prev) {
-                // Turning ON — save current filters and auto-select FG location
-                prevFiltersRef.current = { warehouseId, locationId }
-                const fgLoc = warehouses.flatMap(w => w.locations).find(l => l.isFinishedGoods)
-                if (fgLoc) {
-                  const parentWh = warehouses.find(w => w.locations.some(loc => loc.id === fgLoc.id))
-                  if (parentWh) setWarehouseId(parentWh.id)
-                  // locationId will reset via useEffect on warehouseId change, so set it after a tick
-                  setTimeout(() => setLocationId(fgLoc.id), 0)
-                }
-              } else {
-                // Turning OFF — restore previous filters
-                const prev = prevFiltersRef.current
-                if (prev) {
-                  setWarehouseId(prev.warehouseId)
-                  setTimeout(() => setLocationId(prev.locationId), 0)
-                  prevFiltersRef.current = null
-                }
-              }
-              return !prev
-            })
-          }}
+          onClick={toggleAgedFg}
           className={
             agedFg
               ? 'flex items-center gap-1.5 h-9 px-3 rounded-md border text-sm font-medium transition-colors bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100'
