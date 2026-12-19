@@ -1,0 +1,53 @@
+/* Phone adaptations for desktop fulfillment modals reused on /m/fulfillment.
+   Markup and behaviour of the wrapped components stay unchanged. */
+
+.fulfillment-phone-frame > div {
+  align-items: flex-end !important;
+  padding: 0 !important;
+}
+.fulfillment-phone-frame > div > div {
+  width: 100% !important;
+  max-width: 32rem !important;
+  max-height: 94dvh !important;
+  border-bottom-left-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  border-top-left-radius: 1rem !important;
+  border-top-right-radius: 1rem !important;
+}
+.fulfillment-phone-frame input:not([type='checkbox']):not([type='radio']),
+.fulfillment-phone-frame select,
+.fulfillment-phone-frame textarea {
+  font-size: 16px !important;
+}
+.fulfillment-phone-frame input:not([type='checkbox']):not([type='radio']),
+.fulfillment-phone-frame select {
+  min-height: 44px;
+}
+.fulfillment-phone-frame button {
+  min-height: 40px;
+}
+
+/* LabelPanel is a 480px right-side drawer on desktop. On a phone it fills the screen. */
+.fulfillment-label-sheet > div {
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+.fulfillment-label-sheet input:not([type='checkbox']):not([type='radio']),
+.fulfillment-label-sheet select,
+.fulfillment-label-sheet textarea {
+  font-size: 16px !important;
+}
+.fulfillment-label-sheet input:not([type='checkbox']):not([type='radio']),
+.fulfillment-label-sheet select {
+  min-height: 44px;
+}
+
+/* Shipping batches view uses desktop table padding; keep it readable on a phone. */
+.fulfillment-batches {
+  padding-bottom: 1rem;
+}
+.fulfillment-batches table {
+  font-size: 12px;
+}

@@ -9664,3 +9664,33 @@ export default function UnshippedOrders() {
     </div>
   )
 }
+
+// Named exports so the phone fulfillment page (/m/fulfillment) can reuse the
+// exact same modals, types, and helpers as this desktop grid. The default
+// export and all desktop behaviour above are unchanged.
+export type {
+  Order, OrderItem, ActiveTab, SSAccount, ShippingPreset, PackagePreset,
+  OrderInventoryData, BulkOrderInventory, SyncJob, Pagination,
+}
+export {
+  isMysteryOrder,
+  ProcessOrderModal,
+  BulkProcessModal,
+  VerifyOrderModal,
+  WholesaleProcessModal,
+  WholesaleSerializeModal,
+  WholesaleShipModal,
+  UnserializeModal,
+  ManualShipModal,
+  BmShipModal,
+  OrderDetailModal,
+  ConnectSSModal,
+  LabelPanel,
+  PresetManagementModal,
+  PackagePresetManagementModal,
+  BatchHistoryModal,
+  ShippingBatchesView,
+  UploadLabelsModal,
+  LabelBatchModal,
+  SyncProgressRow,
+}
