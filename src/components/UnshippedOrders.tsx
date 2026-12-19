@@ -5,7 +5,7 @@ import {
   Download, Link2, CheckCircle2, Truck, Settings, FlaskConical, ClipboardCheck,
   MapPin, Printer, RotateCcw, Hash, XCircle, ExternalLink, Phone, FileText, Eye,
   AlertTriangle, Pencil, Tag, History, ChevronDown, ChevronUp, Ban, ShieldCheck, ScanLine, Clock, GripVertical,
-  Loader2, Scale, Leaf, Plus, Upload, Trash2, Layers,
+  Loader2, Scale, Leaf, Plus, Upload, Trash2, Layers, MoreHorizontal,
 } from 'lucide-react'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { clsx } from 'clsx'
@@ -6372,6 +6372,7 @@ export default function UnshippedOrders() {
   const [syncing, setSyncing]             = useState(false)
   const [syncSource, setSyncSource]       = useState<'all' | 'amazon' | 'backmarket'>('all')
   const [noriOpen, setNoriOpen]           = useState(false) // compact "Nori" toolbar menu
+  const [toolsOpen, setToolsOpen]         = useState(false) // desktop "Tools" overflow for sync / ShipStation actions
   const [refreshingSS, setRefreshingSS]   = useState(false) // "Refresh ShipStation" (store refresh) button
   // Auto-refresh the ShipStation store pull on an interval (opt-in, persisted).
   const [autoRefreshSS, setAutoRefreshSS] = useState(false)
@@ -8005,12 +8006,19 @@ export default function UnshippedOrders() {
   const shippedTodayCount = tabCounts?.shippedToday ?? 0
 
   return (
-    <div className="flex flex-col h-full relative">
-      {/* Shipped today badge — positioned in the page header top-right */}
-      <div className="absolute top-[-52px] right-6 z-10 flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5">
-        <Truck size={14} className="text-green-600" />
-        <span className="text-xs font-medium text-green-700">Shipped Today</span>
-        <span className="text-sm font-bold text-green-800 tabular-nums">{shippedTodayCount}</span>
+    <div className="flex flex-col h-full relative bg-[#F4F7FB]">
+      <div className="px-6 pt-3 pb-2 flex items-start justify-between gap-4 shrink-0">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900">Order Fulfillment</h1>
+          <p className="text-sm text-gray-500 mt-0.5">Manage orders through the fulfillment pipeline — process, serialize, verify, and ship.</p>
+        </div>
+        <div className="flex items-center gap-2.5 bg-white border border-green-100 shadow-sm rounded-full px-3.5 py-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-green-50">
+            <Truck size={14} className="text-green-600" />
+          </span>
+          <span className="text-xs font-medium text-green-700">Shipped Today</span>
+          <span className="text-sm font-bold text-green-800 tabular-nums">{shippedTodayCount}</span>
+        </div>
       </div>
 
       {/* Modals */}
@@ -8299,209 +8307,302 @@ export default function UnshippedOrders() {
 
       {/* Due-out counter */}
       {dueCount > 0 && (
-        <div className="flex items-center gap-2 px-6 py-2 border-b bg-red-50 border-red-200">
+        <div className="mx-6 mb-2 flex items-center gap-2 rounded-2xl border border-red-100 bg-red-50 px-4 py-2">
           <AlertCircle size={14} className="text-red-600 shrink-0" />
-          <span className="text-sm font-bold text-red-700">
+          <span className="text-sm font-semibold text-red-700">
             {dueCount} Order{dueCount !== 1 ? 's' : ''} Due Out By Today
           </span>
         </div>
       )}
 
-      {/* ── Toolbar Row 1: Navigation & Search ─────────────────────────────── */}
-      <div className="flex items-center gap-2 px-4 py-2 border-b bg-gray-50">
-        {/* Search */}
-        <div className="relative">
-          <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-          <input type="text" placeholder="Order ID, SKU, or tracking…" value={search} onChange={e => setSearch(e.target.value)}
-            className="h-8 pl-7 pr-2 rounded border border-gray-300 text-xs focus:outline-none focus:ring-1 focus:ring-amazon-blue w-48" />
+      {/* ── Pipeline tabs ──────────────────────────────────────────────────── */}
+      <div className="px-6 pb-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-white border border-slate-200/80 shadow-sm p-1.5">
+          {(Object.keys(TAB_LABELS) as ActiveTab[]).map(tab => {
+            const count =
+              tab === 'pending'   ? tabCounts?.pending :
+              tab === 'unshipped' ? tabCounts?.unshipped :
+              tab === 'awaiting'  ? tabCounts?.awaiting :
+              tab === 'batches'   ? (activeBatchCount || undefined) : undefined
+            const batchActive = tab === 'batches' && activeBatchCount > 0
+            return (
+              <button key={tab} onClick={() => setActiveTab(tab)}
+                className={clsx('flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap',
+                  activeTab === tab ? 'bg-amazon-blue text-white shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-slate-50')}>
+                {batchActive && <RefreshCcw size={11} className={clsx('animate-spin shrink-0', activeTab === tab ? 'text-white' : 'text-indigo-500')} />}
+                {TAB_LABELS[tab]}
+                {count !== undefined && count > 0 && (
+                  <span className={clsx('rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none',
+                    batchActive ? (activeTab === tab ? 'bg-white/20 text-white' : 'bg-indigo-500 text-white')
+                    : activeTab === tab ? 'bg-white/20 text-white' : 'bg-slate-100 text-gray-600')}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            )
+          })}
         </div>
-
-        {/* Scan-to-ship (awaiting tab only) */}
-        {activeTab === 'awaiting' && (
-          <div className="relative">
-            <ScanLine size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-purple-400 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Scan serial to ship…"
-              value={scanInput}
-              onChange={e => setScanInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleScanSerial(scanInput) }}
-              disabled={scanLoading || !selectedAccountId}
-              className="h-8 pl-7 pr-2 rounded border border-purple-300 bg-purple-50 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-purple-500 w-52 placeholder:text-purple-300 disabled:opacity-50"
-            />
-            {scanLoading && <RefreshCcw size={11} className="absolute right-2 top-1/2 -translate-y-1/2 animate-spin text-purple-400" />}
-          </div>
-        )}
-
-        <div className="flex-1" />
-
-        {/* Amazon Buy Shipping carrier preferences */}
-        <a href="https://sellercentral.amazon.com/carrier-preferences/main" target="_blank" rel="noopener noreferrer"
-          className="flex items-center gap-1 h-8 px-2.5 rounded border border-gray-300 text-[11px] font-medium text-gray-600 hover:border-amazon-blue hover:text-amazon-blue transition-colors">
-          <ExternalLink size={11} /> Manage Amazon Carrier Accounts
-        </a>
-
-        {/* Sync status — tiny indicator in toolbar */}
-        {syncing && <span className="text-[10px] text-gray-400 flex items-center gap-1"><RefreshCcw size={10} className="animate-spin" />Syncing…</span>}
-
-        {/* Sync & data controls */}
-        <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
-          <span className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider select-none">Sync</span>
-          <button onClick={checkCancellations} disabled={checkingCancels || !selectedAccountId}
-            title={!selectedAccountId ? 'Select an Amazon account first' : 'Check unshipped Amazon orders for buyer cancellation requests'}
-            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-semibold transition-colors',
-              checkingCancels || !selectedAccountId
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : cancelFlagged && cancelFlagged.length > 0
-                  ? 'bg-amber-500 text-white hover:bg-amber-600'
-                  : 'bg-amber-100 border border-amber-300 text-amber-800 hover:bg-amber-200')}>
-            {checkingCancels
-              ? <><RefreshCcw size={12} className="animate-spin" /> {cancelProgress ?? 'Checking…'}</>
-              : <><AlertTriangle size={12} /> Check Cancels{cancelFlagged && cancelFlagged.length > 0 ? ` (${cancelFlagged.length})` : ''}</>
-            }
-          </button>
-          <button onClick={checkShipStationSync} disabled={ssEnriching || !selectedAccountId || !ssAccount}
-            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-medium transition-colors',
-              ssEnriching || !selectedAccountId || !ssAccount
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : ssEnrichResult && ssEnrichResult.enriched > 0
-                  ? 'bg-blue-500 text-white hover:bg-blue-600'
-                  : 'bg-white border border-gray-300 text-gray-700 hover:border-blue-400 hover:text-blue-700')}
-            title={selectedOrderIds.size > 0 ? `Sync ${selectedOrderIds.size} selected orders` : 'Sync all orders needing SS data'}>
-            {ssEnriching
-              ? <><RefreshCcw size={12} className="animate-spin" /> {ssProgress || 'SS…'}</>
-              : <><Link2 size={12} /> SS Sync{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ssEnrichResult ? ` (${ssEnrichResult.enriched})` : ''}</>
-            }
-          </button>
-          <button onClick={refreshShipStation} disabled={refreshingSS || !ssAccount}
-            title={!ssAccount ? 'Connect a ShipStation account first' : 'Refresh all ShipStation stores (pull new orders into ShipStation)'}
-            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded text-xs font-medium transition-colors',
-              refreshingSS || !ssAccount
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : 'bg-white border border-gray-300 text-gray-700 hover:border-blue-400 hover:text-blue-700')}>
-            {refreshingSS
-              ? <><Loader2 size={12} className="animate-spin" /> Refreshing…</>
-              : <><RefreshCcw size={12} /> Refresh ShipStation</>}
-          </button>
-          <button
-            onClick={() => {
-              const next = !autoRefreshSS
-              setAutoRefreshSS(next)
-              try { localStorage.setItem('ssAutoRefresh', next ? '1' : '0') } catch { /* */ }
-            }}
-            disabled={!ssAccount}
-            role="switch"
-            aria-checked={autoRefreshSS}
-            title={!ssAccount ? 'Connect a ShipStation account first' : 'Toggle automatic ShipStation refresh'}
-            className={clsx('flex items-center gap-1.5 h-8 px-2.5 rounded border text-xs font-medium transition-colors',
-              !ssAccount ? 'opacity-50 cursor-not-allowed border-gray-300 bg-white text-gray-400'
-                : autoRefreshSS ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
-                  : 'border-gray-300 bg-white text-gray-600 hover:border-blue-400 hover:text-blue-700')}>
-            <span className={clsx('inline-block h-2 w-2 rounded-full', autoRefreshSS ? 'bg-white' : 'bg-gray-400')} />
-            Auto {autoRefreshSS ? 'On' : 'Off'}
-          </button>
-          <select value={autoRefreshMin} disabled={!ssAccount || !autoRefreshSS}
-            onChange={e => { const v = Number(e.target.value); setAutoRefreshMin(v); try { localStorage.setItem('ssAutoRefreshMin', String(v)) } catch { /* */ } }}
-            title="Auto-refresh interval"
-            className="h-8 px-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50">
-            {[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>every {m}m</option>)}
-          </select>
-          {lastSSRefresh && (
-            <span className="text-[11px] text-gray-400 whitespace-nowrap" title={`Last ShipStation refresh: ${new Date(lastSSRefresh).toLocaleString()}`}>
-              Last refreshed {new Date(lastSSRefresh).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-            </span>
-          )}
-          <div className="flex items-center">
-            <select
-              value={syncSource}
-              onChange={e => setSyncSource(e.target.value as 'all' | 'amazon' | 'backmarket')}
-              disabled={syncing}
-              className="h-8 rounded-l border border-r-0 border-gray-300 px-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-amazon-blue"
-            >
-              <option value="all">All</option>
-              <option value="amazon">Amazon</option>
-              <option value="backmarket">Back Market</option>
-            </select>
-            <button onClick={startSync} disabled={syncing || !selectedAccountId}
-              className={clsx('flex items-center gap-1.5 h-8 px-3 rounded-r text-xs font-medium transition-colors',
-                syncing || !selectedAccountId ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-amazon-blue text-white hover:bg-blue-700')}>
-              <Package size={12} />{syncing ? 'Syncing…' : 'Sync'}
-            </button>
-          </div>
-          {/* Nori — a compact button that exposes the Nori integration actions
-              (UPS Link / Unlink / Check Status) + recent results. */}
-          <div className="relative">
-            <button onClick={() => setNoriOpen(o => !o)} aria-expanded={noriOpen} title="Nori actions"
-              className="flex items-center gap-1 h-8 px-2.5 rounded text-xs font-semibold bg-white border border-gray-300 text-gray-700 hover:border-emerald-400 hover:text-emerald-700 transition-colors">
-              <Leaf size={12} /> Nori <ChevronDown size={11} className={clsx('transition-transform', noriOpen && 'rotate-180')} />
-            </button>
-            {noriOpen && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => setNoriOpen(false)} />
-                <div className="absolute right-0 mt-1 z-40 w-[380px] max-h-[70vh] overflow-auto rounded-lg bg-white border border-gray-200 shadow-xl p-3">
-                  <NoriControlPanel />
-                </div>
-              </>
-            )}
-          </div>
-          {syncing && (
-            <button onClick={resetSync} title="Reset stuck sync job"
-              className="flex items-center gap-1 h-8 px-2 rounded text-xs font-medium bg-white border border-red-300 text-red-600 hover:bg-red-50">
-              <XCircle size={12} /> Reset
-            </button>
-          )}
-        </div>
-
-        {/* Divider */}
-        <div className="w-px h-6 bg-gray-300" />
-
-        {/* ShipStation status */}
-        {ssAccount ? (
-          <div className="flex items-center gap-1">
-            <span className="flex items-center gap-1 text-xs text-green-700 bg-green-50 border border-green-200 px-2 py-1 rounded">
-              <CheckCircle2 size={11} /> {ssAccount.name}
-            </span>
-            <a href="/shipstation" title="ShipStation Settings" className="p-1 text-gray-400 hover:text-amazon-blue rounded"><Settings size={13} /></a>
-          </div>
-        ) : (
-          <button onClick={() => setShowConnectSS(true)} className="flex items-center gap-1 h-8 px-2.5 rounded border border-dashed border-gray-300 text-xs text-gray-600 hover:border-amazon-blue hover:text-amazon-blue transition-colors">
-            <Link2 size={12} /> Connect SS
-          </button>
-        )}
       </div>
 
-      {/* ── Toolbar Row 2: Presets & Rate Shopping ──────────────────────────── */}
+      {/* ── Find, filter, and primary actions ──────────────────────────────── */}
+      <div className="px-6 pb-2 shrink-0">
+        <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[220px] flex-1 max-w-sm">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              <input type="text" placeholder="Order ID, SKU, or tracking…" value={search} onChange={e => setSearch(e.target.value)}
+                className="h-10 w-full pl-9 pr-3 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:outline-none focus:ring-2 focus:ring-amazon-blue/30 focus:border-amazon-blue focus:bg-white" />
+            </div>
+
+            {activeTab === 'awaiting' && (
+              <div className="relative">
+                <ScanLine size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-purple-400 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Scan serial to ship…"
+                  value={scanInput}
+                  onChange={e => setScanInput(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') handleScanSerial(scanInput) }}
+                  disabled={scanLoading || !selectedAccountId}
+                  className="h-10 pl-9 pr-3 rounded-xl border border-purple-200 bg-purple-50 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-purple-400/40 w-56 placeholder:text-purple-300 disabled:opacity-50"
+                />
+                {scanLoading && <RefreshCcw size={12} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-purple-400" />}
+              </div>
+            )}
+
+            <div className="flex-1" />
+
+            {syncing && <span className="text-[11px] text-gray-400 flex items-center gap-1"><RefreshCcw size={11} className="animate-spin" />Syncing…</span>}
+
+            <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 overflow-hidden">
+              <select
+                value={syncSource}
+                onChange={e => setSyncSource(e.target.value as 'all' | 'amazon' | 'backmarket')}
+                disabled={syncing}
+                className="h-10 px-3 text-xs bg-transparent focus:outline-none"
+              >
+                <option value="all">All sources</option>
+                <option value="amazon">Amazon</option>
+                <option value="backmarket">Back Market</option>
+              </select>
+              <button onClick={startSync} disabled={syncing || !selectedAccountId}
+                className={clsx('flex items-center gap-1.5 h-10 px-4 text-xs font-semibold transition-colors',
+                  syncing || !selectedAccountId ? 'bg-slate-200 text-gray-400 cursor-not-allowed' : 'bg-amazon-blue text-white hover:bg-blue-700')}>
+                <Package size={13} />{syncing ? 'Syncing…' : 'Sync'}
+              </button>
+            </div>
+
+            <div className="relative">
+              <button onClick={() => setNoriOpen(o => !o)} aria-expanded={noriOpen} title="Nori actions"
+                className="flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-gray-700 hover:border-emerald-400 hover:text-emerald-700 transition-colors">
+                <Leaf size={13} /> Nori <ChevronDown size={12} className={clsx('transition-transform', noriOpen && 'rotate-180')} />
+              </button>
+              {noriOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setNoriOpen(false)} />
+                  <div className="absolute right-0 mt-2 z-40 w-[380px] max-h-[70vh] overflow-auto rounded-2xl bg-white border border-gray-200 shadow-xl p-3">
+                    <NoriControlPanel />
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="relative">
+              <button onClick={() => setToolsOpen(o => !o)} aria-expanded={toolsOpen} title="Sync, ShipStation, and carrier tools"
+                className="flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-medium bg-white border border-slate-200 text-gray-600 hover:border-slate-300 hover:text-gray-800 transition-colors">
+                <MoreHorizontal size={14} /> Tools <ChevronDown size={12} className={clsx('transition-transform', toolsOpen && 'rotate-180')} />
+              </button>
+              {toolsOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setToolsOpen(false)} />
+                  <div className="absolute right-0 mt-2 z-40 w-[340px] rounded-2xl bg-white border border-gray-200 shadow-xl p-3 space-y-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 px-1">Data &amp; shipping tools</p>
+                    <button onClick={checkCancellations} disabled={checkingCancels || !selectedAccountId}
+                      title={!selectedAccountId ? 'Select an Amazon account first' : 'Check unshipped Amazon orders for buyer cancellation requests'}
+                      className={clsx('w-full flex items-center gap-2 h-10 px-3 rounded-xl text-xs font-semibold transition-colors',
+                        checkingCancels || !selectedAccountId
+                          ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                          : cancelFlagged && cancelFlagged.length > 0
+                            ? 'bg-amber-500 text-white hover:bg-amber-600'
+                            : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100')}>
+                      {checkingCancels
+                        ? <><RefreshCcw size={13} className="animate-spin" /> {cancelProgress ?? 'Checking…'}</>
+                        : <><AlertTriangle size={13} /> Check Cancels{cancelFlagged && cancelFlagged.length > 0 ? ` (${cancelFlagged.length})` : ''}</>
+                      }
+                    </button>
+                    <button onClick={checkShipStationSync} disabled={ssEnriching || !selectedAccountId || !ssAccount}
+                      className={clsx('w-full flex items-center gap-2 h-10 px-3 rounded-xl text-xs font-medium transition-colors',
+                        ssEnriching || !selectedAccountId || !ssAccount
+                          ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                          : ssEnrichResult && ssEnrichResult.enriched > 0
+                            ? 'bg-blue-500 text-white hover:bg-blue-600'
+                            : 'bg-white border border-slate-200 text-gray-700 hover:border-blue-400 hover:text-blue-700')}
+                      title={selectedOrderIds.size > 0 ? `Sync ${selectedOrderIds.size} selected orders` : 'Sync all orders needing SS data'}>
+                      {ssEnriching
+                        ? <><RefreshCcw size={13} className="animate-spin" /> {ssProgress || 'SS…'}</>
+                        : <><Link2 size={13} /> SS Sync{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ssEnrichResult ? ` (${ssEnrichResult.enriched})` : ''}</>
+                      }
+                    </button>
+                    <button onClick={refreshShipStation} disabled={refreshingSS || !ssAccount}
+                      title={!ssAccount ? 'Connect a ShipStation account first' : 'Refresh all ShipStation stores (pull new orders into ShipStation)'}
+                      className={clsx('w-full flex items-center gap-2 h-10 px-3 rounded-xl text-xs font-medium transition-colors',
+                        refreshingSS || !ssAccount
+                          ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                          : 'bg-white border border-slate-200 text-gray-700 hover:border-blue-400 hover:text-blue-700')}>
+                      {refreshingSS
+                        ? <><Loader2 size={13} className="animate-spin" /> Refreshing…</>
+                        : <><RefreshCcw size={13} /> Refresh ShipStation</>}
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => {
+                          const next = !autoRefreshSS
+                          setAutoRefreshSS(next)
+                          try { localStorage.setItem('ssAutoRefresh', next ? '1' : '0') } catch { /* */ }
+                        }}
+                        disabled={!ssAccount}
+                        role="switch"
+                        aria-checked={autoRefreshSS}
+                        title={!ssAccount ? 'Connect a ShipStation account first' : 'Toggle automatic ShipStation refresh'}
+                        className={clsx('flex-1 flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border text-xs font-medium transition-colors',
+                          !ssAccount ? 'opacity-50 cursor-not-allowed border-gray-300 bg-white text-gray-400'
+                            : autoRefreshSS ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                              : 'border-slate-200 bg-white text-gray-600 hover:border-blue-400 hover:text-blue-700')}>
+                        <span className={clsx('inline-block h-2 w-2 rounded-full', autoRefreshSS ? 'bg-white' : 'bg-gray-400')} />
+                        Auto {autoRefreshSS ? 'On' : 'Off'}
+                      </button>
+                      <select value={autoRefreshMin} disabled={!ssAccount || !autoRefreshSS}
+                        onChange={e => { const v = Number(e.target.value); setAutoRefreshMin(v); try { localStorage.setItem('ssAutoRefreshMin', String(v)) } catch { /* */ } }}
+                        title="Auto-refresh interval"
+                        className="h-10 px-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-gray-700 outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50">
+                        {[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>every {m}m</option>)}
+                      </select>
+                    </div>
+                    {lastSSRefresh && (
+                      <p className="text-[11px] text-gray-400 px-1" title={`Last ShipStation refresh: ${new Date(lastSSRefresh).toLocaleString()}`}>
+                        Last refreshed {new Date(lastSSRefresh).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                      </p>
+                    )}
+                    {syncing && (
+                      <button onClick={resetSync} title="Reset stuck sync job"
+                        className="w-full flex items-center gap-2 h-10 px-3 rounded-xl text-xs font-medium bg-white border border-red-200 text-red-600 hover:bg-red-50">
+                        <XCircle size={13} /> Reset stuck sync
+                      </button>
+                    )}
+                    <a href="https://sellercentral.amazon.com/carrier-preferences/main" target="_blank" rel="noopener noreferrer"
+                      className="w-full flex items-center gap-2 h-10 px-3 rounded-xl border border-slate-200 text-xs font-medium text-gray-600 hover:border-amazon-blue hover:text-amazon-blue transition-colors">
+                      <ExternalLink size={13} /> Manage Amazon Carrier Accounts
+                    </a>
+                    {ssAccount ? (
+                      <div className="flex items-center gap-2 px-1">
+                        <span className="flex items-center gap-1.5 text-xs text-green-700 bg-green-50 border border-green-200 px-2.5 py-1.5 rounded-full">
+                          <CheckCircle2 size={12} /> {ssAccount.name}
+                        </span>
+                        <a href="/shipstation" title="ShipStation Settings" className="p-2 text-gray-400 hover:text-amazon-blue rounded-xl hover:bg-slate-50"><Settings size={14} /></a>
+                      </div>
+                    ) : (
+                      <button onClick={() => { setShowConnectSS(true); setToolsOpen(false) }} className="w-full flex items-center gap-2 h-10 px-3 rounded-xl border border-dashed border-slate-300 text-xs text-gray-600 hover:border-amazon-blue hover:text-amazon-blue transition-colors">
+                        <Link2 size={13} /> Connect ShipStation
+                      </button>
+                    )}
+                    <button
+                      onClick={() => { setShowBatchHistory(true); setToolsOpen(false) }}
+                      className="w-full flex items-center gap-2 h-10 px-3 rounded-xl border border-slate-200 text-xs text-gray-600 hover:border-indigo-400 hover:text-indigo-700 transition-colors"
+                      title="View label batch history"
+                    >
+                      <History size={13} /> Batch history
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              { key: 'all',         label: 'All' },
+              { key: 'amazon',      label: 'Amazon' },
+              { key: 'backmarket',  label: 'Back Market' },
+              { key: 'wholesale',   label: 'Wholesale' },
+              { key: 'accessorial', label: 'Accessorial' },
+            ] as const).map(ch => (
+              <button key={ch.key} onClick={() => setFilterChannel(ch.key)}
+                className={clsx('px-3 py-1.5 rounded-full text-[11px] font-medium transition-colors',
+                  filterChannel === ch.key
+                    ? 'bg-amazon-blue text-white shadow-sm'
+                    : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700')}>
+                {ch.label}
+              </button>
+            ))}
+            <label className={clsx(
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none ml-1',
+              filterPrime
+                ? 'bg-[#00A8E0] text-white'
+                : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700',
+            )}>
+              <input type="checkbox" checked={filterPrime} onChange={e => setFilterPrime(e.target.checked)} className="sr-only" />
+              <span className="italic font-black tracking-wider text-[10px]">prime</span>
+            </label>
+            <label className={clsx(
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
+              filterMultiQty
+                ? 'bg-indigo-600 text-white'
+                : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700',
+            )} title="Show only orders with more than one unit (across all line items)">
+              <input type="checkbox" checked={filterMultiQty} onChange={e => setFilterMultiQty(e.target.checked)} className="sr-only" />
+              <Layers size={11} />
+              <span>Multi-Qty</span>
+            </label>
+            {(activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting') && (
+              <label className={clsx(
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
+                filterDueToday
+                  ? 'bg-red-600 text-white'
+                  : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700',
+              )} title="Show only orders whose ship-by date is today or overdue">
+                <input type="checkbox" checked={filterDueToday} onChange={e => setFilterDueToday(e.target.checked)} className="sr-only" />
+                <Clock size={11} />
+                <span>Ship By Today</span>
+              </label>
+            )}
+            {(activeTab === 'pending' || activeTab === 'unshipped') && (
+              <select value={filterPkgPreset} onChange={e => setFilterPkgPreset(e.target.value as 'all' | 'assigned' | 'unassigned')}
+                className="h-8 rounded-full border border-slate-200 px-3 text-[11px] bg-slate-50 focus:outline-none focus:ring-2 focus:ring-amazon-blue/20">
+                <option value="all">All package presets</option>
+                <option value="assigned">Has package preset</option>
+                <option value="unassigned">No package preset</option>
+              </select>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Shipping / rate-shop tools ─────────────────────────────────────── */}
       {(activeTab === 'pending' || activeTab === 'unshipped') && (
-        <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b bg-gray-50">
-          {/* ── Package Presets: Apply Defaults → Filter → Rate Shop ── */}
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
-            <span className="text-[10px] font-semibold text-teal-600 uppercase tracking-wider mr-0.5">Pkg Preset</span>
+        <div className="px-6 pb-2 shrink-0">
+          <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mr-1">Rate shop</span>
             <button onClick={applyDefaultPackagePresets}
               disabled={applyingDefaultPresets || selectedOrderIds.size === 0 || !selectedAccountId}
               title="Auto-apply default package presets from product SKU mappings"
-              className={clsx('flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
+              className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium whitespace-nowrap transition-colors',
                 applyingDefaultPresets || selectedOrderIds.size === 0 || !selectedAccountId
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                  ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
                   : 'bg-teal-600 text-white hover:bg-teal-700')}>
               {applyingDefaultPresets
-                ? <><RefreshCcw size={11} className="animate-spin" /> {defaultPresetApplyingIds.size > 0 ? `${defaultPresetApplyingIds.size} left` : 'Applying…'}</>
-                : <><Package size={11} /> Apply Defaults{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ''}</>
+                ? <><RefreshCcw size={12} className="animate-spin" /> {defaultPresetApplyingIds.size > 0 ? `${defaultPresetApplyingIds.size} left` : 'Applying…'}</>
+                : <><Package size={12} /> Apply Defaults{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ''}</>
               }
             </button>
-            <select value={filterPkgPreset} onChange={e => setFilterPkgPreset(e.target.value as 'all' | 'assigned' | 'unassigned')}
-              className="h-7 rounded border border-gray-300 px-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-teal-500">
-              <option value="all">All Orders</option>
-              <option value="assigned">Has Pkg Preset</option>
-              <option value="unassigned">No Pkg Preset</option>
-            </select>
-            <label className="flex items-center gap-1 text-xs text-gray-600 cursor-pointer">
+            <label className="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer px-1">
               <input type="checkbox" checked={fedexDirectOnly} onChange={e => setFedexDirectOnly(e.target.checked)}
                 className="rounded border-gray-300 text-amber-600 focus:ring-amber-500" />
               FedEx Direct only
             </label>
             <select value={bulkCarrier} onChange={e => setBulkCarrier(e.target.value as 'all' | 'ups' | 'fedex')}
               title="Restrict Amazon Buy Shipping to a single carrier (for days only one carrier picks up)"
-              className="h-7 rounded border border-gray-300 px-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-amber-500">
+              className="h-9 rounded-xl border border-slate-200 px-2.5 text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-amber-400/30">
               <option value="all">All carriers</option>
               <option value="ups">UPS only</option>
               <option value="fedex">FedEx only</option>
@@ -8509,18 +8610,18 @@ export default function UnshippedOrders() {
             <button onClick={rateShopAppliedPresets}
               disabled={rateShoppingApplied || selectedOrderIds.size === 0 || !selectedAccountId}
               title="Rate shop using each order's applied package preset"
-              className={clsx('flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
+              className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors',
                 rateShoppingApplied || selectedOrderIds.size === 0 || !selectedAccountId
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                  ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
                   : 'bg-amber-600 text-white hover:bg-amber-700')}>
               {rateShoppingApplied
-                ? <><RefreshCcw size={11} className="animate-spin" /> {rateShopAppliedIds.size > 0 ? `${rateShopAppliedIds.size} left` : 'Rating…'}</>
-                : <><Truck size={11} /> Rate Shop{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ''}</>
+                ? <><RefreshCcw size={12} className="animate-spin" /> {rateShopAppliedIds.size > 0 ? `${rateShopAppliedIds.size} left` : 'Rating…'}</>
+                : <><Truck size={12} /> Rate Shop{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ''}</>
               }
             </button>
             <button onClick={() => setShowPackagePresetModal(true)} title="Manage package presets"
-              className="h-7 w-7 flex items-center justify-center rounded border border-gray-200 text-gray-400 hover:border-teal-500 hover:text-teal-600 transition-colors">
-              <Settings size={11} />
+              className="h-9 w-9 flex items-center justify-center rounded-xl border border-slate-200 text-gray-400 hover:border-teal-500 hover:text-teal-600 transition-colors">
+              <Settings size={13} />
             </button>
             <button
               onClick={applyBmRules}
@@ -8528,267 +8629,163 @@ export default function UnshippedOrders() {
               title={selectedOrderIds.size > 0 && !selectedAllBackmarket
                 ? 'Select only Back Market orders to apply BM shipping rules'
                 : 'Apply Back Market shipping rulesets (if/then) to the selected BM orders'}
-              className={clsx('flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
-                applyingBmRules || selectedOrderIds.size === 0 || !selectedAllBackmarket ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-fuchsia-600 text-white hover:bg-fuchsia-700')}>
+              className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium whitespace-nowrap transition-colors',
+                applyingBmRules || selectedOrderIds.size === 0 || !selectedAllBackmarket ? 'bg-slate-100 text-gray-400 cursor-not-allowed' : 'bg-fuchsia-600 text-white hover:bg-fuchsia-700')}>
               {applyingBmRules
-                ? <><RefreshCcw size={11} className="animate-spin" /> {rateShopAppliedIds.size > 0 ? `${rateShopAppliedIds.size} left` : 'Rating…'}</>
-                : <><Truck size={11} /> Apply BM Rules{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ''}</>}
+                ? <><RefreshCcw size={12} className="animate-spin" /> {rateShopAppliedIds.size > 0 ? `${rateShopAppliedIds.size} left` : 'Rating…'}</>
+                : <><Truck size={12} /> Apply BM Rules{selectedOrderIds.size > 0 ? ` (${selectedOrderIds.size})` : ''}</>}
             </button>
-          </div>
+            </div>
 
-          {/* ── Manual Rate Shop (pick preset + carrier) ── */}
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
-            <span className="text-[10px] font-semibold text-emerald-600 uppercase tracking-wider mr-0.5">Manual</span>
+            <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mr-1">Presets</span>
             {packagePresets.length > 0 && (
               <select value={selectedPackagePresetId} onChange={e => setSelectedPackagePresetId(e.target.value)}
-                className="h-7 rounded border border-gray-300 px-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500 max-w-[140px]">
-                <option value="">— Pkg —</option>
+                className="h-9 rounded-xl border border-slate-200 px-2.5 text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-400/30 max-w-[150px]">
+                <option value="">Package preset</option>
                 {packagePresets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             )}
             <button onClick={applyPackagePreset}
               disabled={applyingPackagePreset || selectedOrderIds.size === 0 || !selectedPackagePresetId || !selectedAccountId}
-              className={clsx('flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
+              className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium whitespace-nowrap transition-colors',
                 applyingPackagePreset || selectedOrderIds.size === 0 || !selectedPackagePresetId || !selectedAccountId
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                  ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
                   : 'bg-emerald-600 text-white hover:bg-emerald-700')}>
               {applyingPackagePreset
-                ? <><RefreshCcw size={11} className="animate-spin" /> {pkgRatingOrderIds.size > 0 ? `${pkgRatingOrderIds.size} left` : 'Pricing…'}</>
-                : <><Truck size={11} /> Rate Shop</>
+                ? <><RefreshCcw size={12} className="animate-spin" /> {pkgRatingOrderIds.size > 0 ? `${pkgRatingOrderIds.size} left` : 'Pricing…'}</>
+                : <><Truck size={12} /> Manual Rate Shop</>
               }
             </button>
-          </div>
 
-          {/* ── Shipping Preset ── */}
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
-            <span className="text-[10px] font-semibold text-indigo-600 uppercase tracking-wider mr-0.5">Shipping</span>
+            <div className="hidden xl:block w-px h-7 bg-slate-200 mx-1" />
+
             {presets.length > 0 && (
               <select value={selectedPresetId} onChange={e => setSelectedPresetId(e.target.value)}
-                className="h-7 rounded border border-gray-300 px-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 max-w-[140px]">
-                <option value="">— Preset —</option>
+                className="h-9 rounded-xl border border-slate-200 px-2.5 text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-400/30 max-w-[150px]">
+                <option value="">Shipping preset</option>
                 {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             )}
             <input type="date" value={presetShipDate} onChange={e => setPresetShipDate(e.target.value)}
               min={new Date().toISOString().slice(0, 10)}
-              className="h-7 rounded border border-gray-300 px-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="h-9 rounded-xl border border-slate-200 px-2.5 text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-400/30"
               title="Ship date" />
             <button onClick={applyPreset}
               disabled={applyingPreset || selectedOrderIds.size === 0 || !selectedPresetId || !selectedAccountId}
-              className={clsx('flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
+              className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium whitespace-nowrap transition-colors',
                 applyingPreset || selectedOrderIds.size === 0 || !selectedPresetId || !selectedAccountId
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                  ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
                   : 'bg-indigo-600 text-white hover:bg-indigo-700')}>
               {applyingPreset
-                ? <><RefreshCcw size={11} className="animate-spin" /> {ratingOrderIds.size > 0 ? `${ratingOrderIds.size} left` : 'Rating…'}</>
-                : <><Truck size={11} /> Apply</>
+                ? <><RefreshCcw size={12} className="animate-spin" /> {ratingOrderIds.size > 0 ? `${ratingOrderIds.size} left` : 'Rating…'}</>
+                : <><Truck size={12} /> Apply Preset</>
               }
             </button>
             <button onClick={() => setShowPresetModal(true)} title="Manage shipping presets"
-              className="h-7 w-7 flex items-center justify-center rounded border border-gray-200 text-gray-400 hover:border-indigo-400 hover:text-indigo-600 transition-colors">
-              <Settings size={11} />
+              className="h-9 w-9 flex items-center justify-center rounded-xl border border-slate-200 text-gray-400 hover:border-indigo-400 hover:text-indigo-600 transition-colors">
+              <Settings size={13} />
             </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* ── Toolbar Row 3: Bulk Actions ──────────────────────────────────────── */}
-      {(selectedOrderIds.size > 0 || activeTab === 'unshipped' || activeTab === 'pending') && (
-        <div className={clsx('flex items-center gap-1.5 px-4 py-1.5 border-b transition-colors', selectedOrderIds.size > 0 ? 'bg-indigo-50/60' : 'bg-gray-50')}>
-          {selectedOrderIds.size > 0 && (
-            <span className="flex items-center gap-1 text-[10px] font-bold text-indigo-700 uppercase tracking-wider mr-1 select-none">
-              <CheckCircle2 size={12} /> {selectedOrderIds.size} selected
+      {/* ── Bulk actions: only when orders are selected ────────────────────── */}
+      {selectedOrderIds.size > 0 && (
+        <div className="px-6 pb-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/80 px-3 py-2.5">
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 mr-1 select-none">
+              <CheckCircle2 size={13} /> {selectedOrderIds.size} selected
             </span>
-          )}
-          {/* Bulk process (pending tab) */}
-          {activeTab === 'pending' && selectedOrderIds.size > 0 && (
-            <button
-              onClick={handleBulkProcess}
-              disabled={bulkProcessing}
-              className={clsx(
-                'flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
-                bulkProcessing
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                  : 'bg-amazon-blue text-white hover:bg-blue-700',
-              )}
-            >
-              {bulkProcessing
-                ? <><RefreshCcw size={11} className="animate-spin" /> Loading…</>
-                : <><ClipboardCheck size={11} /> Process ({selectedOrderIds.size})</>
-              }
-            </button>
-          )}
-
-          {/* Bulk cancel (pending + unshipped tabs) */}
-          {(activeTab === 'pending' || activeTab === 'unshipped') && selectedOrderIds.size > 0 && (
-            <button
-              onClick={handleBulkCancel}
-              disabled={bulkCancelling}
-              className={clsx(
-                'flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
-                bulkCancelling
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                  : 'bg-red-600 text-white hover:bg-red-700',
-              )}
-            >
-              {bulkCancelling
-                ? <><RefreshCcw size={11} className="animate-spin" /> Cancelling…</>
-                : <><XCircle size={11} /> Cancel ({selectedOrderIds.size})</>
-              }
-            </button>
-          )}
-
-          {/* Create label batch (unshipped tab) */}
-          {activeTab === 'unshipped' && selectedOrderIds.size > 0 && (
-            <button
-              onClick={() => setShowBatchConfirm(true)}
-              disabled={applyingPreset || applyingPackagePreset || batchEligible.length !== selectedOrderIds.size}
-              title={batchEligible.length !== selectedOrderIds.size ? `${selectedOrderIds.size - batchEligible.length} selected order(s) need a shopped rate first` : undefined}
-              className={clsx('flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
-                applyingPreset || applyingPackagePreset || batchEligible.length !== selectedOrderIds.size
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                  : 'bg-indigo-600 text-white hover:bg-indigo-700')}
-            >
-              <Tag size={11} /> Label Batch ({batchEligible.length}/{selectedOrderIds.size})
-            </button>
-          )}
-
-          {/* Pick list */}
-          {selectedOrderIds.size > 0 && (
+            {activeTab === 'pending' && (
+              <button
+                onClick={handleBulkProcess}
+                disabled={bulkProcessing}
+                className={clsx(
+                  'flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors',
+                  bulkProcessing
+                    ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
+                    : 'bg-amazon-blue text-white hover:bg-blue-700',
+                )}
+              >
+                {bulkProcessing
+                  ? <><RefreshCcw size={12} className="animate-spin" /> Loading…</>
+                  : <><ClipboardCheck size={12} /> Process ({selectedOrderIds.size})</>
+                }
+              </button>
+            )}
+            {activeTab === 'unshipped' && (
+              <button
+                onClick={() => setShowBatchConfirm(true)}
+                disabled={applyingPreset || applyingPackagePreset || batchEligible.length !== selectedOrderIds.size}
+                title={batchEligible.length !== selectedOrderIds.size ? `${selectedOrderIds.size - batchEligible.length} selected order(s) need a shopped rate first` : undefined}
+                className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors',
+                  applyingPreset || applyingPackagePreset || batchEligible.length !== selectedOrderIds.size
+                    ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
+                    : 'bg-indigo-600 text-white hover:bg-indigo-700')}
+              >
+                <Tag size={12} /> Label Batch ({batchEligible.length}/{selectedOrderIds.size})
+              </button>
+            )}
             <button onClick={() => setShowPickList(true)}
-              className="flex items-center gap-1 h-7 px-2.5 rounded border border-gray-300 text-xs text-gray-600 hover:border-green-500 hover:text-green-700 whitespace-nowrap transition-colors">
-              <FileText size={11} /> Pick List ({selectedOrderIds.size})
+              className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-gray-600 hover:border-green-500 hover:text-green-700 whitespace-nowrap transition-colors">
+              <FileText size={12} /> Pick List ({selectedOrderIds.size})
             </button>
-          )}
-
-          {/* Request weight & dims (pending + unshipped tabs) */}
-          {(activeTab === 'pending' || activeTab === 'unshipped') && selectedOrderIds.size > 0 && (
-            <button
-              onClick={requestWeightDims}
-              disabled={requestingWeightDims}
-              title="Flag the selected orders so the warehouse can enter weight & dimensions"
-              className={clsx('flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
-                requestingWeightDims
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                  : 'bg-yellow-400 text-yellow-950 hover:bg-yellow-500')}
-            >
-              {requestingWeightDims
-                ? <><RefreshCcw size={11} className="animate-spin" /> Requesting…</>
-                : <><Scale size={11} /> Request Weight &amp; Dims ({selectedOrderIds.size})</>}
-            </button>
-          )}
-
-          {/* Please serialize — tell the warehouse to serialize these unshipped orders */}
-          {(activeTab === 'pending' || activeTab === 'unshipped') && selectedOrderIds.size > 0 && (
-            <button
-              onClick={requestPleaseSerialize}
-              disabled={requestingSerialize}
-              title="Flag the selected orders so the warehouse knows to serialize them"
-              className={clsx('flex items-center gap-1 h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors',
-                requestingSerialize
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                  : 'bg-violet-600 text-white hover:bg-violet-700')}
-            >
-              {requestingSerialize
-                ? <><RefreshCcw size={11} className="animate-spin" /> Marking…</>
-                : <><ScanLine size={11} /> Please Serialize ({selectedOrderIds.size})</>}
-            </button>
-          )}
-
-          {/* Batch history */}
-          <button
-            onClick={() => setShowBatchHistory(true)}
-            className="flex items-center gap-1 h-7 px-2.5 rounded border border-gray-200 text-xs text-gray-500 hover:border-indigo-400 hover:text-indigo-700 whitespace-nowrap transition-colors"
-            title="View label batch history"
-          >
-            <History size={11} /> Batches
-          </button>
-
-          <div className="flex-1" />
+            {(activeTab === 'pending' || activeTab === 'unshipped') && (
+              <button
+                onClick={requestPleaseSerialize}
+                disabled={requestingSerialize}
+                title="Flag the selected orders so the warehouse knows to serialize them"
+                className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium whitespace-nowrap transition-colors',
+                  requestingSerialize
+                    ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
+                    : 'bg-violet-600 text-white hover:bg-violet-700')}
+              >
+                {requestingSerialize
+                  ? <><RefreshCcw size={12} className="animate-spin" /> Marking…</>
+                  : <><ScanLine size={12} /> Please Serialize ({selectedOrderIds.size})</>}
+              </button>
+            )}
+            {(activeTab === 'pending' || activeTab === 'unshipped') && (
+              <button
+                onClick={requestWeightDims}
+                disabled={requestingWeightDims}
+                title="Flag the selected orders so the warehouse can enter weight & dimensions"
+                className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium whitespace-nowrap transition-colors',
+                  requestingWeightDims
+                    ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
+                    : 'bg-yellow-400 text-yellow-950 hover:bg-yellow-500')}
+              >
+                {requestingWeightDims
+                  ? <><RefreshCcw size={12} className="animate-spin" /> Requesting…</>
+                  : <><Scale size={12} /> Request Weight &amp; Dims ({selectedOrderIds.size})</>}
+              </button>
+            )}
+            {(activeTab === 'pending' || activeTab === 'unshipped') && (
+              <button
+                onClick={handleBulkCancel}
+                disabled={bulkCancelling}
+                className={clsx(
+                  'flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ml-auto',
+                  bulkCancelling
+                    ? 'bg-slate-100 text-gray-400 cursor-not-allowed'
+                    : 'bg-white border border-red-200 text-red-600 hover:bg-red-50',
+                )}
+              >
+                {bulkCancelling
+                  ? <><RefreshCcw size={12} className="animate-spin" /> Cancelling…</>
+                  : <><XCircle size={12} /> Cancel ({selectedOrderIds.size})</>
+                }
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Channel filter pills */}
-      <div className="flex items-center gap-1.5 px-4 py-1.5 bg-gray-50 border-b shrink-0">
-        <span className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider mr-0.5 select-none">Filter</span>
-        {([
-          { key: 'all',         label: 'All' },
-          { key: 'amazon',      label: 'Amazon' },
-          { key: 'backmarket',  label: 'Back Market' },
-          { key: 'wholesale',   label: 'Wholesale' },
-          { key: 'accessorial', label: 'Accessorial' },
-        ] as const).map(ch => (
-          <button key={ch.key} onClick={() => setFilterChannel(ch.key)}
-            className={clsx('px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors',
-              filterChannel === ch.key
-                ? 'bg-amazon-blue text-white'
-                : 'bg-white text-gray-500 border border-gray-200 hover:border-gray-400 hover:text-gray-700')}>
-            {ch.label}
-          </button>
-        ))}
-        <label className={clsx(
-          'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none ml-1',
-          filterPrime
-            ? 'bg-[#00A8E0] text-white'
-            : 'bg-white text-gray-500 border border-gray-200 hover:border-gray-400 hover:text-gray-700',
-        )}>
-          <input type="checkbox" checked={filterPrime} onChange={e => setFilterPrime(e.target.checked)} className="sr-only" />
-          <span className="italic font-black tracking-wider text-[10px]">prime</span>
-        </label>
-        <label className={clsx(
-          'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
-          filterMultiQty
-            ? 'bg-indigo-600 text-white'
-            : 'bg-white text-gray-500 border border-gray-200 hover:border-gray-400 hover:text-gray-700',
-        )} title="Show only orders with more than one unit (across all line items)">
-          <input type="checkbox" checked={filterMultiQty} onChange={e => setFilterMultiQty(e.target.checked)} className="sr-only" />
-          <Layers size={11} />
-          <span>Multi-Qty</span>
-        </label>
-        {(activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting') && (
-          <label className={clsx(
-            'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
-            filterDueToday
-              ? 'bg-red-600 text-white'
-              : 'bg-white text-gray-500 border border-gray-200 hover:border-gray-400 hover:text-gray-700',
-          )} title="Show only orders whose ship-by date is today or overdue">
-            <input type="checkbox" checked={filterDueToday} onChange={e => setFilterDueToday(e.target.checked)} className="sr-only" />
-            <Clock size={11} />
-            <span>Ship By Today</span>
-          </label>
-        )}
-      </div>
-
-      {/* Tab bar */}
-      <div className="flex border-b bg-white px-4 gap-0 shrink-0">
-        {(Object.keys(TAB_LABELS) as ActiveTab[]).map(tab => {
-          const count =
-            tab === 'pending'   ? tabCounts?.pending :
-            tab === 'unshipped' ? tabCounts?.unshipped :
-            tab === 'awaiting'  ? tabCounts?.awaiting :
-            tab === 'batches'   ? (activeBatchCount || undefined) : undefined
-          const batchActive = tab === 'batches' && activeBatchCount > 0
-          return (
-            <button key={tab} onClick={() => setActiveTab(tab)}
-              className={clsx('flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap',
-                activeTab === tab ? 'border-amazon-blue text-amazon-blue' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300')}>
-              {batchActive && <RefreshCcw size={11} className="animate-spin text-indigo-500 shrink-0" />}
-              {TAB_LABELS[tab]}
-              {count !== undefined && count > 0 && (
-                <span className={clsx('rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none',
-                  batchActive ? 'bg-indigo-500 text-white'
-                  : activeTab === tab ? 'bg-amazon-blue text-white' : 'bg-gray-100 text-gray-600')}>
-                  {count}
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
-
       {/* Last sync info */}
       {(lastSyncInfo.amazon || lastSyncInfo.backmarket) && (
-        <div className="flex items-center gap-4 px-4 py-1 border-b bg-gray-50 text-[10px] text-gray-500">
+        <div className="mx-6 mb-3 flex items-center gap-4 rounded-2xl border border-slate-200/80 bg-white px-4 py-2 text-[11px] text-gray-500 shadow-sm">
           <Clock size={11} className="text-gray-400 shrink-0" />
           {lastSyncInfo.amazon && (
             <span>
@@ -8809,7 +8806,7 @@ export default function UnshippedOrders() {
 
       {/* Label batch status — when modal is closed but batch is still active, show mini indicator */}
       {activeBatchId && !showBatchConfirm && (
-        <div className="mx-4 mb-2 flex items-center gap-2 rounded-md bg-indigo-50 border border-indigo-200 px-3 py-2 text-xs text-indigo-800 cursor-pointer hover:bg-indigo-100 transition-colors"
+        <div className="mx-6 mb-3 flex items-center gap-2 rounded-2xl bg-indigo-50 border border-indigo-200 px-4 py-2.5 text-xs text-indigo-800 cursor-pointer hover:bg-indigo-100 transition-colors"
           onClick={() => setShowBatchConfirm(true)}>
           <RefreshCcw size={12} className="animate-spin shrink-0 text-indigo-500" />
           <span>Label batch in progress — <span className="font-semibold underline">click to view</span></span>
@@ -8818,7 +8815,7 @@ export default function UnshippedOrders() {
       )}
 
       {voidSuccessMsg && (
-        <div className="mx-4 mb-2 flex items-center gap-2 rounded-md bg-green-50 border border-green-200 px-3 py-2 text-xs text-green-800">
+        <div className="mx-6 mb-3 flex items-center gap-2 rounded-2xl bg-green-50 border border-green-200 px-4 py-2.5 text-xs text-green-800">
           <CheckCircle2 size={14} className="shrink-0 text-green-600" />
           <span className="flex-1">{voidSuccessMsg}</span>
           <button onClick={() => setVoidSuccessMsg(null)} className="text-green-600 hover:text-green-800"><X size={13} /></button>
@@ -8826,7 +8823,7 @@ export default function UnshippedOrders() {
       )}
 
       {scanError && (
-        <div className="mx-4 mb-2 flex items-center gap-2 rounded-md bg-purple-50 border border-purple-200 px-3 py-2 text-xs text-purple-800">
+        <div className="mx-6 mb-3 flex items-center gap-2 rounded-2xl bg-purple-50 border border-purple-200 px-4 py-2.5 text-xs text-purple-800">
           <AlertCircle size={14} className="shrink-0 text-purple-600" />
           <span className="flex-1">{scanError}</span>
           <button onClick={() => setScanError(null)} className="text-purple-600 hover:text-purple-800"><X size={13} /></button>
@@ -8869,15 +8866,22 @@ export default function UnshippedOrders() {
       })()}
 
       {/* Shipping Batches — live label-batch progress (not an orders table) */}
-      {activeTab === 'batches' && <ShippingBatchesView onActiveCount={setActiveBatchCount} />}
+      {activeTab === 'batches' && (
+        <div className="flex-1 min-h-0 px-6 pb-4 overflow-auto">
+          <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">
+            <ShippingBatchesView onActiveCount={setActiveBatchCount} />
+          </div>
+        </div>
+      )}
 
       {/* Table */}
       {activeTab !== 'batches' && (
-      <div ref={scrollRef} className={clsx('flex-1 overflow-auto dark:bg-gray-900', dragging && 'cursor-ns-resize select-none')}>
+      <div className="flex-1 min-h-0 px-6 pb-2 flex flex-col">
+      <div ref={scrollRef} className={clsx('flex-1 min-h-0 overflow-auto border border-slate-200/80 bg-white shadow-sm dark:bg-gray-900', (pagination.totalPages > 1 || pagination.total > 0) ? 'rounded-t-2xl border-b-0' : 'rounded-2xl', dragging && 'cursor-ns-resize select-none')}>
         <table className="w-full text-xs dark:text-gray-200">
           <thead className="sticky top-0 bg-slate-50/95 backdrop-blur border-b border-slate-200 z-10">
             <tr>
-              <th className="px-2 py-2.5 text-center w-8">
+              <th className="px-2 py-2 text-center w-8">
                 <input type="checkbox"
                   checked={displayOrders.length > 0 && displayOrders.every(o => selectedOrderIds.has(o.id))}
                   onChange={e => {
@@ -8888,12 +8892,12 @@ export default function UnshippedOrders() {
                 />
               </th>
               <th onClick={() => handleSort('olmNumber')}
-                className="px-3 py-2.5 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
+                className="px-3 py-2 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
                 <span className="inline-flex items-center gap-1">Order
                   <span className={clsx('text-[10px]', sortBy === 'olmNumber' ? 'text-amazon-orange' : 'text-gray-500')}>{sortBy === 'olmNumber' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
                 </span>
               </th>
-              <th className="px-3 py-2.5 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap select-none">
+              <th className="px-3 py-2 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap select-none">
                 <span className="inline-flex items-center gap-1.5">
                   <button onClick={() => handleSort('shipToName')} className="inline-flex items-center gap-1 hover:text-slate-700 transition-colors">Customer
                     <span className={clsx('text-[10px]', sortBy === 'shipToName' ? 'text-amazon-orange' : 'text-gray-500')}>{sortBy === 'shipToName' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
@@ -8905,37 +8909,37 @@ export default function UnshippedOrders() {
                 </span>
               </th>
               <th onClick={() => handleSort('latestShipDate')}
-                className="px-3 py-2.5 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
+                className="px-3 py-2 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
                 <span className="inline-flex items-center gap-1">Dates
                   <span className={clsx('text-[10px]', sortBy === 'latestShipDate' || sortBy === 'purchaseDate' ? 'text-amazon-orange' : 'text-gray-500')}>{sortBy === 'latestShipDate' ? (sortDir === 'asc' ? '↑' : '↓') : sortBy === 'purchaseDate' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
                 </span>
               </th>
               <th onClick={() => handleSort('sku')}
-                className="px-3 py-2.5 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
+                className="px-3 py-2 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
                 <span className="inline-flex items-center gap-1">Item <span className="font-normal text-gray-400">/ Qty</span>
                   <span className={clsx('text-[10px]', sortBy === 'sku' ? 'text-amazon-orange' : 'text-gray-500')}>{sortBy === 'sku' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
                 </span>
               </th>
               <th onClick={() => handleSort('orderTotal')}
-                className="px-3 py-2.5 text-right font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
+                className="px-3 py-2 text-right font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
                 <span className="inline-flex items-center justify-end gap-1">Total
                   <span className={clsx('text-[10px]', sortBy === 'orderTotal' ? 'text-amazon-orange' : 'text-gray-500')}>{sortBy === 'orderTotal' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
                 </span>
               </th>
               <th onClick={() => handleSort('workflowStatus')}
-                className="px-3 py-2.5 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
+                className="px-3 py-2 text-left font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
                 <span className="inline-flex items-center gap-1">Shipping
                   <span className={clsx('text-[10px]', sortBy === 'workflowStatus' ? 'text-amazon-orange' : 'text-gray-400')}>{sortBy === 'workflowStatus' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
                 </span>
               </th>
               <th onClick={() => handleSort('presetRateAmount')}
-                className="px-3 py-2.5 text-right font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
+                className="px-3 py-2 text-right font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
                 <span className="inline-flex items-center justify-end gap-1">Rate
                   <span className={clsx('text-[10px]', sortBy === 'presetRateAmount' ? 'text-amazon-orange' : 'text-gray-400')}>{sortBy === 'presetRateAmount' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
                 </span>
               </th>
               {showActionCol && (
-                <th className="px-3 py-2.5 text-center font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap">
+                <th className="px-3 py-2 text-center font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap">
                   {showProcessCol ? 'Actions' : showShipCol ? 'Ship' : showReinstateCol ? 'Reinstate' : showShippedPrintCol ? 'Actions' : 'Verify'}
                 </th>
               )}
@@ -9001,7 +9005,7 @@ export default function UnshippedOrders() {
                         : 'bg-slate-50/70 hover:bg-blue-50/60 dark:bg-gray-800/50 dark:hover:bg-gray-800/70',
                 )}>
                   {/* Checkbox — press & drag over rows to select a range */}
-                  <td className="px-2 py-2.5 text-center w-8 cursor-pointer"
+                  <td className="px-2 py-2 text-center w-8 cursor-pointer"
                     onMouseDown={e => startRowDrag(rowIdx, e)}
                     title="Click, or press and drag over rows to select a range">
                     <input type="checkbox"
@@ -9012,7 +9016,7 @@ export default function UnshippedOrders() {
                     />
                   </td>
                   {/* Order */}
-                  <td className="px-3 py-2.5 whitespace-nowrap">
+                  <td className="px-3 py-2 whitespace-nowrap">
                     {order.orderSource === 'wholesale' ? (
                       <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1.5">
                         <WholesaleIcon />
@@ -9142,7 +9146,7 @@ export default function UnshippedOrders() {
                     )}
                   </td>
                   {/* Customer + Ship To / Tracking */}
-                  <td className="px-3 py-2.5 whitespace-nowrap align-top">
+                  <td className="px-3 py-2 whitespace-nowrap align-top">
                     <div className="flex flex-col gap-0.5">
                       <span className="flex items-center gap-1 max-w-[180px]">
                         <span className="text-xs font-medium text-gray-800 dark:text-gray-200 truncate" title={order.shipToName ?? order.wholesaleCustomerName ?? ''}>
@@ -9182,7 +9186,7 @@ export default function UnshippedOrders() {
                     </div>
                   </td>
                   {/* Dates — Purchase / Ship By / Deliver By stacked */}
-                  <td className="px-3 py-2.5 whitespace-nowrap">
+                  <td className="px-3 py-2 whitespace-nowrap">
                     <div className="flex flex-col gap-px">
                       <span className="text-[11px] text-gray-500">{fmtDate(order.purchaseDate)}</span>
                       {(() => {
@@ -9215,7 +9219,7 @@ export default function UnshippedOrders() {
                     </div>
                   </td>
                   {/* Item + Qty — SKU + Product name, qty as N× prefix */}
-                  <td className="px-3 py-2.5">
+                  <td className="px-3 py-2">
                     <div className={clsx('flex flex-col', multi && 'divide-y divide-gray-200')}>
                       {order.items.map(i => {
                         const sku = i.internalSku ?? i.sellerSku ?? null
@@ -9245,12 +9249,12 @@ export default function UnshippedOrders() {
                     </div>
                   </td>
                   {/* Total */}
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap text-xs font-semibold text-gray-800 dark:text-gray-200 tabular-nums">{orderTotal(order)}</td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap text-xs font-semibold text-gray-800 dark:text-gray-200 tabular-nums">{orderTotal(order)}</td>
                   {/* Shipping — status + method, package preset */}
-                  <td className="px-3 py-2.5 whitespace-nowrap align-top">
+                  <td className="px-3 py-2 whitespace-nowrap align-top">
                     <div className="flex flex-col gap-1">
                       <div className="flex flex-col gap-0.5">
-                        <span className={clsx('inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium w-fit',
+                        <span className={clsx('inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium w-fit',
                           WORKFLOW_BADGE[order.workflowStatus] ?? 'bg-gray-100 text-gray-600 border border-gray-200')}>
                           {WORKFLOW_LABEL[order.workflowStatus] ?? order.workflowStatus}
                         </span>
@@ -9284,7 +9288,7 @@ export default function UnshippedOrders() {
                     </div>
                   </td>
                   {/* Rate — dedicated right-aligned column so amounts line up regardless of preset width */}
-                  <td className="px-3 py-2.5 text-right align-top whitespace-nowrap">
+                  <td className="px-3 py-2 text-right align-top whitespace-nowrap">
                     {(ratingOrderIds.has(order.id) || pkgRatingOrderIds.has(order.id) || rateShopAppliedIds.has(order.id)) ? (
                       <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600">
                         <RefreshCcw size={10} className="animate-spin" /> Rating…
@@ -9314,21 +9318,21 @@ export default function UnshippedOrders() {
                   </td>
                   {/* Action column */}
                   {showProcessCol && (
-                    <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                    <td className="px-3 py-2 text-center whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1">
                         {order.orderSource === 'wholesale' ? (
                           <button onClick={() => setWholesaleProcessOrder(order)}
-                            className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-emerald-600 text-white hover:bg-emerald-700">
+                            className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-emerald-600 text-white hover:bg-emerald-700">
                             <ClipboardCheck size={10} /> Process
                           </button>
                         ) : (
                           <>
                             <button onClick={() => setProcessOrder(order)}
-                              className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-amazon-blue text-white hover:bg-blue-700">
+                              className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-amazon-blue text-white hover:bg-blue-700">
                               <ClipboardCheck size={10} /> Process
                             </button>
                             <button onClick={() => handleCancel(order)} disabled={cancellingId === order.id}
-                              title="Cancel order" className="inline-flex items-center justify-center h-6 w-6 rounded text-[10px] text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 transition-colors">
+                              title="Cancel order" className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-[10px] text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 transition-colors">
                               {cancellingId === order.id ? <RefreshCcw size={10} className="animate-spin" /> : <XCircle size={11} />}
                             </button>
                           </>
@@ -9337,7 +9341,7 @@ export default function UnshippedOrders() {
                     </td>
                   )}
                   {showShipCol && (
-                    <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                    <td className="px-3 py-2 text-center whitespace-nowrap">
                       {order.orderSource === 'wholesale' ? (
                         <div className="flex items-center justify-center gap-1">
                           {(() => {
@@ -9352,25 +9356,25 @@ export default function UnshippedOrders() {
                                 {/* Serialize button */}
                                 {wsNeedsSerialization && (
                                   <button onClick={() => setWholesaleSerializeOrder(order)}
-                                    className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-purple-600 text-white hover:bg-purple-700 transition-colors">
+                                    className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-purple-600 text-white hover:bg-purple-700 transition-colors">
                                     <Hash size={10} /> Serialize
                                   </button>
                                 )}
                                 {wsPartiallySerialized && (
                                   <button onClick={() => setWholesaleSerializeOrder(order)}
-                                    className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-purple-600 text-white hover:bg-purple-700 transition-colors">
+                                    className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-purple-600 text-white hover:bg-purple-700 transition-colors">
                                     <Hash size={10} /> Serialize ({wsAssigned}/{wsTotalSerializable})
                                   </button>
                                 )}
                                 {wsFullySerialized && (
-                                  <span className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-purple-50 text-purple-700 border border-purple-200">
+                                  <span className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-purple-50 text-purple-700 border border-purple-200">
                                     <CheckCircle2 size={10} /> Serialized
                                   </span>
                                 )}
                                 {/* Ship button — always visible for non-serializable, or when fully serialized, or as legacy all-at-once */}
                                 {(wsTotalSerializable === 0 || wsFullySerialized || wsNeedsSerialization) && (
                                   <button onClick={() => setWholesaleShipOrder(order)}
-                                    className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-emerald-600 text-white hover:bg-emerald-700 transition-colors">
+                                    className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-emerald-600 text-white hover:bg-emerald-700 transition-colors">
                                     <Truck size={10} /> Ship
                                   </button>
                                 )}
@@ -9378,7 +9382,7 @@ export default function UnshippedOrders() {
                                 {order.hasShippingLabel && (
                                   <button onClick={() => printWholesaleLabel(order.id)} disabled={printingLabelId === order.id}
                                     title="Open / print the generated shipping label"
-                                    className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50">
+                                    className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50">
                                     {printingLabelId === order.id ? <RefreshCcw size={10} className="animate-spin" /> : <Printer size={10} />} Print Label
                                   </button>
                                 )}
@@ -9387,7 +9391,7 @@ export default function UnshippedOrders() {
                                   <button
                                     onClick={() => setUnserializeOrder(order)}
                                     title={`Serialized (${wsAssigned}/${wsTotalSerializable}) — click to manage`}
-                                    className="inline-flex items-center gap-[3px] h-6 px-[5px] rounded bg-gray-900 text-white hover:bg-slate-100 transition-colors cursor-pointer"
+                                    className="inline-flex items-center gap-[3px] h-6 px-[5px] rounded-lg bg-gray-900 text-white hover:bg-slate-100 transition-colors cursor-pointer"
                                   >
                                     <svg width="14" height="12" viewBox="0 0 14 12" fill="none" xmlns="http://www.w3.org/2000/svg">
                                       <rect x="0" y="0" width="1.5" height="12" fill="white"/>
@@ -9409,33 +9413,33 @@ export default function UnshippedOrders() {
                             <button
                               onClick={() => confirmBackMarketOrder(order)}
                               disabled={confirmingBmId === order.id}
-                              className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-[#05C35E] text-white hover:bg-[#04a84f] disabled:opacity-50"
+                              className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-[#05C35E] text-white hover:bg-[#04a84f] disabled:opacity-50"
                             >
                               {confirmingBmId === order.id
                                 ? <><RefreshCcw size={10} className="animate-spin" /> Confirming…</>
                                 : <><CheckCircle2 size={10} /> Confirm</>}
                             </button>
                           ) : order.isReplacement ? null : (
-                            <span className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-green-50 text-green-700 border border-green-200">
+                            <span className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-green-50 text-green-700 border border-green-200">
                               <CheckCircle2 size={10} /> Accepted
                             </span>
                           )}
                           {(order.orderStatus !== 'Unshipped' || order.isReplacement) && (
                             <>
                               <button onClick={() => setLabelOrder(order)}
-                                className={clsx('inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium transition-colors',
+                                className={clsx('inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium transition-colors',
                                   ssAccount ? 'bg-green-600 text-white hover:bg-green-700' : 'bg-gray-100 text-gray-500 hover:bg-gray-200')}>
                                 <Truck size={10} /> Ship
                               </button>
                               <button onClick={() => setBmManualShipOrder(order)}
                                 title="Manual Ship — enter carrier & tracking without rate shopping"
-                                className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-orange-500 text-white hover:bg-orange-600 transition-colors">
+                                className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-orange-500 text-white hover:bg-orange-600 transition-colors">
                                 <Truck size={10} /> Manual
                               </button>
                             </>
                           )}
                           <button onClick={() => handleUnprocess(order)} disabled={isUnprocessing} title="Unprocess — release inventory reservation"
-                            className="inline-flex items-center justify-center h-6 w-6 rounded text-[10px] text-gray-400 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40 transition-colors">
+                            className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-[10px] text-gray-400 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40 transition-colors">
                             {isUnprocessing ? <RefreshCcw size={10} className="animate-spin" /> : <RotateCcw size={10} />}
                           </button>
                         </div>
@@ -9449,7 +9453,7 @@ export default function UnshippedOrders() {
                               <>
                                 {!isFullySerialized && (
                                   <button onClick={() => setLabelOrder(order)}
-                                    className={clsx('inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium transition-colors',
+                                    className={clsx('inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium transition-colors',
                                       ssAccount ? 'bg-green-600 text-white hover:bg-green-700' : 'bg-gray-100 text-gray-500 hover:bg-gray-200')}>
                                     <Truck size={10} /> Ship
                                   </button>
@@ -9457,13 +9461,13 @@ export default function UnshippedOrders() {
                                 {isFullySerialized ? (
                                   <button onClick={() => setManualShipOrder(order)}
                                     title="Manual Ship — mark as shipped without marketplace push"
-                                    className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-orange-500 text-white hover:bg-orange-600 transition-colors">
+                                    className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-orange-500 text-white hover:bg-orange-600 transition-colors">
                                     <Truck size={10} /> Manual
                                   </button>
                                 ) : (
                                   <button onClick={() => setVerifyOrder(order)}
                                     title="Assign serial numbers to items"
-                                    className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-purple-500 text-white hover:bg-purple-600 transition-colors">
+                                    className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-purple-500 text-white hover:bg-purple-600 transition-colors">
                                     <Hash size={10} /> Serialize
                                   </button>
                                 )}
@@ -9471,7 +9475,7 @@ export default function UnshippedOrders() {
                                   <button
                                     onClick={() => setUnserializeOrder(order)}
                                     title={`Serialized (${assigned}/${totalSerializable}) — click to manage`}
-                                    className="inline-flex items-center gap-[3px] h-6 px-[5px] rounded bg-gray-900 text-white hover:bg-slate-100 transition-colors cursor-pointer"
+                                    className="inline-flex items-center gap-[3px] h-6 px-[5px] rounded-lg bg-gray-900 text-white hover:bg-slate-100 transition-colors cursor-pointer"
                                   >
                                     <svg width="14" height="12" viewBox="0 0 14 12" fill="none" xmlns="http://www.w3.org/2000/svg">
                                       <rect x="0" y="0" width="1.5" height="12" fill="white"/>
@@ -9494,17 +9498,17 @@ export default function UnshippedOrders() {
                             return (
                               <button onClick={() => setUploadLabelsOrder(order)}
                                 title={retrieving ? 'Nori is retrieving labels from Amazon…' : 'Shipping labels — retrieve from Amazon (Nori) or upload Buy Shipping labels'}
-                                className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
+                                className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
                                 {retrieving ? <RefreshCcw size={10} className="animate-spin" /> : <Upload size={10} />} Labels{n > 0 && <span className="tabular-nums"> {n}/{tq}</span>}
                               </button>
                             )
                           })()}
                           <button onClick={() => handleUnprocess(order)} disabled={isUnprocessing} title="Unprocess — release inventory reservation"
-                            className="inline-flex items-center justify-center h-6 w-6 rounded text-[10px] text-gray-400 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40 transition-colors">
+                            className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-[10px] text-gray-400 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40 transition-colors">
                             {isUnprocessing ? <RefreshCcw size={10} className="animate-spin" /> : <RotateCcw size={10} />}
                           </button>
                           <button onClick={() => handleCancel(order)} disabled={cancellingId === order.id}
-                            title="Cancel order — release reservation" className="inline-flex items-center justify-center h-6 w-6 rounded text-[10px] text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 transition-colors">
+                            title="Cancel order — release reservation" className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-[10px] text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 transition-colors">
                             {cancellingId === order.id ? <RefreshCcw size={10} className="animate-spin" /> : <XCircle size={11} />}
                           </button>
                         </div>
@@ -9512,20 +9516,20 @@ export default function UnshippedOrders() {
                     </td>
                   )}
                   {showVerifyCol && (
-                    <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                    <td className="px-3 py-2 text-center whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1">
                         {order.label && (
                           <button
                             type="button"
                             title="Print shipping label"
                             onClick={() => handlePrintLabel(order.id)}
-                            className="p-1.5 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700"
+                            className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700"
                           >
                             <Printer size={14} />
                           </button>
                         )}
                         <button onClick={() => setVerifyOrder(order)}
-                          className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-purple-600 text-white hover:bg-purple-700">
+                          className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-purple-600 text-white hover:bg-purple-700">
                           <Hash size={10} /> Verify
                         </button>
                         {(() => {
@@ -9537,7 +9541,7 @@ export default function UnshippedOrders() {
                               {isFullySerialized && (
                                 <button onClick={() => setManualShipOrder(order)}
                                   title="Manual Ship — mark as shipped without marketplace push"
-                                  className="inline-flex items-center gap-1 h-6 px-1.5 rounded text-[10px] font-medium bg-orange-500 text-white hover:bg-orange-600 transition-colors">
+                                  className="inline-flex items-center gap-1 h-6 px-1.5 rounded-lg text-[10px] font-medium bg-orange-500 text-white hover:bg-orange-600 transition-colors">
                                   <Truck size={10} />
                                 </button>
                               )}
@@ -9545,7 +9549,7 @@ export default function UnshippedOrders() {
                                 <button
                                   onClick={() => setUnserializeOrder(order)}
                                   title={`Serialized (${assigned}/${totalSerializable}) — click to manage`}
-                                  className="inline-flex items-center gap-[3px] h-6 px-[5px] rounded bg-gray-900 text-white hover:bg-slate-100 transition-colors cursor-pointer"
+                                  className="inline-flex items-center gap-[3px] h-6 px-[5px] rounded-lg bg-gray-900 text-white hover:bg-slate-100 transition-colors cursor-pointer"
                                 >
                                   <svg width="14" height="12" viewBox="0 0 14 12" fill="none" xmlns="http://www.w3.org/2000/svg">
                                     <rect x="0" y="0" width="1.5" height="12" fill="white"/>
@@ -9563,21 +9567,21 @@ export default function UnshippedOrders() {
                         {order.label && (
                           <button onClick={() => handleVoidLabel(order)} disabled={voidingId === order.id}
                             title="Void shipping label — moves order back to Unshipped"
-                            className="inline-flex items-center justify-center h-6 w-6 rounded text-[10px] text-amber-500 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-40 transition-colors">
+                            className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-[10px] text-amber-500 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-40 transition-colors">
                             {voidingId === order.id ? <RefreshCcw size={10} className="animate-spin" /> : <Ban size={11} />}
                           </button>
                         )}
                         <button onClick={() => handleCancel(order)} disabled={cancellingId === order.id}
-                          title="Cancel order — release reservation" className="inline-flex items-center justify-center h-6 w-6 rounded text-[10px] text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 transition-colors">
+                          title="Cancel order — release reservation" className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-[10px] text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 transition-colors">
                           {cancellingId === order.id ? <RefreshCcw size={10} className="animate-spin" /> : <XCircle size={11} />}
                         </button>
                       </div>
                     </td>
                   )}
                   {showReinstateCol && (
-                    <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                    <td className="px-3 py-2 text-center whitespace-nowrap">
                       <button onClick={() => handleReinstate(order)} disabled={reinstatingId === order.id}
-                        className="inline-flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium bg-green-600 text-white hover:bg-green-700 disabled:opacity-40 transition-colors">
+                        className="inline-flex items-center gap-1 h-6 px-2 rounded-lg text-[10px] font-medium bg-green-600 text-white hover:bg-green-700 disabled:opacity-40 transition-colors">
                         {reinstatingId === order.id
                           ? <RefreshCcw size={10} className="animate-spin" />
                           : <RotateCcw size={10} />
@@ -9587,14 +9591,14 @@ export default function UnshippedOrders() {
                     </td>
                   )}
                   {showShippedPrintCol && (
-                    <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                    <td className="px-3 py-2 text-center whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1">
                         {order.label && order.orderSource !== 'wholesale' && (
                           <button
                             type="button"
                             title="Print shipping label"
                             onClick={() => handlePrintLabel(order.id)}
-                            className="p-1.5 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700"
+                            className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700"
                           >
                             <Printer size={14} />
                           </button>
@@ -9605,7 +9609,7 @@ export default function UnshippedOrders() {
                             title="Print shipping label"
                             onClick={() => printWholesaleLabel(order.id)}
                             disabled={printingLabelId === order.id}
-                            className="p-1.5 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700 disabled:opacity-40"
+                            className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700 disabled:opacity-40"
                           >
                             {printingLabelId === order.id ? <RefreshCcw size={14} className="animate-spin" /> : <Printer size={14} />}
                           </button>
@@ -9614,7 +9618,7 @@ export default function UnshippedOrders() {
                           type="button"
                           title="Download invoice PDF"
                           onClick={() => void generateOrderInvoicePDF(order)}
-                          className="p-1.5 rounded hover:bg-blue-50 text-gray-500 hover:text-amazon-blue"
+                          className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-500 hover:text-amazon-blue"
                         >
                           <FileText size={14} />
                         </button>
@@ -9637,29 +9641,30 @@ export default function UnshippedOrders() {
           </tbody>
         </table>
       </div>
-      )}
 
       {/* Pagination */}
-      {activeTab !== 'batches' && (pagination.totalPages > 1 || pagination.total > 0) && (
-        <div className="flex items-center justify-between px-4 py-2 border-t bg-white text-xs text-gray-500">
+      {(pagination.totalPages > 1 || pagination.total > 0) && (
+        <div className="shrink-0 flex items-center justify-between rounded-b-2xl border border-slate-200/80 bg-white px-4 py-2 text-xs text-gray-500 shadow-sm">
           <div className="flex items-center gap-3">
             <span>{pagination.total} order{pagination.total !== 1 ? 's' : ''}</span>
             <label className="flex items-center gap-1.5">
               <span className="text-gray-400">Rows:</span>
               <select value={pageSize} onChange={e => setPageSize(Number(e.target.value))}
-                className="h-6 rounded border border-gray-300 px-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-amazon-blue">
+                className="h-8 rounded-xl border border-slate-200 px-2 text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-amazon-blue/20">
                 {[25, 50, 100, 200, 500].map(n => <option key={n} value={n}>{n}</option>)}
               </select>
             </label>
           </div>
           {pagination.totalPages > 1 && (
             <div className="flex items-center gap-1.5">
-              <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1} className="p-1 rounded hover:bg-gray-100 disabled:opacity-40"><ChevronLeft size={13} /></button>
+              <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1} className="p-1.5 rounded-xl hover:bg-slate-100 disabled:opacity-40"><ChevronLeft size={13} /></button>
               <span>Page {pagination.page} of {pagination.totalPages}</span>
-              <button onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))} disabled={page === pagination.totalPages} className="p-1 rounded hover:bg-gray-100 disabled:opacity-40"><ChevronRight size={13} /></button>
+              <button onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))} disabled={page === pagination.totalPages} className="p-1.5 rounded-xl hover:bg-slate-100 disabled:opacity-40"><ChevronRight size={13} /></button>
             </div>
           )}
         </div>
+      )}
+      </div>
       )}
     </div>
   )
