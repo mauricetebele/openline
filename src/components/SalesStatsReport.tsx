@@ -1,45 +1,13 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
 import { clsx } from 'clsx'
 import {
   ChevronDown, ChevronUp, DollarSign, TrendingUp, TrendingDown,
   Package, Wrench, Hash, Download,
 } from 'lucide-react'
-
-// ─── Types ──────────────────────────────────────────────────────────────────
-
-interface StatsRow {
-  sku: string
-  title: string
-  channel: string
-  unitsSold: number
-  revenue: number
-  cogs: number
-  commission: number
-  shipping: number
-  costCodes: number
-  profit: number
-  margin: number
-}
-
-interface Summary {
-  revenue: number
-  unitsSold: number
-  cogs: number
-  commission: number
-  shipping: number
-  costCodes: number
-  profit: number
-}
-
-interface Customer {
-  id: string
-  companyName: string
-}
-
-type SortKey = keyof StatsRow
-type SortDir = 'asc' | 'desc'
+import {
+  SALES_STATS_COLUMNS, useSalesStatsReport, type SortKey,
+} from '@/components/useSalesStatsReport'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -95,126 +63,14 @@ function SummaryCard({ label, value, formatted, icon: Icon, color }: {
 // ─── Main Component ─────────────────────────────────────────────────────────
 
 export default function SalesStatsReport() {
-  const today = new Date().toISOString().slice(0, 10)
-  const [startDate, setStartDate] = useState(today)
-  const [endDate, setEndDate] = useState(today)
-  const [channel, setChannel] = useState('all')
-  const [customerId, setCustomerId] = useState('')
-  const [skuInput, setSkuInput] = useState('')
-  const [includeFba, setIncludeFba] = useState(false)
+  const h = useSalesStatsReport()
+  const {
+    today, startDate, endDate, channel, customerId, skuInput, includeFba,
+    summary, loading, error, sortKey, sortDir, page, customers, customerDisabled,
+    sortedRows, pagedRows, totalPages,
+  } = h
 
-  const [rows, setRows] = useState<StatsRow[]>([])
-  const [summary, setSummary] = useState<Summary>({ revenue: 0, unitsSold: 0, cogs: 0, commission: 0, shipping: 0, costCodes: 0, profit: 0 })
-  const [loading, setLoading] = useState(false)
-  const [sortKey, setSortKey] = useState<SortKey>('revenue')
-  const [sortDir, setSortDir] = useState<SortDir>('desc')
-  const [page, setPage] = useState(1)
-  const pageSize = 50
-
-  // Wholesale customers for filter dropdown
-  const [customers, setCustomers] = useState<Customer[]>([])
-  useEffect(() => {
-    fetch('/api/wholesale/customers?active=true')
-      .then((r) => r.ok ? r.json() : null)
-      .then((d) => {
-        if (d?.data) setCustomers(d.data.map((c: Customer) => ({ id: c.id, companyName: c.companyName })))
-      })
-      .catch(() => {})
-  }, [])
-
-  // Disable customer filter when not wholesale
-  const customerDisabled = channel === 'amazon' || channel === 'backmarket'
-  useEffect(() => { if (customerDisabled) setCustomerId('') }, [customerDisabled])
-
-  function toggleSort(key: SortKey) {
-    if (sortKey === key) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
-    } else {
-      setSortKey(key)
-      setSortDir('desc')
-    }
-  }
-
-  const sortedRows = useMemo(() => {
-    const sorted = [...rows].sort((a, b) => {
-      const av = a[sortKey]
-      const bv = b[sortKey]
-      if (typeof av === 'string' && typeof bv === 'string') {
-        return sortDir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av)
-      }
-      return sortDir === 'asc' ? Number(av) - Number(bv) : Number(bv) - Number(av)
-    })
-    return sorted
-  }, [rows, sortKey, sortDir])
-
-  const pagedRows = useMemo(() => {
-    return sortedRows.slice((page - 1) * pageSize, page * pageSize)
-  }, [sortedRows, page])
-
-  const totalPages = Math.ceil(sortedRows.length / pageSize)
-
-  const fetchData = useCallback(async () => {
-    setLoading(true)
-    try {
-      const params = new URLSearchParams({ startDate, endDate })
-      if (channel !== 'all') params.set('channel', channel)
-      if (customerId) params.set('customerId', customerId)
-      if (skuInput.trim()) params.set('sku', skuInput.trim())
-      if (includeFba) params.set('includeFba', 'true')
-      const res = await fetch(`/api/sales-stats?${params}`)
-      if (!res.ok) throw new Error('Failed')
-      const data = await res.json()
-      setRows(data.rows ?? [])
-      setSummary(data.summary ?? { revenue: 0, unitsSold: 0, cogs: 0, commission: 0, shipping: 0, costCodes: 0, profit: 0 })
-    } catch {
-      setRows([])
-    } finally {
-      setLoading(false)
-    }
-  }, [startDate, endDate, channel, customerId, skuInput, includeFba])
-
-  useEffect(() => { fetchData() }, [fetchData])
-
-  function setQuickRange(daysBack: number) {
-    const from = new Date()
-    from.setDate(from.getDate() - daysBack)
-    setStartDate(from.toISOString().slice(0, 10))
-    setEndDate(today)
-    setPage(1)
-  }
-
-  function handleReset() {
-    setStartDate(today)
-    setEndDate(today)
-    setChannel('all')
-    setCustomerId('')
-    setSkuInput('')
-    setIncludeFba(false)
-    setPage(1)
-  }
-
-  function handleExport() {
-    const params = new URLSearchParams({ startDate, endDate })
-    if (channel !== 'all') params.set('channel', channel)
-    if (customerId) params.set('customerId', customerId)
-    if (skuInput.trim()) params.set('sku', skuInput.trim())
-    if (includeFba) params.set('includeFba', 'true')
-    window.open(`/api/sales-stats/export?${params}`, '_blank')
-  }
-
-  const columns: { key: SortKey; label: string; align: string }[] = [
-    { key: 'sku', label: 'SKU', align: 'left' },
-    { key: 'title', label: 'Title', align: 'left' },
-    { key: 'channel', label: 'Channel', align: 'left' },
-    { key: 'unitsSold', label: 'Units Sold', align: 'right' },
-    { key: 'revenue', label: 'Revenue', align: 'right' },
-    { key: 'cogs', label: 'COGS', align: 'right' },
-    { key: 'commission', label: 'Commission', align: 'right' },
-    { key: 'shipping', label: 'Shipping', align: 'right' },
-    { key: 'costCodes', label: 'Cost Codes', align: 'right' },
-    { key: 'profit', label: 'Profit', align: 'right' },
-    { key: 'margin', label: 'Margin %', align: 'right' },
-  ]
+  const columns = SALES_STATS_COLUMNS
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
@@ -233,7 +89,7 @@ export default function SalesStatsReport() {
             return (
               <button
                 key={label}
-                onClick={() => setQuickRange(days)}
+                onClick={() => h.setQuickRange(days)}
                 className={clsx(
                   'px-3 py-1.5 text-xs rounded-lg border font-medium transition-colors',
                   isActive
@@ -253,21 +109,21 @@ export default function SalesStatsReport() {
             type="date"
             className="px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-36"
             value={startDate}
-            onChange={(e) => { setStartDate(e.target.value); setPage(1) }}
+            onChange={(e) => { h.setStartDate(e.target.value); h.setPage(1) }}
           />
           <span className="text-xs text-gray-400">to</span>
           <input
             type="date"
             className="px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-36"
             value={endDate}
-            onChange={(e) => { setEndDate(e.target.value); setPage(1) }}
+            onChange={(e) => { h.setEndDate(e.target.value); h.setPage(1) }}
           />
         </div>
 
         {/* Channel dropdown */}
         <select
           value={channel}
-          onChange={(e) => { setChannel(e.target.value); setPage(1) }}
+          onChange={(e) => { h.setChannel(e.target.value); h.setPage(1) }}
           className="px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
         >
           <option value="all">All Channels</option>
@@ -279,7 +135,7 @@ export default function SalesStatsReport() {
         {/* Customer dropdown */}
         <select
           value={customerId}
-          onChange={(e) => { setCustomerId(e.target.value); setPage(1) }}
+          onChange={(e) => { h.setCustomerId(e.target.value); h.setPage(1) }}
           disabled={customerDisabled}
           className={clsx(
             'px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100',
@@ -297,8 +153,8 @@ export default function SalesStatsReport() {
           type="text"
           placeholder="Filter by SKU..."
           value={skuInput}
-          onChange={(e) => setSkuInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); fetchData() } }}
+          onChange={(e) => h.setSkuInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { h.setPage(1); h.fetchData() } }}
           className="px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-40 placeholder:text-gray-400"
         />
 
@@ -307,28 +163,28 @@ export default function SalesStatsReport() {
           <input
             type="checkbox"
             checked={includeFba}
-            onChange={(e) => { setIncludeFba(e.target.checked); setPage(1) }}
+            onChange={(e) => { h.setIncludeFba(e.target.checked); h.setPage(1) }}
             className="rounded border-gray-300 text-amazon-blue focus:ring-amazon-blue"
           />
           Include FBA
         </label>
 
         <button
-          onClick={() => { setPage(1); fetchData() }}
+          onClick={() => { h.setPage(1); h.fetchData() }}
           className="px-3 py-1.5 text-xs rounded-lg bg-amazon-blue text-white font-medium hover:bg-blue-700 transition-colors"
         >
           Apply
         </button>
 
         <button
-          onClick={handleReset}
+          onClick={h.handleReset}
           className="px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400 font-medium hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
         >
           Reset
         </button>
 
         <button
-          onClick={handleExport}
+          onClick={h.handleExport}
           className="px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 font-medium hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors flex items-center gap-1.5"
         >
           <Download size={12} />
@@ -336,6 +192,7 @@ export default function SalesStatsReport() {
         </button>
 
         {loading && <span className="text-xs text-gray-400 animate-pulse">Loading...</span>}
+        {error && !loading && <span className="text-xs text-red-600">{error}</span>}
       </div>
 
       {/* ── Summary cards ───────────────────────────────────────────────────── */}
@@ -362,7 +219,7 @@ export default function SalesStatsReport() {
               {columns.map(({ key, label, align }) => (
                 <th
                   key={key}
-                  onClick={() => toggleSort(key)}
+                  onClick={() => h.toggleSort(key as SortKey)}
                   className={clsx(
                     'px-3 py-2.5 font-semibold text-gray-100 whitespace-nowrap cursor-pointer select-none hover:text-white transition-colors',
                     align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left',
@@ -384,7 +241,7 @@ export default function SalesStatsReport() {
             {pagedRows.length === 0 && !loading ? (
               <tr>
                 <td colSpan={11} className="px-6 py-12 text-center text-gray-400">
-                  No data found for the selected filters.
+                  {error || 'No data found for the selected filters.'}
                 </td>
               </tr>
             ) : (
@@ -434,14 +291,14 @@ export default function SalesStatsReport() {
           <div className="flex gap-1">
             <button
               disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
+              onClick={() => h.setPage((p) => p - 1)}
               className="px-3 py-1.5 rounded border border-gray-200 dark:border-gray-600 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
             >
               Previous
             </button>
             <button
               disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
+              onClick={() => h.setPage((p) => p + 1)}
               className="px-3 py-1.5 rounded border border-gray-200 dark:border-gray-600 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
             >
               Next

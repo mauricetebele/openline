@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { cookies } from 'next/headers'
-import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine } from 'lucide-react'
+import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine, BarChart2 } from 'lucide-react'
 import type { ElementType } from 'react'
 
 export const dynamic = 'force-dynamic'
@@ -29,6 +29,7 @@ const TILES: Tile[] = [
   { href: '/m/inventory',       label: 'View Stock',             icon: LayoutGrid,    tint: 'bg-emerald-100 text-emerald-600' },
   { href: '/m/marketplace-skus', label: 'Marketplace SKUs',       icon: Tags,          tint: 'bg-amber-100 text-amber-600' },
   { href: '/profitability',     label: 'Profitability',          icon: TrendingUp,    tint: 'bg-rose-100 text-rose-600', notEmployee: true },
+  { href: '/m/sales-stats',     label: 'Sales Stats',            icon: BarChart2,     tint: 'bg-sky-100 text-sky-700', notEmployee: true },
 ]
 
 export default function MobileHome() {
