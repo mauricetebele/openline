@@ -113,7 +113,7 @@ export function middleware(req: NextRequest) {
   // EMPLOYEE — full internal access EXCEPT the Reports section.
   if (role === 'EMPLOYEE') {
     const REPORTS = [
-      '/profitability', '/backmarket-financials', '/sales-stats', '/return-rates', '/fba-sales-report',
+      '/profitability', '/backmarket-financials', '/sales-stats', '/m/sales-stats', '/return-rates', '/fba-sales-report',
       '/shipping-manifest', '/transactions', '/amazon-refunds', '/fedex-bill-audit', '/orphan-labels',
       '/label-print-history',
       '/api/profitability', '/api/backmarket-financials', '/api/sales-stats', '/api/return-rates',
