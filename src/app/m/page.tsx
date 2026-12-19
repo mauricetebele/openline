@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
   title: 'Openline Mobile',
   manifest: '/manifest-mobile.webmanifest',
-  icons: { icon: '/icon.svg', apple: '/apple-touch-icon.png' },
+  icons: { icon: '/icon.svg', apple: '/apple-touch-icon.png?v=3' },
   appleWebApp: { capable: true, title: 'Openline', statusBarStyle: 'black-translucent' },
 }
 
