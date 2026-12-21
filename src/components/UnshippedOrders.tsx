@@ -6929,9 +6929,59 @@ export default function UnshippedOrders() {
   // the DB as the robot works. Poll the grid every 5s during this phase so each
   // order's rate "pops in" live (and its lightning pill flips from Shopping → rate).
   const autoShopping = (autoProcessActivity?.active && autoProcessActivity.phase === 'rate_shopping') ?? false
+
+  // SILENT background refresh — merges only the live-changing rate / auto-process
+  // fields into existing rows by id, preserving object identity for unchanged rows.
+  // Crucially it never touches `loading` (which blanks the table to a spinner) or
+  // the orders array identity wholesale, so the grid updates without blinking.
+  const silentMergeOrders = useCallback(async () => {
+    if (!selectedAccountId || activeTab === 'batches' || filterChannel === 'wholesale') return
+    const serverSortBy = sortBy === 'sku' ? 'purchaseDate' : sortBy
+    const params = new URLSearchParams({ accountId: selectedAccountId, tab: activeTab, page: String(page), pageSize: String(pageSize), sortBy: serverSortBy, sortDir })
+    if (search) params.set('search', search)
+    if (filterChannel === 'amazon' || filterChannel === 'backmarket') params.set('orderSource', filterChannel)
+    if (filterChannel === 'accessorial') params.set('accessorial', '1')
+    if (filterDueToday && (activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting')) params.set('dueToday', '1')
+    if (filterAutoSkipped && (activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting')) params.set('autoProcessSkipped', '1')
+    try {
+      const res = await fetch(`/api/orders?${params}`)
+      if (!res.ok) return
+      const { data } = await res.json() as { data: Order[] }
+      const byId = new Map(data.map(o => [o.id, o]))
+      setOrders(prev => prev.map(o => {
+        const next = byId.get(o.id)
+        if (!next) return o
+        const unchanged =
+          o.presetRateAmount === next.presetRateAmount &&
+          o.presetRateCarrier === next.presetRateCarrier &&
+          o.presetRateService === next.presetRateService &&
+          o.presetRateId === next.presetRateId &&
+          o.presetRateError === next.presetRateError &&
+          o.autoProcessStatus === next.autoProcessStatus &&
+          o.autoProcessedAt === next.autoProcessedAt &&
+          o.autoProcessSkipReason === next.autoProcessSkipReason
+        if (unchanged) return o // preserve identity → no re-render for this row
+        return {
+          ...o,
+          presetRateAmount:   next.presetRateAmount,
+          presetRateCarrier:  next.presetRateCarrier,
+          presetRateService:  next.presetRateService,
+          presetRateId:       next.presetRateId,
+          presetRateError:    next.presetRateError,
+          presetRateCheckedAt: next.presetRateCheckedAt,
+          autoProcessStatus:  next.autoProcessStatus,
+          autoProcessedAt:    next.autoProcessedAt,
+          autoProcessSkipReason: next.autoProcessSkipReason,
+        }
+      }))
+    } catch { /* silent — a dropped poll just retries next tick */ }
+  }, [selectedAccountId, activeTab, page, pageSize, search, sortBy, sortDir, filterChannel, filterDueToday, filterAutoSkipped])
+  const silentMergeRef = useRef(silentMergeOrders)
+  silentMergeRef.current = silentMergeOrders
+
   useEffect(() => {
     if (!autoShopping) return
-    const id = window.setInterval(() => setFetchKey(k => k + 1), 5_000)
+    const id = window.setInterval(() => { silentMergeRef.current() }, 5_000)
     return () => clearInterval(id)
   }, [autoShopping])
 
