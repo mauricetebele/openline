@@ -18,6 +18,8 @@ import {
 import { AutoProcessBatchSummary, AutoProcessRunCard, AutoProcessedBadge } from '@/components/AutoProcessBatchSummary'
 import type { AutoProcessFeedBatch, AutoProcessFeedEntry, LabelBatchStatusValue } from '@/lib/auto-process/run-types'
 import { HeaderButton, MobileHeader, Segmented } from '@/components/mobile/MobileKit'
+import { AutoProcessActivityStatus } from '@/components/AutoProcessActivity'
+import type { AutoProcessActivity } from '@/lib/auto-process/activity'
 
 const PAGE = 40
 const MAX = 100
@@ -154,6 +156,7 @@ export default function MobileAutoShippingBatches() {
   const [error, setError] = useState<string | null>(null)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const [autoOn, setAutoOn] = useState<boolean | null>(null)
+  const [activity, setActivity] = useState<AutoProcessActivity | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const inFlight = useRef(false)
 
@@ -176,8 +179,9 @@ export default function MobileAutoShippingBatches() {
       setError(null)
       setUpdatedAt(new Date())
       if (statusRes?.ok) {
-        const s = await statusRes.json().catch(() => null) as { enabled?: boolean } | null
+        const s = await statusRes.json().catch(() => null) as { enabled?: boolean; activity?: AutoProcessActivity | null } | null
         if (s && typeof s.enabled === 'boolean') setAutoOn(s.enabled)
+        if (s && s.activity !== undefined) setActivity(s.activity ?? null)
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load')
@@ -188,7 +192,8 @@ export default function MobileAutoShippingBatches() {
     }
   }, [limit])
 
-  const anyActive = entries.some(isEntryActive)
+  // The robot's live activity also counts — catches a cycle before its run row appears.
+  const anyActive = entries.some(isEntryActive) || !!activity?.active
 
   // Live polling: fast while a batch/cycle is in progress, slower otherwise.
   // Paused while the page is hidden; refreshes immediately on return.
@@ -221,6 +226,9 @@ export default function MobileAutoShippingBatches() {
       />
 
       <div className="px-3 pt-3 space-y-3">
+        {/* What the Auto Process robot is doing right now */}
+        <AutoProcessActivityStatus activity={activity} variant="card" />
+
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
           {autoOn != null && (
             <span className={clsx('inline-flex items-center gap-1 font-semibold px-2 py-1 rounded-full',

@@ -25,6 +25,7 @@ import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { AmazonAccountDTO } from '@/types'
 import { useAuth } from '@/context/AuthContext'
 import { AutoProcessOrderBadge, AutoProcessSettingsModal, useAutoProcessStatus } from '@/components/AutoProcessPanel'
+import { AutoProcessActivityStatus } from '@/components/AutoProcessActivity'
 import {
   BatchHistoryModal, BmShipModal, BulkProcessModal, ConnectSSModal, LabelBatchModal,
   LabelPanel, ManualShipModal, OrderDetailModal, PackagePresetManagementModal,
@@ -233,9 +234,9 @@ export default function MobileFulfillment() {
   // resumes when Auto Process turns off (by an admin or at midnight ET).
   const { user: authUser } = useAuth()
   const isAdmin = authUser?.role === 'ADMIN'
-  const { enabled: autoProcessOn, refresh: refreshAutoProcessStatus, setEnabled: setAutoProcessOn } = useAutoProcessStatus()
+  const { enabled: autoProcessOn, activity: autoProcessActivity, refresh: refreshAutoProcessStatus, setEnabled: setAutoProcessOn } = useAutoProcessStatus()
   const [showAutoProcessModal, setShowAutoProcessModal] = useState(false)
-  const onAutoProcessEnabledChange = useCallback((on: boolean) => setAutoProcessOn(on), [setAutoProcessOn])
+  const onAutoProcessEnabledChange = useCallback((on: boolean) => { setAutoProcessOn(on); refreshAutoProcessStatus() }, [setAutoProcessOn, refreshAutoProcessStatus])
   const [lastSSRefresh, setLastSSRefresh] = useState<number | null>(null)
 
   const [checkingCancels, setCheckingCancels] = useState(false)
@@ -1272,6 +1273,9 @@ export default function MobileFulfillment() {
                 <Zap size={16} className={autoProcessOn ? 'fill-white' : ''} /> Auto Process {autoProcessOn ? 'ON' : 'OFF'}
               </button>
             )}
+            {(isAdmin || autoProcessOn || autoProcessActivity?.active) && (
+              <AutoProcessActivityStatus activity={autoProcessActivity} variant="mobile" />
+            )}
             <label className="flex items-center justify-between min-h-[44px] rounded-xl border border-gray-200 px-3">
               <span className="text-sm font-semibold text-gray-700">Auto-refresh ShipStation</span>
               <input type="checkbox" checked={autoRefreshSS} disabled={!ssAccount} onChange={e => {
@@ -1410,6 +1414,7 @@ export default function MobileFulfillment() {
           <AutoProcessSettingsModal
             onClose={() => { setShowAutoProcessModal(false); refreshAutoProcessStatus() }}
             onEnabledChange={onAutoProcessEnabledChange}
+            activity={autoProcessActivity}
           />
         </PhoneModal>
       )}

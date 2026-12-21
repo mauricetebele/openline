@@ -24,6 +24,7 @@ import type { AutoProcessRunBrief } from '@/lib/auto-process/run-types'
 import { canHaveUploadedLabels } from '@/lib/labels/eligibility'
 import { useAuth } from '@/context/AuthContext'
 import { AutoProcessOrderBadge, AutoProcessSettingsModal, useAutoProcessStatus } from '@/components/AutoProcessPanel'
+import { AutoProcessActivityStatus } from '@/components/AutoProcessActivity'
 
 // ─── Scanner confirmation tone (Web Audio API) ──────────────────────────────
 let _audioCtx: AudioContext | null = null
@@ -6431,10 +6432,10 @@ export default function UnshippedOrders() {
   // preference is never touched, so it resumes as soon as Auto Process is off.
   const { user: authUser } = useAuth()
   const isAdmin = authUser?.role === 'ADMIN'
-  const { enabled: autoProcessOn, refresh: refreshAutoProcessStatus, setEnabled: setAutoProcessOn } = useAutoProcessStatus()
+  const { enabled: autoProcessOn, activity: autoProcessActivity, refresh: refreshAutoProcessStatus, setEnabled: setAutoProcessOn } = useAutoProcessStatus()
   const [showAutoProcessModal, setShowAutoProcessModal] = useState(false)
   // Stable (the settings modal's loader depends on it).
-  const onAutoProcessEnabledChange = useCallback((on: boolean) => setAutoProcessOn(on), [setAutoProcessOn])
+  const onAutoProcessEnabledChange = useCallback((on: boolean) => { setAutoProcessOn(on); refreshAutoProcessStatus() }, [setAutoProcessOn, refreshAutoProcessStatus])
   const [lastSSRefresh, setLastSSRefresh] = useState<number | null>(null)
   const [syncStatus, setSyncStatus]       = useState<SyncJob | null>(null)
   const [bmSyncStatus, setBmSyncStatus]   = useState<SyncJob | null>(null)
@@ -8088,6 +8089,7 @@ export default function UnshippedOrders() {
         <AutoProcessSettingsModal
           onClose={() => { setShowAutoProcessModal(false); refreshAutoProcessStatus() }}
           onEnabledChange={onAutoProcessEnabledChange}
+          activity={autoProcessActivity}
         />
       )}
       {detailOrder  && <OrderDetailModal  order={detailOrder}  onClose={() => setDetailOrder(null)}
@@ -8696,15 +8698,21 @@ export default function UnshippedOrders() {
               className="h-9 w-9 flex items-center justify-center rounded-xl border border-slate-200 text-gray-400 hover:border-teal-500 hover:text-teal-600 transition-colors">
               <Settings size={13} />
             </button>
-            {isAdmin && (
-              <button onClick={() => setShowAutoProcessModal(true)}
-                title={autoProcessOn ? 'Auto Process is ON (turns off at midnight ET) — settings' : 'Auto Process settings (currently OFF)'}
-                className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
-                  autoProcessOn
-                    ? 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600'
-                    : 'border-slate-200 bg-white text-gray-600 hover:border-amber-400 hover:text-amber-700')}>
-                <Zap size={12} className={autoProcessOn ? 'fill-white' : ''} /> Auto Process {autoProcessOn ? 'ON' : 'OFF'}
-              </button>
+            {(isAdmin || autoProcessOn || autoProcessActivity?.active) && (
+              // Auto Process button with the robot's live status directly under it.
+              <div className="flex flex-col items-start gap-1 min-w-0">
+                {isAdmin && (
+                  <button onClick={() => setShowAutoProcessModal(true)}
+                    title={autoProcessOn ? 'Auto Process is ON (turns off at midnight ET) — settings' : 'Auto Process settings (currently OFF)'}
+                    className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
+                      autoProcessOn
+                        ? 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600'
+                        : 'border-slate-200 bg-white text-gray-600 hover:border-amber-400 hover:text-amber-700')}>
+                    <Zap size={12} className={autoProcessOn ? 'fill-white' : ''} /> Auto Process {autoProcessOn ? 'ON' : 'OFF'}
+                  </button>
+                )}
+                <AutoProcessActivityStatus activity={autoProcessActivity} variant="compact" />
+              </div>
             )}
             <button
               onClick={applyBmRules}

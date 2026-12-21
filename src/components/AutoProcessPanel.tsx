@@ -5,10 +5,12 @@
  * page src/app/m/fulfillment/MobileFulfillment.tsx (the settings modal inside
  * its PhoneModal bottom-sheet frame, plus a tap-to-show skipped badge).
  *
- *  - useAutoProcessStatus(): lightweight enabled flag for every signed-in user
- *    (GET /api/auto-process/status), re-checked every minute, on tab focus and
- *    right after midnight America/New_York, so the regular browser ShipStation
- *    auto-refresh pauses while Auto Process is ON and resumes afterwards.
+ *  - useAutoProcessStatus(): lightweight enabled flag + live robot activity for
+ *    every signed-in user (GET /api/auto-process/status), polled every ~4s while
+ *    a cycle / label batch is active (15s idle-ON, 60s OFF or hidden), on tab
+ *    focus, at the next 15-minute slot and right after midnight America/New_York,
+ *    so the regular browser ShipStation auto-refresh pauses while Auto Process
+ *    is ON and resumes afterwards. Rendered by AutoProcessActivityStatus.
  *  - AutoProcessSettingsModal: admin-only master switch, per package preset
  *    rules and last run summary (GET/PUT /api/auto-process/settings).
  *  - AutoProcessOrderBadge: "Auto Processed" lightning bolt / "Skipped -
@@ -19,30 +21,47 @@ import { AlertTriangle, Loader2, Plus, RefreshCcw, X, Zap } from 'lucide-react'
 import { clsx } from 'clsx'
 import { toast } from 'sonner'
 import { nyNextMidnight } from '@/lib/auto-process/ny-time'
+import type { AutoProcessActivity } from '@/lib/auto-process/activity'
+import { AutoProcessActivityStatus } from './AutoProcessActivity'
 
 // ─── Status hook (all fulfillment users) ──────────────────────────────────────
 
-const STATUS_POLL_MS = 60_000
+/** Poll cadence: fast while a cycle / label batch is active, slower when idle. */
+const STATUS_POLL_ACTIVE_MS = 4_000
+const STATUS_POLL_IDLE_ON_MS = 15_000
+const STATUS_POLL_MS = 60_000 // OFF, or the tab is hidden
 
-export function useAutoProcessStatus(): { enabled: boolean; loaded: boolean; refresh: () => void; setEnabled: (v: boolean) => void } {
+export function useAutoProcessStatus(): {
+  enabled: boolean; loaded: boolean; activity: AutoProcessActivity | null
+  refresh: () => void; setEnabled: (v: boolean) => void
+} {
   const [enabled, setEnabled] = useState(false)
   const [loaded, setLoaded]   = useState(false)
+  const [activity, setActivity] = useState<AutoProcessActivity | null>(null)
 
   const refresh = useCallback(() => {
     fetch('/api/auto-process/status', { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
-      .then((d: { enabled?: boolean } | null) => {
+      .then((d: { enabled?: boolean; activity?: AutoProcessActivity | null } | null) => {
         // On an error keep the last known value rather than flapping.
         if (d && typeof d.enabled === 'boolean') setEnabled(d.enabled)
+        if (d && d.activity !== undefined) setActivity(d.activity ?? null)
         setLoaded(true)
       })
       .catch(() => setLoaded(true))
   }, [])
 
+  const active = !!activity?.active
   useEffect(() => {
     refresh()
-    const id = window.setInterval(refresh, STATUS_POLL_MS)
-    const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
+    const ms = () => (document.visibilityState !== 'visible' ? STATUS_POLL_MS
+      : active ? STATUS_POLL_ACTIVE_MS : enabled ? STATUS_POLL_IDLE_ON_MS : STATUS_POLL_MS)
+    let id = window.setInterval(refresh, ms())
+    const onVisible = () => {
+      clearInterval(id)
+      id = window.setInterval(refresh, ms())
+      if (document.visibilityState === 'visible') refresh()
+    }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', refresh)
     return () => {
@@ -50,10 +69,20 @@ export function useAutoProcessStatus(): { enabled: boolean; loaded: boolean; ref
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', refresh)
     }
-  }, [refresh])
+  }, [refresh, active, enabled])
+
+  // Catch the next 15-minute cycle as soon as it starts.
+  const nextCycleAt = activity?.nextCycleAt ?? null
+  useEffect(() => {
+    if (!nextCycleAt) return
+    const ms = Date.parse(nextCycleAt) - Date.now() + 6_000
+    if (!(ms > 0) || ms > 2 ** 31 - 1) return
+    const id = window.setTimeout(refresh, ms)
+    return () => clearTimeout(id)
+  }, [nextCycleAt, refresh])
 
   // Re-check just after the nightly America/New_York midnight auto-off so an
-  // open grid resumes its saved auto-refresh promptly (the minute poll is the
+  // open grid resumes its saved auto-refresh promptly (the regular poll is the
   // backstop if the tab was asleep).
   useEffect(() => {
     if (!enabled) return
@@ -63,7 +92,7 @@ export function useAutoProcessStatus(): { enabled: boolean; loaded: boolean; ref
     return () => clearTimeout(id)
   }, [enabled, refresh])
 
-  return { enabled, loaded, refresh, setEnabled }
+  return { enabled, loaded, activity, refresh, setEnabled }
 }
 
 // ─── Per-order badge (desktop grid, Rate column) ──────────────────────────────
@@ -156,9 +185,11 @@ function toDraft(presets: PresetRule[]): Draft {
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
 
-export function AutoProcessSettingsModal({ onClose, onEnabledChange }: {
+export function AutoProcessSettingsModal({ onClose, onEnabledChange, activity }: {
   onClose: () => void
   onEnabledChange: (enabled: boolean) => void
+  /** Live robot status from useAutoProcessStatus() (shown above the master switch). */
+  activity?: AutoProcessActivity | null
 }) {
   const [data, setData]         = useState<SettingsPayload | null>(null)
   const [loading, setLoading]   = useState(true)
@@ -300,6 +331,8 @@ export function AutoProcessSettingsModal({ onClose, onEnabledChange }: {
 
           {data && (
             <>
+              {activity && <AutoProcessActivityStatus activity={activity} variant="card" />}
+
               {/* Master switch */}
               <div className={clsx('flex items-start justify-between gap-4 rounded-xl border px-4 py-3',
                 data.enabled ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-gray-50')}>

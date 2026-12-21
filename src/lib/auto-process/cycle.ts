@@ -44,6 +44,7 @@ import {
   SETTINGS_ID, acquireAutoProcessLock, getSettingsEnforcingMidnight,
   releaseAutoProcessLock, touchAutoProcessLock,
 } from './settings'
+import { AutoProcessActivityReporter } from './activity-server'
 
 export { SKIP_CATEGORY_LABELS } from './run-types'
 export type { SkipCategory, AutoProcessRunSummary } from './run-types'
@@ -272,8 +273,14 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     console.error('[AutoProcess] failed to create run record:', e)
   }
 
+  // Live "what is it doing" status (GET /api/auto-process/status). Fire-and-
+  // forget, coalesced, errors swallowed — never awaited by the steps below.
+  const activity = new AutoProcessActivityReporter(token, startedAt)
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
   try {
     // ── Step 1: apply default package presets (never overwrite a manual one) ──
+    activity.phase('applying_presets', 'Loading Ship By Today Amazon orders…')
     const step1 = await loadCandidates()
     summary.candidates = step1.length
     for (const o of step1) {
@@ -290,10 +297,19 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     const noPresetReasons = new Map<string, string>()
 
     const needsPreset = step1.filter(o => totalQty(o) === 1 && !o.appliedPackagePresetId)
+    activity.update(
+      `${plural(step1.length, 'order')} in the queue — ${needsPreset.length > 0 ? `${needsPreset.length} need a default preset` : 'none need a default preset'}`,
+      needsPreset.length > 0 ? { done: 0, total: needsPreset.length } : null,
+    )
+    let presetsChecked = 0
     const skuToProduct = await loadSkuToDefaultPresetProduct(
       needsPreset.flatMap(o => o.items.map(i => i.sellerSku).filter((s): s is string => s != null)),
     )
     for (const o of needsPreset) {
+      presetsChecked++
+      if (presetsChecked % 10 === 0 || presetsChecked === needsPreset.length) {
+        activity.update(`${plural(step1.length, 'order')} in the queue — applying default presets`, { done: presetsChecked, total: needsPreset.length })
+      }
       const resolved = resolveDefaultPackagePreset(o, skuToProduct)
       if (!resolved.ok) {
         const detail =
@@ -325,6 +341,8 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
 
     // ── Step 2: ShipStation refresh (same as the Refresh ShipStation button) ──
     await assertStillOn(token, 'before the ShipStation refresh')
+    activity.phase('refreshing_shipstation',
+      `Pulling the latest orders from ShipStation${summary.presetsApplied > 0 ? ` (${plural(summary.presetsApplied, 'preset')} applied in step 1)` : ''}`)
     const refresh = await refreshAllShipStationStores()
     if (!refresh.ok) {
       summary.refresh = { ok: false, message: refresh.error }
@@ -337,10 +355,13 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
 
     // ── Step 3: wait 30 seconds after the refresh finishes ───────────────────
     await touchAutoProcessLock(token)
+    activity.phase('waiting_after_refresh', 'Giving ShipStation 30 seconds to settle before rate shopping',
+      { untilAt: new Date(Date.now() + POST_REFRESH_WAIT_MS) })
     await sleep(POST_REFRESH_WAIT_MS)
     await assertStillOn(token, 'after the ShipStation refresh wait')
 
     // ── Step 4: rate shop orders whose preset is enabled for Auto Process ────
+    activity.phase('rate_shopping', 'Checking package presets on the queue…')
     const configs = await loadPresetConfigs()
     const step4 = await loadCandidates()
     const skips = new Map<string, Skip>()
@@ -387,6 +408,13 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     // presetId each order was rate-shopped with — a preset changed mid-cycle
     // invalidates the stored rate for auto-labeling.
     const shoppedWith = new Map<string, string>()
+    activity.update(
+      toRateShop.length > 0
+        ? `Shopping rates for ${plural(toRateShop.length, 'order')} (${step4.length} in the queue)`
+        : `No orders to rate shop (${step4.length} in the queue)`,
+      toRateShop.length > 0 ? { done: 0, total: toRateShop.length } : null,
+    )
+    let ratesDone = 0
     if (toRateShop.length > 0) {
       const prep = await prepareAppliedPresetRateShop(false)
       if (!prep.ok) {
@@ -403,6 +431,8 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
           ev => {
             const o = toRateShop.find(x => x.id === ev.orderId)
             if (!o) return
+            ratesDone++
+            activity.update(`Shopping rates — ${ratesDone} of ${toRateShop.length} orders`, { done: ratesDone, total: toRateShop.length })
             const d = log.get(o)
             d.rateShopped = true
             d.rateAmount = ev.rateAmount
@@ -425,6 +455,8 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
 
     // ── Step 5: pick orders whose saved winning rate qualifies ───────────────
     await assertStillOn(token, 'before selecting orders for the label batch')
+    activity.phase('checking_qualifying',
+      `Checking ${plural(shoppedWith.size, 'rate-shopped order')} against allowed methods and max rates`)
     const step5 = await loadCandidates()
     finalIds = new Set(step5.map(o => o.id))
     const qualifying: string[] = []
@@ -496,6 +528,7 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
 
     let batchedIds: string[] = []
     if (qualifying.length > 0) {
+      activity.phase('creating_batch', `Creating a label batch for ${plural(qualifying.length, 'qualifying order')}`)
       const created = await prisma.$transaction(async tx => {
         const s = await tx.autoProcessSettings.findUnique({ where: { id: SETTINGS_ID } })
         if (!s?.enabled || isPastMidnightCutoff(s.enabledAt) || s.lockToken !== token) {
@@ -528,6 +561,8 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
         summary.ordersBatched = created.totalOrders
         console.log('[AutoProcess] label batch=%s created for %d orders', created.batchId, created.totalOrders)
         kickOffLabelBatch(created.batchId, opts.origin ?? null)
+        activity.phase('buying_labels', `Label batch started for ${plural(created.totalOrders, 'order')}`,
+          { progress: { done: 0, total: created.totalOrders } })
       }
       const batched = new Set(batchedIds)
       for (const id of batchedIds) {
@@ -546,6 +581,10 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     // ── Flag every evaluated-but-not-labeled candidate as SKIPPED ────────────
     const batched = new Set(batchedIds)
     const byId = new Map(step5.map(o => [o.id, o]))
+    const toFlag = Array.from(skips.keys()).filter(id => !batched.has(id)).length
+    if (toFlag > 0 && batchedIds.length === 0) {
+      activity.phase('flagging_skipped', `${plural(toFlag, 'order')} need manual processing${qualifying.length === 0 ? ' — none qualified for a label batch' : ''}`)
+    }
     for (const [orderId, s] of Array.from(skips)) {
       if (batched.has(orderId)) continue
       const o = byId.get(orderId)
@@ -595,6 +634,8 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
         d.trail.push('No decision recorded')
       }
     }
+    // Let queued phase writes land before the final summary replaces them (bounded).
+    await activity.close()
     if (runId) {
       await prisma.autoProcessRun.update({
         where: { id: runId },
