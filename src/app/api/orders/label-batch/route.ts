@@ -10,6 +10,7 @@ import { getAuthUser } from '@/lib/get-auth-user'
 import { requireAdmin } from '@/lib/auth-helpers'
 import { createLabelBatchForOrders, reapStuckLabelBatches, runLabelBatch } from '@/lib/label-batch'
 import { waitUntil } from '@vercel/functions'
+import { loadAutoProcessRunBriefs } from '@/lib/auto-process/runs'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300 // 5 minutes — batch labels can take a while
@@ -86,5 +87,10 @@ export async function GET(_req: NextRequest) {
     },
   })
 
-  return NextResponse.json(batches)
+  // Mark batches started by Auto Process (linked run record). Separate,
+  // best-effort query so the batch list never breaks on it — manual batches
+  // are returned exactly as before, with autoProcessRun: null.
+  const runByBatch = await loadAutoProcessRunBriefs(batches.map(b => b.id))
+
+  return NextResponse.json(batches.map(b => ({ ...b, autoProcessRun: runByBatch.get(b.id) ?? null })))
 }

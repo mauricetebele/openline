@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { cookies } from 'next/headers'
-import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine, BarChart2 } from 'lucide-react'
+import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine, BarChart2, Zap } from 'lucide-react'
 import type { ElementType } from 'react'
 
 export const dynamic = 'force-dynamic'
@@ -26,6 +26,8 @@ const TILES: Tile[] = [
   { href: '/m/scan',            label: 'SCAN',                   icon: ScanLine,      tint: 'bg-cyan-100 text-cyan-700' },
   { href: '/m/fulfillment',     label: 'Fulfillment',            icon: Package,       tint: 'bg-amazon-blue/10 text-amazon-blue' },
   { href: '/m/shipping-manifest', label: 'Live Shipping Manifest', icon: ClipboardList, tint: 'bg-violet-100 text-violet-600', notEmployee: true },
+  // Same access as the desktop Shipping Batches tab (any internal user).
+  { href: '/m/auto-shipping-batches', label: 'Auto Shipping Batches', icon: Zap,      tint: 'bg-amber-100 text-amber-600' },
   { href: '/m/inventory',       label: 'View Stock',             icon: LayoutGrid,    tint: 'bg-emerald-100 text-emerald-600' },
   { href: '/m/marketplace-skus', label: 'Marketplace SKUs',       icon: Tags,          tint: 'bg-amber-100 text-amber-600' },
   { href: '/profitability',     label: 'Profitability',          icon: TrendingUp,    tint: 'bg-rose-100 text-rose-600', notEmployee: true },

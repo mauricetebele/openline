@@ -19,6 +19,8 @@ import PickListModal from '@/components/PickListModal'
 import ShipByItemModal from '@/components/ShipByItemModal'
 import WholesaleShippingLabelModal from '@/components/WholesaleShippingLabelModal'
 import SickwCheckButton from '@/components/SickwCheckButton'
+import { AutoProcessBatchSummary, AutoProcessRunCard, AutoProcessedBadge } from '@/components/AutoProcessBatchSummary'
+import type { AutoProcessRunBrief } from '@/lib/auto-process/run-types'
 import { canHaveUploadedLabels } from '@/lib/labels/eligibility'
 import { useAuth } from '@/context/AuthContext'
 import { AutoProcessOrderBadge, AutoProcessSettingsModal, useAutoProcessStatus } from '@/components/AutoProcessPanel'
@@ -5509,6 +5511,8 @@ interface BatchListEntry {
   createdAt: string
   completedAt: string | null
   items: { id: string; orderId: string; status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'; error: string | null; order: { amazonOrderId: string; olmNumber: number | null } }[]
+  /** Set when the Auto Process cycle started this batch (null for manual batches). */
+  autoProcessRun?: AutoProcessRunBrief | null
 }
 
 const BATCH_STATUS_PILL: Record<BatchListEntry['status'], { label: string; cls: string }> = {
@@ -5530,14 +5534,16 @@ function BatchCard({ b, expanded, onToggle, onResume, resuming }: {
   const isActive = b.status === 'PENDING' || b.status === 'RUNNING'
   const done = b.completed + b.failed
   const pill = BATCH_STATUS_PILL[b.status]
+  const auto = b.autoProcessRun ?? null
   return (
-    <div className={clsx('rounded-lg border bg-white', isActive ? 'border-indigo-200 shadow-sm' : 'border-gray-200')}>
-      <div className="flex items-center gap-2 px-3 py-2">
+    <div className={clsx('rounded-lg border bg-white', isActive ? 'border-indigo-200 shadow-sm' : auto ? 'border-amber-200' : 'border-gray-200')}>
+      <div className={clsx('flex items-center gap-2 px-3 py-2', auto && 'flex-wrap')}>
         {b.status === 'RUNNING' ? <RefreshCcw size={14} className="animate-spin text-indigo-500 shrink-0" />
           : b.status === 'COMPLETED' ? <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
           : b.status === 'FAILED' ? <XCircle size={14} className="text-red-500 shrink-0" />
           : <Clock size={14} className="text-gray-400 shrink-0" />}
         <span className={clsx('text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full', pill.cls)}>{pill.label}</span>
+        {auto && <AutoProcessedBadge />}
         {b.isTest && <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-600"><FlaskConical size={10} /> Test</span>}
         <span className="text-[11px] text-gray-500">{fmtBatchTime(b.createdAt)}</span>
         <span className="ml-auto text-xs font-semibold tabular-nums text-gray-700">
@@ -5568,6 +5574,7 @@ function BatchCard({ b, expanded, onToggle, onResume, resuming }: {
           </a>
         </div>
       )}
+      {auto && <AutoProcessBatchSummary run={auto} batch={b} />}
       {expanded && (
         <div className="border-t border-gray-100 max-h-72 overflow-y-auto divide-y divide-gray-50">
           {b.items.map(it => {
@@ -5597,6 +5604,21 @@ function ShippingBatchesView({ onActiveCount }: { onActiveCount: (n: number) => 
   const [loading, setLoading] = useState(true)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [resuming, setResuming] = useState<string | null>(null)
+  // Auto Process cycles that started no label batch (own section below).
+  const [autoRuns, setAutoRuns] = useState<AutoProcessRunBrief[]>([])
+  const [showAllRuns, setShowAllRuns] = useState(false)
+
+  useEffect(() => {
+    const loadRuns = () => {
+      fetch('/api/auto-process/runs?limit=30')
+        .then(r => (r.ok ? r.json() : null))
+        .then((data: AutoProcessRunBrief[] | null) => { if (Array.isArray(data)) setAutoRuns(data) })
+        .catch(() => {})
+    }
+    loadRuns()
+    const id = setInterval(loadRuns, 15000)
+    return () => clearInterval(id)
+  }, [])
 
   const load = useCallback(() => {
     fetch('/api/orders/label-batch')
@@ -5643,7 +5665,7 @@ function ShippingBatchesView({ onActiveCount }: { onActiveCount: (n: number) => 
         <div className="flex items-center justify-center gap-2 text-sm text-gray-500 py-16">
           <Loader2 size={16} className="animate-spin" /> Loading shipping batches…
         </div>
-      ) : batches.length === 0 ? (
+      ) : batches.length === 0 && autoRuns.length === 0 ? (
         <div className="text-center py-16">
           <Tag size={28} className="mx-auto text-gray-300 mb-2" />
           <p className="text-sm font-medium text-gray-600">No shipping batches yet.</p>
@@ -5677,6 +5699,26 @@ function ShippingBatchesView({ onActiveCount }: { onActiveCount: (n: number) => 
                     onResume={() => resume(b.id)} resuming={resuming === b.id} />
                 ))}
               </div>
+            </div>
+          )}
+
+          {autoRuns.length > 0 && (
+            <div>
+              <div className="flex items-center gap-2 mb-0.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1">
+                  <Zap size={11} className="fill-amber-400 text-amber-600" /> Auto Processed runs — no label batch
+                </h3>
+              </div>
+              <p className="text-[10px] text-gray-400 mb-2">Auto Process cycles that did not start a label batch (nothing qualified, refresh failed, or stopped). Cycles that did start one are shown on that batch&apos;s card.</p>
+              <div className="space-y-2">
+                {(showAllRuns ? autoRuns : autoRuns.slice(0, 8)).map(r => <AutoProcessRunCard key={r.id} run={r} />)}
+              </div>
+              {autoRuns.length > 8 && (
+                <button type="button" onClick={() => setShowAllRuns(v => !v)}
+                  className="mt-2 text-[11px] font-medium text-amber-700 hover:text-amber-900">
+                  {showAllRuns ? 'Show fewer' : `Show all ${autoRuns.length}`}
+                </button>
+              )}
             </div>
           )}
         </div>

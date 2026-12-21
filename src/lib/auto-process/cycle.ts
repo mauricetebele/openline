@@ -38,9 +38,15 @@ import { createLabelBatchForOrders } from '@/lib/label-batch'
 import { clampShipDate } from '@/lib/ship-date'
 import { isPastMidnightCutoff } from './ny-time'
 import {
+  type AutoProcessOrderDecision, type AutoProcessRunSummary, type SkipCategory,
+} from './run-types'
+import {
   SETTINGS_ID, acquireAutoProcessLock, getSettingsEnforcingMidnight,
   releaseAutoProcessLock, touchAutoProcessLock,
 } from './settings'
+
+export { SKIP_CATEGORY_LABELS } from './run-types'
+export type { SkipCategory, AutoProcessRunSummary } from './run-types'
 
 export const AUTO_PROCESSED = 'AUTO_PROCESSED'
 export const SKIPPED = 'SKIPPED'
@@ -51,43 +57,9 @@ export const POST_REFRESH_WAIT_MS = 30_000
 /** Max individual skipped orders kept in the last-run summary (counts are exact). */
 const MAX_SKIPPED_DETAILS = 200
 
-export type SkipCategory =
-  | 'multi_unit'
-  | 'no_default_preset'
-  | 'preset_not_enabled'
-  | 'manual_preset'
-  | 'rate_shop_failed'
-  | 'method_not_allowed'
-  | 'over_max_rate'
-  | 'not_batchable'
-
-export const SKIP_CATEGORY_LABELS: Record<SkipCategory, string> = {
-  multi_unit:         'More than one unit',
-  no_default_preset:  'No default package preset',
-  preset_not_enabled: 'Package preset not enabled for auto process',
-  manual_preset:      'Package preset applied by hand',
-  rate_shop_failed:   'Rate shop failed',
-  method_not_allowed: 'Shipping method not allowed',
-  over_max_rate:      'Over max rate',
-  not_batchable:      'Not batchable',
-}
-
-export interface AutoProcessRunSummary {
-  candidates:        number
-  presetsApplied:    number
-  ordersRateShopped: number
-  rateShopFailures:  number
-  ordersBatched:     number
-  batchId:           string | null
-  skipped:           number
-  skipReasons:       Partial<Record<SkipCategory, number>>
-  skippedOrders:     { orderId: string; amazonOrderId: string; olmNumber: number | null; category: SkipCategory; reason: string }[]
-  refreshMessage?:   string | null
-}
-
 export type AutoProcessCycleResult =
   | { ran: false; reason: 'disabled' | 'locked' }
-  | { ran: true; status: 'COMPLETED' | 'FAILED' | 'ABORTED'; error: string | null; summary: AutoProcessRunSummary }
+  | { ran: true; status: 'COMPLETED' | 'FAILED' | 'ABORTED'; error: string | null; summary: AutoProcessRunSummary; runId: string | null }
 
 /** Cycle stopped on purpose (switch turned off / midnight cutoff / lock lost). */
 class CycleAbort extends Error {}
@@ -162,6 +134,69 @@ function withManualNote(o: CandidateOrder, skip: Skip): Skip {
   }
 }
 
+const fmtServices = (list: string[]) => (list.length ? list.join(', ') : 'none configured')
+
+/**
+ * Per-order decision trail for this cycle ("how it decided"). Recording only —
+ * nothing here influences eligibility.
+ */
+class DecisionLog {
+  private byId = new Map<string, AutoProcessOrderDecision>()
+  /** Orders whose preset Auto Process applied in step 1 of THIS cycle. */
+  readonly appliedThisCycle = new Set<string>()
+
+  get(o: CandidateOrder): AutoProcessOrderDecision {
+    let d = this.byId.get(o.id)
+    if (!d) {
+      d = {
+        orderId: o.id, amazonOrderId: o.amazonOrderId, olmNumber: o.olmNumber,
+        qty: totalQty(o), presetId: null, presetName: null, presetSource: 'none',
+        presetIncluded: null, maxRate: null, allowedServices: null,
+        rateShopped: false, rateAmount: null, rateCarrier: null, rateService: null, rateError: null,
+        outcome: 'pending', skipCategory: null, skipReason: null, trail: [],
+      }
+      this.byId.set(o.id, d)
+      this.syncPreset(o)
+    }
+    return d
+  }
+
+  find(orderId: string) { return this.byId.get(orderId) }
+
+  note(o: CandidateOrder, line: string) { this.get(o).trail.push(line) }
+
+  /** Refresh preset identity/source from the order as currently loaded. */
+  syncPreset(o: CandidateOrder) {
+    const d = this.byId.get(o.id)
+    if (!d) return
+    d.qty = totalQty(o)
+    d.presetId = o.appliedPackagePresetId
+    d.presetName = o.appliedPackagePreset?.name ?? null
+    d.presetSource = !o.appliedPackagePresetId ? 'none'
+      : presetAppliedByHand(o) ? 'manual'
+      : this.appliedThisCycle.has(o.id) ? 'auto_applied'
+      : 'already_present'
+  }
+
+  /** Snapshot the preset's Auto Process rules as they were at decision time. */
+  syncConfig(o: CandidateOrder, cfg: { included: boolean; maxRate: Prisma.Decimal | null; allowedServices: string[] } | undefined) {
+    const d = this.get(o)
+    d.presetIncluded = cfg ? cfg.included : (o.appliedPackagePresetId ? false : null)
+    d.maxRate = cfg?.maxRate != null ? Number(cfg.maxRate) : null
+    d.allowedServices = cfg ? [...cfg.allowedServices] : null
+  }
+
+  skip(orderId: string, s: Skip, stage: string) {
+    const d = this.byId.get(orderId)
+    if (!d) return
+    d.skipCategory = s.category
+    d.skipReason = s.reason
+    d.trail.push(`${stage}: skip — ${s.reason}`)
+  }
+
+  all() { return Array.from(this.byId.values()) }
+}
+
 async function loadPresetConfigs() {
   const rows = await prisma.autoProcessPresetConfig.findMany()
   return new Map(rows.map(r => [r.packagePresetId, r]))
@@ -219,14 +254,38 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
   const summary: AutoProcessRunSummary = {
     candidates: 0, presetsApplied: 0, ordersRateShopped: 0, rateShopFailures: 0,
     ordersBatched: 0, batchId: null, skipped: 0, skipReasons: {}, skippedOrders: [],
+    refresh: null,
   }
   let status: 'COMPLETED' | 'FAILED' | 'ABORTED' = 'COMPLETED'
   let error: string | null = null
+  const log = new DecisionLog()
+  // Ids still in the candidate set at the final selection (step 5).
+  let finalIds: Set<string> | null = null
+
+  // Per-cycle history record (Shipping Batches tab). Best-effort: a failure to
+  // write history never stops the cycle itself.
+  let runId: string | null = null
+  try {
+    const run = await prisma.autoProcessRun.create({ data: { status: 'RUNNING', startedAt } })
+    runId = run.id
+  } catch (e) {
+    console.error('[AutoProcess] failed to create run record:', e)
+  }
 
   try {
     // ── Step 1: apply default package presets (never overwrite a manual one) ──
     const step1 = await loadCandidates()
     summary.candidates = step1.length
+    for (const o of step1) {
+      const d = log.get(o)
+      const qty = totalQty(o)
+      d.trail.push(
+        `Step 1: in queue (Amazon, Unshipped, Ship By Today, no label, qty ${qty})` +
+        (o.appliedPackagePreset
+          ? ` — package preset "${o.appliedPackagePreset.name}" already applied${presetAppliedByHand(o) ? ' by hand' : ' by Auto Process (earlier cycle)'}`
+          : qty === 1 ? ' — no package preset yet' : ' — more than one unit, default preset not applied'),
+      )
+    }
     // Why a preset couldn't be resolved — reused as the skip reason in step 4.
     const noPresetReasons = new Map<string, string>()
 
@@ -242,6 +301,7 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
           : resolved.reason === 'no_sku' ? ' (no seller SKU on the order item)'
           : ''
         noPresetReasons.set(o.id, `No default package preset${detail}`)
+        log.note(o, `Step 1: could not resolve a default package preset${detail}`)
         continue
       }
       // Conditional on "still no preset + still eligible" so a preset a person
@@ -251,15 +311,29 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
         data:  { appliedPackagePresetId: resolved.preset.id, autoProcessAppliedPresetId: resolved.preset.id },
       })
       summary.presetsApplied += res.count
+      if (res.count > 0) {
+        log.appliedThisCycle.add(o.id)
+        const d = log.get(o)
+        d.presetId = resolved.preset.id
+        d.presetName = resolved.preset.name
+        d.presetSource = 'auto_applied'
+        d.trail.push(`Step 1: applied default package preset "${resolved.preset.name}"`)
+      } else {
+        log.note(o, `Step 1: default preset "${resolved.preset.name}" not applied (a preset was set or the order left the queue meanwhile)`)
+      }
     }
 
     // ── Step 2: ShipStation refresh (same as the Refresh ShipStation button) ──
     await assertStillOn(token, 'before the ShipStation refresh')
     const refresh = await refreshAllShipStationStores()
-    if (!refresh.ok) throw new CycleFailure(refresh.error.replace(/^ShipStation refresh failed:\s*/i, ''))
+    if (!refresh.ok) {
+      summary.refresh = { ok: false, message: refresh.error }
+      throw new CycleFailure(refresh.error.replace(/^ShipStation refresh failed:\s*/i, ''))
+    }
     summary.refreshMessage = refresh.statusError
       ? `${refresh.message} (could not read store statuses: ${refresh.statusError})`
       : refresh.message
+    summary.refresh = { ok: true, message: summary.refreshMessage ?? null }
 
     // ── Step 3: wait 30 seconds after the refresh finishes ───────────────────
     await touchAutoProcessLock(token)
@@ -272,27 +346,41 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     const skips = new Map<string, Skip>()
     const toRateShop: CandidateOrder[] = []
 
+    const setSkip = (o: CandidateOrder, s: Skip, stage: string) => {
+      skips.set(o.id, s)
+      log.skip(o.id, s, stage)
+    }
+
     for (const o of step4) {
+      const isNew = !log.find(o.id)
+      log.get(o)
+      if (isNew) log.note(o, 'Step 4: entered the queue after step 1 (e.g. pulled in by the ShipStation refresh)')
+      log.syncPreset(o)
+      log.syncConfig(o, o.appliedPackagePresetId ? configs.get(o.appliedPackagePresetId) : undefined)
       const qty = totalQty(o)
       if (qty !== 1) {
-        skips.set(o.id, { category: 'multi_unit', reason: `More than one unit (qty: ${qty})` })
+        setSkip(o, { category: 'multi_unit', reason: `More than one unit (qty: ${qty})` }, 'Step 4')
         continue
       }
       const preset = o.appliedPackagePreset
       if (!preset) {
-        skips.set(o.id, { category: 'no_default_preset', reason: noPresetReasons.get(o.id) ?? 'No default package preset' })
+        setSkip(o, { category: 'no_default_preset', reason: noPresetReasons.get(o.id) ?? 'No default package preset' }, 'Step 4')
         continue
       }
       // A preset chosen by a person (not by step 1) is a manual decision —
       // never auto-buy on it; leave the order for manual processing.
       if (presetAppliedByHand(o)) {
-        skips.set(o.id, { category: 'manual_preset', reason: `A package preset was already applied by hand ("${preset.name}")` })
+        setSkip(o, { category: 'manual_preset', reason: `A package preset was already applied by hand ("${preset.name}")` }, 'Step 4')
         continue
       }
-      if (!configs.get(preset.id)?.included) {
-        skips.set(o.id, { category: 'preset_not_enabled', reason: `Package preset not enabled for auto process ("${preset.name}")` })
+      const cfg = configs.get(preset.id)
+      if (!cfg?.included) {
+        setSkip(o, { category: 'preset_not_enabled', reason: `Package preset not enabled for auto process ("${preset.name}")` }, 'Step 4')
         continue
       }
+      log.note(o,
+        `Step 4: preset "${preset.name}" is enabled for Auto Process ` +
+        `(max rate ${cfg.maxRate != null ? money(Number(cfg.maxRate)) : 'not set'}; allowed methods: ${fmtServices(cfg.allowedServices)}) — rate shopping`)
       toRateShop.push(o)
     }
 
@@ -303,7 +391,8 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
       const prep = await prepareAppliedPresetRateShop(false)
       if (!prep.ok) {
         for (const o of toRateShop) {
-          skips.set(o.id, withManualNote(o, { category: 'rate_shop_failed', reason: `Rate shop failed: ${prep.error}` }))
+          log.get(o).rateError = prep.error
+          setSkip(o, withManualNote(o, { category: 'rate_shop_failed', reason: `Rate shop failed: ${prep.error}` }), 'Step 4')
         }
         summary.rateShopFailures = toRateShop.length
       } else {
@@ -314,11 +403,20 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
           ev => {
             const o = toRateShop.find(x => x.id === ev.orderId)
             if (!o) return
+            const d = log.get(o)
+            d.rateShopped = true
+            d.rateAmount = ev.rateAmount
+            d.rateCarrier = ev.rateCarrier
+            d.rateService = ev.rateService
+            d.rateError = ev.error
             if (ev.error) {
               summary.rateShopFailures++
-              skips.set(o.id, withManualNote(o, { category: 'rate_shop_failed', reason: `Rate shop failed: ${ev.error}` }))
-            } else if (o.appliedPackagePresetId) {
-              shoppedWith.set(o.id, o.appliedPackagePresetId)
+              setSkip(o, withManualNote(o, { category: 'rate_shop_failed', reason: `Rate shop failed: ${ev.error}` }), 'Step 4')
+            } else {
+              d.trail.push(
+                `Step 4: lowest rate ${ev.rateAmount != null ? money(ev.rateAmount) : '(no amount)'}` +
+                ` ${[ev.rateCarrier, ev.rateService].filter(Boolean).join(' ') || '(unknown service)'}`)
+              if (o.appliedPackagePresetId) shoppedWith.set(o.id, o.appliedPackagePresetId)
             }
           },
         )
@@ -328,6 +426,7 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     // ── Step 5: pick orders whose saved winning rate qualifies ───────────────
     await assertStillOn(token, 'before selecting orders for the label batch')
     const step5 = await loadCandidates()
+    finalIds = new Set(step5.map(o => o.id))
     const qualifying: string[] = []
 
     for (const o of step5) {
@@ -336,7 +435,17 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
       const preset = o.appliedPackagePreset
       const cfg = preset ? configs.get(preset.id) : undefined
       const qty = totalQty(o)
-      const skip = (s: Skip) => skips.set(o.id, withManualNote(o, s))
+      const skip = (s: Skip) => { const w = withManualNote(o, s); skips.set(o.id, w); log.skip(o.id, w, 'Step 5') }
+      // Record the saved winning rate + the preset rules used for this decision.
+      {
+        const d = log.get(o)
+        log.syncPreset(o)
+        log.syncConfig(o, cfg)
+        if (o.presetRateAmount != null) d.rateAmount = Number(o.presetRateAmount)
+        if (o.presetRateCarrier) d.rateCarrier = o.presetRateCarrier
+        if (o.presetRateService) d.rateService = o.presetRateService
+        if (o.presetRateError) d.rateError = o.presetRateError
+      }
 
       if (qty !== 1) { skip({ category: 'multi_unit', reason: `More than one unit (qty: ${qty})` }); continue }
       if (!preset || preset.id !== shoppedPresetId) {
@@ -373,6 +482,9 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
         skip({ category: 'over_max_rate', reason: `Lowest rate (${money(amount)}) was over the max threshold (${money(max)})` })
         continue
       }
+      log.note(o,
+        `Step 5: winning rate ${money(amount)} ${service} — method is allowed for "${preset.name}" ` +
+        `and ${money(amount)} ≤ max ${money(max)} → qualifies for the label batch`)
       qualifying.push(o.id)
     }
 
@@ -399,6 +511,10 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
         if (ids.length === 0) return null
         const batch = await createLabelBatchForOrders(ids, { db: tx })
         if (!batch) return null
+        // Link the batch to this run — marks it "Auto Processed" (atomic with creation).
+        if (runId) {
+          await tx.autoProcessRun.update({ where: { id: runId }, data: { labelBatchId: batch.batchId } })
+        }
         await tx.order.updateMany({
           where: { id: { in: batch.orderIds } },
           data:  { autoProcessStatus: AUTO_PROCESSED, autoProcessedAt: new Date(), autoProcessSkipReason: null },
@@ -414,9 +530,15 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
         kickOffLabelBatch(created.batchId, opts.origin ?? null)
       }
       const batched = new Set(batchedIds)
+      for (const id of batchedIds) {
+        const d = log.find(id)
+        if (d) { d.outcome = 'batched'; d.trail.push('Batch: included in the Auto Process label batch') }
+      }
       for (const id of qualifying) {
         if (!batched.has(id) && !skips.has(id)) {
-          skips.set(id, { category: 'not_batchable', reason: 'Not eligible for the label batch (rate missing or errored when the batch was created)' })
+          const s: Skip = { category: 'not_batchable', reason: 'Not eligible for the label batch (rate missing or errored when the batch was created)' }
+          skips.set(id, s)
+          log.skip(id, s, 'Batch')
         }
       }
     }
@@ -427,14 +549,22 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     for (const [orderId, s] of Array.from(skips)) {
       if (batched.has(orderId)) continue
       const o = byId.get(orderId)
-      if (!o) continue // left the candidate set mid-cycle — leave it alone
+      const d = log.find(orderId)
+      if (!o) { // left the candidate set mid-cycle — leave it alone
+        if (d) { d.outcome = 'not_flagged'; d.trail.push('Left the queue before it could be flagged (labeled, batched or moved off Unshipped) — not flagged') }
+        continue
+      }
       // Guarded by the candidate filter so an order that was labeled / batched
       // / moved off Unshipped in the meantime is not flagged.
       const res = await prisma.order.updateMany({
         where: { id: orderId, ...autoProcessCandidateWhere() },
         data:  { autoProcessStatus: SKIPPED, autoProcessSkipReason: s.reason, autoProcessedAt: new Date() },
       })
-      if (res.count === 0) continue
+      if (res.count === 0) {
+        if (d) { d.outcome = 'not_flagged'; d.trail.push('Left the queue before it could be flagged — not flagged') }
+        continue
+      }
+      if (d) { d.outcome = 'skipped'; d.trail.push('Flagged SKIPPED — requires manual processing') }
       summary.skipped++
       summary.skipReasons[s.category] = (summary.skipReasons[s.category] ?? 0) + 1
       if (summary.skippedOrders.length < MAX_SKIPPED_DETAILS) {
@@ -453,6 +583,30 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
       console.error('[AutoProcess] cycle failed:', err)
     }
   } finally {
+    // Close out orders the cycle never reached a final decision on.
+    for (const d of log.all()) {
+      if (d.outcome !== 'pending') continue
+      if (status !== 'COMPLETED') {
+        d.trail.push(`Cycle ${status === 'ABORTED' ? 'stopped' : 'failed'} before a decision${error ? `: ${error}` : ''}`)
+      } else if (finalIds && !finalIds.has(d.orderId)) {
+        d.outcome = 'left_queue'
+        d.trail.push('Left the queue mid-cycle (labeled, batched, shipped or no longer Ship By Today) — no action taken')
+      } else {
+        d.trail.push('No decision recorded')
+      }
+    }
+    if (runId) {
+      await prisma.autoProcessRun.update({
+        where: { id: runId },
+        data: {
+          status,
+          finishedAt: new Date(),
+          error,
+          summary:    summary as unknown as Prisma.InputJsonValue,
+          decisions:  log.all() as unknown as Prisma.InputJsonValue,
+        },
+      }).catch(e => console.error('[AutoProcess] failed to save run record:', e))
+    }
     await prisma.autoProcessSettings.update({
       where: { id: SETTINGS_ID },
       data: {
@@ -465,5 +619,5 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     await releaseAutoProcessLock(token)
   }
 
-  return { ran: true, status, error, summary }
+  return { ran: true, status, error, summary, runId }
 }
