@@ -8081,7 +8081,12 @@ export default function UnshippedOrders() {
   }, [displayOrders, selectedOrderIds, applyDragRange])
 
   const extendRowDrag = useCallback((rowIdx: number) => {
-    if (dragState.current) applyDragRange(rowIdx)
+    // Only extend on a genuine drag (pointer actually moved). Selecting the first
+    // row reveals the bulk-action bar above the grid, which pushes the list down;
+    // the row that was above then slides under a STATIONARY cursor and fires a
+    // mouseenter — with no mousemove. Without this guard that phantom enter swept
+    // in the row above on every plain click.
+    if (dragState.current && dragMovedRef.current) applyDragRange(rowIdx)
   }, [applyDragRange])
 
   useEffect(() => {
