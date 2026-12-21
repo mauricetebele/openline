@@ -1060,6 +1060,28 @@ model AutoProcessSettings {
   @@map("auto_process_settings")
 }
 
+// One row per Auto Process cycle that actually ran (claimed the lock): counts,
+// outcome and the per-order decision trail ("how it decided"). A cycle that
+// started a label batch links to it (labelBatchId) — that is what marks the
+// batch as "Auto Processed" in the Shipping Batches tab. Cycles with no batch
+// (nothing qualified / refresh failed / aborted) keep labelBatchId null.
+model AutoProcessRun {
+  id           String      @id @default(cuid())
+  status       String      @default("RUNNING") // 'RUNNING' | 'COMPLETED' | 'FAILED' | 'ABORTED'
+  startedAt    DateTime    @default(now())
+  finishedAt   DateTime?
+  error        String?     @db.Text
+  summary      Json? // AutoProcessRunSummary counts (no per-order cap)
+  decisions    Json? // AutoProcessOrderDecision[] — every order the cycle considered
+  labelBatchId String?     @unique
+  labelBatch   LabelBatch? @relation(fields: [labelBatchId], references: [id], onDelete: SetNull)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@index([startedAt])
+  @@map("auto_process_runs")
+}
+
 // Per package preset Auto Process rules.
 model AutoProcessPresetConfig {
   id              String        @id @default(cuid())
@@ -1170,6 +1192,8 @@ model LabelBatch {
   createdAt   DateTime         @default(now())
   completedAt DateTime?
   items       LabelBatchItem[]
+  // Set only when the Auto Process cycle started this batch ("Auto Processed").
+  autoProcessRun AutoProcessRun?
 
   @@map("label_batches")
 }

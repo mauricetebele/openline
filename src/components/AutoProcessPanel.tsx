@@ -1,8 +1,9 @@
 'use client'
 /**
- * Auto Process (scheduled auto-labeling) — DESKTOP fulfillment grid UI only.
- * Used by src/components/UnshippedOrders.tsx (default export / desktop grid).
- * The mobile fulfillment page (src/app/m/fulfillment) does not use this file.
+ * Auto Process (scheduled auto-labeling) fulfillment UI.
+ * Used by src/components/UnshippedOrders.tsx (desktop grid) and by the phone
+ * page src/app/m/fulfillment/MobileFulfillment.tsx (the settings modal inside
+ * its PhoneModal bottom-sheet frame, plus a tap-to-show skipped badge).
  *
  *  - useAutoProcessStatus(): lightweight enabled flag for every signed-in user
  *    (GET /api/auto-process/status), re-checked every minute, on tab focus and

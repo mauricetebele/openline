@@ -12,7 +12,7 @@ import {
   AlertCircle, AlertTriangle, Ban, CheckCircle2, Clock, Download, ExternalLink,
   FileText, Hash, History, Layers, Leaf, Link2, Loader2, MoreHorizontal, Package,
   Printer, RefreshCw, RotateCcw, Scale, ScanLine, Settings, SlidersHorizontal,
-  Tag, Truck, Upload, X, XCircle,
+  Tag, Truck, Upload, X, XCircle, Zap,
 } from 'lucide-react'
 import GradeBadge from '@/components/GradeBadge'
 import NoriControlPanel from '@/components/NoriControlPanel'
@@ -23,6 +23,8 @@ import { confirmReprint } from '@/lib/confirm-reprint'
 import { canHaveUploadedLabels } from '@/lib/labels/eligibility'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { AmazonAccountDTO } from '@/types'
+import { useAuth } from '@/context/AuthContext'
+import { AutoProcessOrderBadge, AutoProcessSettingsModal, useAutoProcessStatus } from '@/components/AutoProcessPanel'
 import {
   BatchHistoryModal, BmShipModal, BulkProcessModal, ConnectSSModal, LabelBatchModal,
   LabelPanel, ManualShipModal, OrderDetailModal, PackagePresetManagementModal,
@@ -225,6 +227,15 @@ export default function MobileFulfillment() {
   const [refreshingSS, setRefreshingSS] = useState(false)
   const [autoRefreshSS, setAutoRefreshSS] = useState(false)
   const [autoRefreshMin, setAutoRefreshMin] = useState(15)
+  // Auto Process (scheduled auto-labeling) — same as the desktop grid. While its
+  // master switch is ON this page's ShipStation auto-refresh timer is paused;
+  // the saved ssAutoRefresh / ssAutoRefreshMin values are never touched, so it
+  // resumes when Auto Process turns off (by an admin or at midnight ET).
+  const { user: authUser } = useAuth()
+  const isAdmin = authUser?.role === 'ADMIN'
+  const { enabled: autoProcessOn, refresh: refreshAutoProcessStatus, setEnabled: setAutoProcessOn } = useAutoProcessStatus()
+  const [showAutoProcessModal, setShowAutoProcessModal] = useState(false)
+  const onAutoProcessEnabledChange = useCallback((on: boolean) => setAutoProcessOn(on), [setAutoProcessOn])
   const [lastSSRefresh, setLastSSRefresh] = useState<number | null>(null)
 
   const [checkingCancels, setCheckingCancels] = useState(false)
@@ -566,11 +577,13 @@ export default function MobileFulfillment() {
   }
   const refreshSSRef = useRef(refreshShipStation)
   refreshSSRef.current = refreshShipStation
+  // Paused (not cleared) while Auto Process is ON — restarts from the saved
+  // setting when the status poll sees it turned off.
   useEffect(() => {
-    if (!autoRefreshSS || !ssAccount) return
+    if (!autoRefreshSS || !ssAccount || autoProcessOn) return
     const id = window.setInterval(() => { refreshSSRef.current() }, Math.max(1, autoRefreshMin) * 60_000)
     return () => clearInterval(id)
-  }, [autoRefreshSS, autoRefreshMin, ssAccount])
+  }, [autoRefreshSS, autoRefreshMin, ssAccount, autoProcessOn])
 
   async function checkShipStationSync() {
     if (!accountId) return
@@ -1249,6 +1262,16 @@ export default function MobileFulfillment() {
               <Link2 size={16} /> SS Sync{selected.size > 0 ? ` (${selected.size})` : ''}
             </Btn>
             <Btn className="w-full" busy={refreshingSS} disabled={refreshingSS || !ssAccount} onClick={refreshShipStation}><RefreshCw size={16} /> Refresh ShipStation</Btn>
+            {isAdmin && (
+              <button type="button" onClick={() => { setToolsOpen(false); setShowAutoProcessModal(true) }}
+                aria-label={`Auto Process ${autoProcessOn ? 'ON' : 'OFF'} — settings`}
+                className={clsx('w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl border text-sm font-semibold transition-colors',
+                  autoProcessOn
+                    ? 'border-amber-500 bg-amber-500 text-white active:bg-amber-600'
+                    : 'border-gray-300 bg-white text-gray-700 active:border-amber-400 active:text-amber-700')}>
+                <Zap size={16} className={autoProcessOn ? 'fill-white' : ''} /> Auto Process {autoProcessOn ? 'ON' : 'OFF'}
+              </button>
+            )}
             <label className="flex items-center justify-between min-h-[44px] rounded-xl border border-gray-200 px-3">
               <span className="text-sm font-semibold text-gray-700">Auto-refresh ShipStation</span>
               <input type="checkbox" checked={autoRefreshSS} disabled={!ssAccount} onChange={e => {
@@ -1264,6 +1287,12 @@ export default function MobileFulfillment() {
                 {[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>Every {m} minutes</option>)}
               </select>
             </Field>
+            {autoProcessOn && (
+              <p className="flex items-start gap-1.5 text-[12px] leading-snug text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                <Zap size={13} className="mt-0.5 shrink-0 fill-amber-300" />
+                <span>Auto refresh overridden by Auto Process{autoRefreshSS ? ` (saved: every ${autoRefreshMin}m — resumes when it turns off)` : ''}</span>
+              </p>
+            )}
             {lastSSRefresh && <p className="text-[12px] text-gray-500">Last ShipStation refresh {new Date(lastSSRefresh).toLocaleString()}</p>}
             <Btn className="w-full" onClick={() => { setToolsOpen(false); setNoriOpen(true) }}><Leaf size={16} /> Nori actions</Btn>
             {ssAccount ? (
@@ -1376,6 +1405,14 @@ export default function MobileFulfillment() {
         />
       )}
 
+      {showAutoProcessModal && isAdmin && (
+        <PhoneModal>
+          <AutoProcessSettingsModal
+            onClose={() => { setShowAutoProcessModal(false); refreshAutoProcessStatus() }}
+            onEnabledChange={onAutoProcessEnabledChange}
+          />
+        </PhoneModal>
+      )}
       {detailOrder && (
         <PhoneModal>
           <OrderDetailModal order={detailOrder} onClose={() => setDetailOrder(null)}
@@ -1443,6 +1480,34 @@ function ResultNote({ title, errors, onClose }: { title: string; errors: { amazo
   )
 }
 
+/**
+ * Phone version of the desktop Rate-column AutoProcessOrderBadge. "Auto
+ * Processed" reuses the desktop badge as is. "Skipped" is a tap target (phones
+ * have no hover) that toggles the stored autoProcessSkipReason below the row;
+ * it sits inside the card's open button, so the tap is stopped from bubbling.
+ */
+function MobileAutoProcessBadge({ order: o, reasonOpen, onToggleReason }: {
+  order: Order; reasonOpen: boolean; onToggleReason: () => void
+}) {
+  if (o.autoProcessStatus === 'AUTO_PROCESSED') {
+    return <AutoProcessOrderBadge status="AUTO_PROCESSED" />
+  }
+  if (o.autoProcessStatus !== 'SKIPPED') return null
+  const toggle = (e: React.SyntheticEvent) => { e.stopPropagation(); e.preventDefault(); onToggleReason() }
+  return (
+    <span role="button" tabIndex={0} aria-expanded={reasonOpen}
+      aria-label="Skipped - requires manual processing. Tap to show why"
+      onClick={toggle}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') toggle(e) }}
+      className="-my-2 inline-flex min-h-[44px] items-center">
+      <span className={clsx('inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold leading-tight',
+        reasonOpen ? 'border-orange-500 bg-orange-100 text-orange-800' : 'border-orange-300 bg-orange-50 text-orange-700')}>
+        <AlertTriangle size={11} className="shrink-0" /> Skipped - requires manual processing
+      </span>
+    </span>
+  )
+}
+
 function OrderCard({ order: o, tab, selected, rating, retrieving, tracking, trackingLoading, savingWeight, onToggle, onOpen, onSaveWeight, onClearWeight, onClearSerialize, onSsPull }: {
   order: Order; tab: ActiveTab; selected: boolean; rating: boolean; retrieving: boolean
   tracking?: TrackingResult; trackingLoading: boolean; savingWeight: boolean
@@ -1460,6 +1525,7 @@ function OrderCard({ order: o, tab, selected, rating, retrieving, tracking, trac
   const tn = o.label?.trackingNumber ?? ((tab === 'shipped') ? o.shipTracking : null)
   const logo = o.presetRateAmount ? carrierLogo(o.presetRateCarrier, o.presetRateService) : null
   const missingSs = (o.orderSource === 'amazon' || o.orderSource === 'backmarket') && o.ssOrderId == null && !o.shipToCity
+  const [skipReasonOpen, setSkipReasonOpen] = useState(false)
 
   return (
     <div className={clsx('relative isolate rounded-2xl bg-white border shadow-sm overflow-hidden',
@@ -1519,7 +1585,8 @@ function OrderCard({ order: o, tab, selected, rating, retrieving, tracking, trac
               </span>
             )}
             {o.appliedPackagePreset && <span className="truncate max-w-[120px]">{o.appliedPackagePreset.name}</span>}
-            <span className="ml-auto inline-flex items-center gap-1 text-gray-800 font-medium">
+            <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-gray-800 font-medium">
+              <MobileAutoProcessBadge order={o} reasonOpen={skipReasonOpen} onToggleReason={() => setSkipReasonOpen(v => !v)} />
               {rating ? <Loader2 size={12} className="animate-spin" /> : o.presetRateError ? <span className="text-red-600">Rate err</span> : o.presetRateAmount ? (
                 <>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1529,6 +1596,13 @@ function OrderCard({ order: o, tab, selected, rating, retrieving, tracking, trac
               ) : null}
             </span>
           </div>
+          {skipReasonOpen && o.autoProcessStatus === 'SKIPPED' && (
+            <span role="note" onClick={e => { e.stopPropagation(); e.preventDefault(); setSkipReasonOpen(false) }}
+              className="mt-1.5 block rounded-xl bg-gray-900 px-3 py-2 text-left text-[12px] font-normal leading-snug text-white">
+              <span className="block text-[10px] font-semibold uppercase tracking-wide text-orange-300 mb-0.5">Auto Process skipped this order</span>
+              {o.autoProcessSkipReason?.trim() || 'No reason recorded'}
+            </span>
+          )}
           {(tab === 'awaiting' || tab === 'shipped') && tn && (
             <div className="mt-1 text-[12px]">
               <a href={trackingUrl(tn)} target="_blank" rel="noopener noreferrer" className="font-mono text-amazon-blue" onClick={e => e.stopPropagation()}>{tn}</a>
