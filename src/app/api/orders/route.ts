@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
+import { pacificStartOfTomorrow } from '@/lib/ship-by-today'
 
 type WorkflowStatus = 'PENDING' | 'PROCESSING' | 'AWAITING_VERIFICATION' | 'SHIPPED' | 'CANCELLED'
 
@@ -109,16 +110,8 @@ export async function GET(req: NextRequest) {
     // Uses AND so it composes with the search OR above.
     if (searchParams.get('dueToday') === '1') {
       // Exclusive upper bound = Pacific midnight (start of tomorrow PT) as a UTC
-      // instant. Amazon stores ship-by as end-of-day Pacific (e.g.
-      // 2026-08-13T06:59:59Z = Aug 12 23:59 PDT), so a UTC-midnight bound would
-      // be 7-8h too early and wrongly exclude orders due today.
-      const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })
-      const [y, mo, d] = todayStr.split('-').map(Number)
-      const guessMs = Date.UTC(y, mo - 1, d + 1)
-      const offsetMs =
-        new Date(new Date(guessMs).toLocaleString('en-US', { timeZone: 'UTC' })).getTime() -
-        new Date(new Date(guessMs).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })).getTime()
-      const tomorrowMidnight = new Date(guessMs + offsetMs)
+      // instant — shared with the Auto Process cycle (see lib/ship-by-today).
+      const tomorrowMidnight = pacificStartOfTomorrow()
       ;(where.AND as Prisma.OrderWhereInput[]).push({
         OR: [
           { latestShipDate: { lt: tomorrowMidnight } },

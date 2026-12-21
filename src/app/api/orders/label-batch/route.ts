@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { requireAdmin } from '@/lib/auth-helpers'
-import { reapStuckLabelBatches, runLabelBatch } from '@/lib/label-batch'
+import { createLabelBatchForOrders, reapStuckLabelBatches, runLabelBatch } from '@/lib/label-batch'
 import { waitUntil } from '@vercel/functions'
 
 export const dynamic = 'force-dynamic'
@@ -37,55 +37,27 @@ export async function POST(req: NextRequest) {
 
   const { orderIds, isTest } = parsed.data
 
-  // Load PROCESSING orders — only eligible ones proceed
-  const candidates = await prisma.order.findMany({
-    where: {
-      id:             { in: orderIds },
-      workflowStatus: 'PROCESSING',
-    },
-    select: {
-      id:               true,
-      presetRateId:     true,
-      presetRateCarrier: true,
-      presetRateAmount: true,
-      presetRateError:  true,
-      appliedPresetId:  true,
-    },
-  })
-
-  // Eligible: no rate error AND has a captured rate (V2 rate ID, carrier, or amount)
-  const eligible = candidates.filter(o =>
-    !o.presetRateError &&
-    (o.presetRateId != null || o.presetRateCarrier != null || o.presetRateAmount != null),
-  )
-
-  if (eligible.length === 0) {
+  // Eligibility (PROCESSING + captured rate, no rate error) and creation live in
+  // lib/label-batch (shared with the Auto Process cycle).
+  const created = await createLabelBatchForOrders(orderIds, { isTest })
+  if (!created) {
     return NextResponse.json(
       { error: 'No eligible orders — ensure orders are in PROCESSING status with a captured rate' },
       { status: 400 },
     )
   }
-
-  const batch = await prisma.labelBatch.create({
-    data: {
-      isTest,
-      totalOrders: eligible.length,
-      items: {
-        create: eligible.map(o => ({ orderId: o.id })),
-      },
-    },
-  })
+  const { batchId, totalOrders } = created
 
   // Start processing immediately in the background (waitUntil keeps this
   // invocation alive after the response) so the first label buys right away —
   // no waiting on the client round-trip to /continue. The client still calls
   // /continue as a backup; per-item atomic claims make concurrent runs safe.
-  waitUntil(runLabelBatch(batch.id).catch(err => console.error('[LabelBatch] kickoff error for batch=%s:', batch.id, err)))
+  waitUntil(runLabelBatch(batchId).catch(err => console.error('[LabelBatch] kickoff error for batch=%s:', batchId, err)))
 
   return NextResponse.json({
-    batchId:     batch.id,
-    totalOrders: eligible.length,
-    skipped:     orderIds.length - eligible.length,
+    batchId,
+    totalOrders,
+    skipped:     orderIds.length - totalOrders,
   })
 }
 

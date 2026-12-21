@@ -8,6 +8,7 @@
  * it saves progress and triggers a continuation via an internal API call,
  * allowing batches of unlimited size to process seamlessly.
  */
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { ShipStationClient, SSLabelPayload } from '@/lib/shipstation/client'
 import { decrypt } from '@/lib/crypto'
@@ -593,3 +594,51 @@ export async function reapStuckLabelBatches(): Promise<void> {
   }
 }
 
+
+/**
+ * Creates a label batch for the given orders using the label-batch rules:
+ * only PROCESSING orders with a captured rate (V2 rate ID, carrier, or amount)
+ * and no rate error are included. Shared by POST /api/orders/label-batch (the
+ * manual Label Batch button) and the Auto Process cycle. Pass `db` to run
+ * inside a transaction. Returns null when no order is eligible.
+ */
+export async function createLabelBatchForOrders(
+  orderIds: string[],
+  opts: { isTest?: boolean; db?: Prisma.TransactionClient } = {},
+): Promise<{ batchId: string; totalOrders: number; orderIds: string[] } | null> {
+  const db = opts.db ?? prisma
+
+  // Load PROCESSING orders — only eligible ones proceed
+  const candidates = await db.order.findMany({
+    where: {
+      id:             { in: orderIds },
+      workflowStatus: 'PROCESSING',
+    },
+    select: {
+      id:               true,
+      presetRateId:     true,
+      presetRateCarrier: true,
+      presetRateAmount: true,
+      presetRateError:  true,
+      appliedPresetId:  true,
+    },
+  })
+
+  // Eligible: no rate error AND has a captured rate (V2 rate ID, carrier, or amount)
+  const eligible = candidates.filter(o =>
+    !o.presetRateError &&
+    (o.presetRateId != null || o.presetRateCarrier != null || o.presetRateAmount != null),
+  )
+  if (eligible.length === 0) return null
+
+  const batch = await db.labelBatch.create({
+    data: {
+      isTest:      opts.isTest ?? false,
+      totalOrders: eligible.length,
+      items: {
+        create: eligible.map(o => ({ orderId: o.id })),
+      },
+    },
+  })
+  return { batchId: batch.id, totalOrders: eligible.length, orderIds: eligible.map(o => o.id) }
+}

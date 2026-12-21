@@ -5,7 +5,7 @@ import {
   Download, Link2, CheckCircle2, Truck, Settings, FlaskConical, ClipboardCheck,
   MapPin, Printer, RotateCcw, Hash, XCircle, ExternalLink, Phone, FileText, Eye,
   AlertTriangle, Pencil, Tag, History, ChevronDown, ChevronUp, Ban, ShieldCheck, ScanLine, Clock, GripVertical,
-  Loader2, Scale, Leaf, Plus, Upload, Trash2, Layers, MoreHorizontal,
+  Loader2, Scale, Leaf, Plus, Upload, Trash2, Layers, MoreHorizontal, Zap,
 } from 'lucide-react'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { clsx } from 'clsx'
@@ -20,6 +20,8 @@ import ShipByItemModal from '@/components/ShipByItemModal'
 import WholesaleShippingLabelModal from '@/components/WholesaleShippingLabelModal'
 import SickwCheckButton from '@/components/SickwCheckButton'
 import { canHaveUploadedLabels } from '@/lib/labels/eligibility'
+import { useAuth } from '@/context/AuthContext'
+import { AutoProcessOrderBadge, AutoProcessSettingsModal, useAutoProcessStatus } from '@/components/AutoProcessPanel'
 
 // ─── Scanner confirmation tone (Web Audio API) ──────────────────────────────
 let _audioCtx: AudioContext | null = null
@@ -123,6 +125,10 @@ interface Order {
   weightDimsEnteredAt?: string | null
   pleaseSerialize?: boolean
   pleaseSerializeAt?: string | null
+  // Auto Process outcome: 'AUTO_PROCESSED' (lightning bolt) | 'SKIPPED' (+ reason)
+  autoProcessStatus?: string | null
+  autoProcessedAt?: string | null
+  autoProcessSkipReason?: string | null
   _count?: { labelUploads?: number }
 }
 
@@ -6377,6 +6383,16 @@ export default function UnshippedOrders() {
   // Auto-refresh the ShipStation store pull on an interval (opt-in, persisted).
   const [autoRefreshSS, setAutoRefreshSS] = useState(false)
   const [autoRefreshMin, setAutoRefreshMin] = useState(15)
+  // Auto Process (scheduled auto-labeling). While its master switch is ON the
+  // regular browser ShipStation auto-refresh below is paused — the cycle
+  // refreshes ShipStation itself. The saved ssAutoRefresh / ssAutoRefreshMin
+  // preference is never touched, so it resumes as soon as Auto Process is off.
+  const { user: authUser } = useAuth()
+  const isAdmin = authUser?.role === 'ADMIN'
+  const { enabled: autoProcessOn, refresh: refreshAutoProcessStatus, setEnabled: setAutoProcessOn } = useAutoProcessStatus()
+  const [showAutoProcessModal, setShowAutoProcessModal] = useState(false)
+  // Stable (the settings modal's loader depends on it).
+  const onAutoProcessEnabledChange = useCallback((on: boolean) => setAutoProcessOn(on), [setAutoProcessOn])
   const [lastSSRefresh, setLastSSRefresh] = useState<number | null>(null)
   const [syncStatus, setSyncStatus]       = useState<SyncJob | null>(null)
   const [bmSyncStatus, setBmSyncStatus]   = useState<SyncJob | null>(null)
@@ -6850,11 +6866,13 @@ export default function UnshippedOrders() {
   // every render.
   const refreshSSRef = useRef(refreshShipStation)
   refreshSSRef.current = refreshShipStation
+  // Paused (not cleared) while Auto Process is ON — the timer restarts from the
+  // saved setting when the status poll sees it turned off (manually / midnight).
   useEffect(() => {
-    if (!autoRefreshSS || !ssAccount) return
+    if (!autoRefreshSS || !ssAccount || autoProcessOn) return
     const id = window.setInterval(() => { refreshSSRef.current() }, Math.max(1, autoRefreshMin) * 60_000)
     return () => clearInterval(id)
-  }, [autoRefreshSS, autoRefreshMin, ssAccount])
+  }, [autoRefreshSS, autoRefreshMin, ssAccount, autoProcessOn])
 
   async function startSync() {
     if (!selectedAccountId) return
@@ -8024,6 +8042,12 @@ export default function UnshippedOrders() {
       {/* Modals */}
       {showPresetModal && <PresetManagementModal onClose={() => setShowPresetModal(false)} onChange={fetchPresets} />}
       {showPackagePresetModal && <PackagePresetManagementModal onClose={() => setShowPackagePresetModal(false)} onChange={fetchPackagePresets} />}
+      {showAutoProcessModal && isAdmin && (
+        <AutoProcessSettingsModal
+          onClose={() => { setShowAutoProcessModal(false); refreshAutoProcessStatus() }}
+          onEnabledChange={onAutoProcessEnabledChange}
+        />
+      )}
       {detailOrder  && <OrderDetailModal  order={detailOrder}  onClose={() => setDetailOrder(null)}
           onOpenLabels={() => setUploadLabelsOrder(detailOrder)}
           onSkuChanged={(itemId, newSku, newTitle) => setOrders(prev => prev.map(o => o.id !== detailOrder.id ? o : {
@@ -8478,6 +8502,13 @@ export default function UnshippedOrders() {
                         {[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>every {m}m</option>)}
                       </select>
                     </div>
+                    {autoProcessOn && (
+                      <p className="flex items-start gap-1 text-[11px] leading-snug text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5"
+                        title="Auto Process refreshes ShipStation every 15 minutes itself. Your auto-refresh setting is kept and resumes when Auto Process turns off (manually or at midnight ET).">
+                        <Zap size={11} className="mt-0.5 shrink-0 fill-amber-300" />
+                        <span>Auto refresh overridden by Auto Process{autoRefreshSS ? ` (saved: every ${autoRefreshMin}m — resumes when it turns off)` : ''}</span>
+                      </p>
+                    )}
                     {lastSSRefresh && (
                       <p className="text-[11px] text-gray-400 px-1" title={`Last ShipStation refresh: ${new Date(lastSSRefresh).toLocaleString()}`}>
                         Last refreshed {new Date(lastSSRefresh).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
@@ -8623,6 +8654,16 @@ export default function UnshippedOrders() {
               className="h-9 w-9 flex items-center justify-center rounded-xl border border-slate-200 text-gray-400 hover:border-teal-500 hover:text-teal-600 transition-colors">
               <Settings size={13} />
             </button>
+            {isAdmin && (
+              <button onClick={() => setShowAutoProcessModal(true)}
+                title={autoProcessOn ? 'Auto Process is ON (turns off at midnight ET) — settings' : 'Auto Process settings (currently OFF)'}
+                className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
+                  autoProcessOn
+                    ? 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600'
+                    : 'border-slate-200 bg-white text-gray-600 hover:border-amber-400 hover:text-amber-700')}>
+                <Zap size={12} className={autoProcessOn ? 'fill-white' : ''} /> Auto Process {autoProcessOn ? 'ON' : 'OFF'}
+              </button>
+            )}
             <button
               onClick={applyBmRules}
               disabled={applyingBmRules || selectedOrderIds.size === 0 || !selectedAllBackmarket}
@@ -9314,6 +9355,11 @@ export default function UnshippedOrders() {
                       </div>
                     ) : (
                       <span className="text-gray-300 text-[10px]">—</span>
+                    )}
+                    {(order.autoProcessStatus === 'AUTO_PROCESSED' || order.autoProcessStatus === 'SKIPPED') && (
+                      <div className="mt-1 flex justify-end">
+                        <AutoProcessOrderBadge status={order.autoProcessStatus} reason={order.autoProcessSkipReason} />
+                      </div>
                     )}
                   </td>
                   {/* Action column */}

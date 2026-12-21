@@ -98,6 +98,7 @@ export const CRON_REGISTRY: CronDef[] = [
   { name: 'sync-competitive-offers',  schedule: '40 * * * *',    description: 'Sync competitive offers' },
   { name: 'listing-uptime',           schedule: '15,45 * * * *', description: 'Record Amazon listing uptime' },
   { name: 'resume-label-batches',     schedule: '* * * * *',     description: 'Resume any stalled/unfinished label batch (server-side)' },
+  { name: 'auto-process-labels',      schedule: '*/15 * * * *',  description: 'Auto Process: apply presets, refresh ShipStation, rate shop + label batch (when ON)' },
 ]
 
 // Next fire time (UTC, ms) for a 5-field cron expression, stepping minute-by-minute.
