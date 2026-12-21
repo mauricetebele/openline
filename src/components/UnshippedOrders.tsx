@@ -6925,6 +6925,16 @@ export default function UnshippedOrders() {
     return () => clearInterval(id)
   }, [autoRefreshSS, autoRefreshMin, ssAccount, autoProcessOn])
 
+  // Auto Process is shopping rates server-side right now — rates land per order in
+  // the DB as the robot works. Poll the grid every 5s during this phase so each
+  // order's rate "pops in" live (and its lightning pill flips from Shopping → rate).
+  const autoShopping = (autoProcessActivity?.active && autoProcessActivity.phase === 'rate_shopping') ?? false
+  useEffect(() => {
+    if (!autoShopping) return
+    const id = window.setInterval(() => setFetchKey(k => k + 1), 5_000)
+    return () => clearInterval(id)
+  }, [autoShopping])
+
   async function startSync() {
     if (!selectedAccountId) return
     // Cancel any existing poll (including stale reconnects) before starting fresh
@@ -9400,10 +9410,24 @@ export default function UnshippedOrders() {
                   </td>
                   {/* Rate — dedicated right-aligned column so amounts line up regardless of preset width */}
                   <td className="px-3 py-2 text-right align-top whitespace-nowrap">
-                    {(ratingOrderIds.has(order.id) || pkgRatingOrderIds.has(order.id) || rateShopAppliedIds.has(order.id)) ? (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600">
-                        <RefreshCcw size={10} className="animate-spin" /> Rating…
-                      </span>
+                    {(() => {
+                      const clientRating = ratingOrderIds.has(order.id) || pkgRatingOrderIds.has(order.id) || rateShopAppliedIds.has(order.id)
+                      // Eligible for the Auto Process live "shopping" pill: a shoppable
+                      // marketplace order still awaiting a rate (not shipped/skipped).
+                      const autoCandidate = autoShopping
+                        && (order.orderSource === 'amazon' || order.orderSource === 'backmarket')
+                        && order.workflowStatus !== 'SHIPPED'
+                        && order.autoProcessStatus !== 'SKIPPED'
+                      return (clientRating || (autoCandidate && !order.presetRateAmount && !order.presetRateError)) ? (
+                      autoCandidate ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-100 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 rounded-full animate-pulse" title="Auto Process is shopping rates for this order">
+                          <Zap size={10} className="fill-amber-400 text-amber-600" /> Shopping…
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600">
+                          <RefreshCcw size={10} className="animate-spin" /> Rating…
+                        </span>
+                      )
                     ) : order.presetRateError ? (
                       <div title={order.presetRateError} className="flex flex-col items-end cursor-help max-w-[110px] ml-auto">
                         <span className="inline-flex items-center gap-0.5 text-[10px] text-red-600">
@@ -9415,7 +9439,8 @@ export default function UnshippedOrders() {
                       </div>
                     ) : order.presetRateAmount ? (
                       <div className="flex flex-col items-end gap-0.5">
-                        <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
+                          {autoShopping && <Zap size={10} className="fill-amber-400 text-amber-600 shrink-0" />}
                           {fmt(order.presetRateAmount)}
                         </span>
                         <CarrierLogo carrierCode={order.presetRateCarrier} serviceName={order.presetRateService} size={22} />
@@ -9425,7 +9450,8 @@ export default function UnshippedOrders() {
                       </div>
                     ) : (
                       <span className="text-gray-300 text-[10px]">—</span>
-                    )}
+                    )
+                    })()}
                     {(order.autoProcessStatus === 'AUTO_PROCESSED' || order.autoProcessStatus === 'SKIPPED') && (
                       <div className="mt-1 flex justify-end">
                         <AutoProcessOrderBadge status={order.autoProcessStatus} reason={order.autoProcessSkipReason} />
