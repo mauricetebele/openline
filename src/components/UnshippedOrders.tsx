@@ -8047,6 +8047,11 @@ export default function UnshippedOrders() {
   const [dragging, setDragging] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)       // the orders table's scroll viewport
   const pointerRef = useRef<{ x: number; y: number } | null>(null)
+  // True once the pointer actually moves after mousedown — distinguishes a real
+  // range-drag from a plain click. Gates the edge auto-scroll so a stationary
+  // click near the viewport's top/bottom edge can't nudge-scroll and sweep in the
+  // adjacent row (the "click selects this row + the one above" bug).
+  const dragMovedRef = useRef(false)
 
   const applyDragRange = useCallback((toIdx: number) => {
     const st = dragState.current
@@ -8069,6 +8074,7 @@ export default function UnshippedOrders() {
       base: new Set(selectedOrderIds),
     }
     pointerRef.current = { x: e.clientX, y: e.clientY }
+    dragMovedRef.current = false
     setDragging(true)
     applyDragRange(rowIdx) // toggle the anchor row immediately (handles plain clicks too)
     e.preventDefault() // suppress native text selection while dragging
@@ -8091,13 +8097,14 @@ export default function UnshippedOrders() {
   // the row now under the pointer and extend the range to it.
   useEffect(() => {
     if (!dragging) return
-    const onMove = (e: MouseEvent) => { pointerRef.current = { x: e.clientX, y: e.clientY } }
+    const onMove = (e: MouseEvent) => { dragMovedRef.current = true; pointerRef.current = { x: e.clientX, y: e.clientY } }
     window.addEventListener('mousemove', onMove)
     let raf = 0
     const EDGE = 64, MAX_SPEED = 22
     const tick = () => {
       const el = scrollRef.current, p = pointerRef.current
-      if (el && p) {
+      // Only auto-scroll once a real drag is underway — never on a stationary click.
+      if (el && p && dragMovedRef.current) {
         const rect = el.getBoundingClientRect()
         let dy = 0
         if (p.y < rect.top + EDGE) dy = -MAX_SPEED * Math.min(1, (rect.top + EDGE - p.y) / EDGE)
