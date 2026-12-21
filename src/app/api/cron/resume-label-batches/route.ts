@@ -29,6 +29,7 @@ export const GET = cronGet('resume-label-batches', async () => {
     },
     select: {
       id: true,
+      status: true,
       createdAt: true,
       items: { select: { updatedAt: true }, orderBy: { updatedAt: 'desc' }, take: 1 },
     },
@@ -37,8 +38,15 @@ export const GET = cronGet('resume-label-batches', async () => {
 
   const cutoff = Date.now() - IDLE_MS
   for (const b of candidates) {
-    const lastTouch = (b.items[0]?.updatedAt ?? b.createdAt).getTime()
-    if (lastTouch >= cutoff) continue // a worker is actively progressing it — don't pile on
+    // A PENDING batch has never been started — runLabelBatch sets RUNNING the moment
+    // a worker picks it up, so PENDING means no worker ever did (e.g. the Auto Process
+    // kickoff to /continue didn't land). Start it immediately; the 90s idle guard is
+    // only to avoid piling onto a RUNNING batch a live worker is actively progressing.
+    // (runLabelBatch claims items atomically, so an overlapping worker can't double-buy.)
+    if (b.status === 'RUNNING') {
+      const lastTouch = (b.items[0]?.updatedAt ?? b.createdAt).getTime()
+      if (lastTouch >= cutoff) continue // a worker is actively progressing it — don't pile on
+    }
     // runLabelBatch self-limits (~260s); handle one batch per tick so the cron
     // itself can't time out. Remaining idle batches are picked up next tick.
     await runLabelBatch(b.id)
