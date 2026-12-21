@@ -6434,6 +6434,29 @@ export default function UnshippedOrders() {
   const isAdmin = authUser?.role === 'ADMIN'
   const { enabled: autoProcessOn, activity: autoProcessActivity, refresh: refreshAutoProcessStatus, setEnabled: setAutoProcessOn } = useAutoProcessStatus()
   const [showAutoProcessModal, setShowAutoProcessModal] = useState(false)
+  const [runningAutoNow, setRunningAutoNow] = useState(false)
+
+  // "Auto Process Now" — trigger a cycle immediately instead of waiting for the
+  // countdown. The cycle runs in the background; refresh the monitor so its
+  // countdown flips to the live working state (and resets to the next cycle after).
+  async function handleRunAutoProcessNow() {
+    if (runningAutoNow || autoProcessActivity?.active) return
+    setRunningAutoNow(true)
+    const toastId = toast.loading('Starting an Auto Process run…')
+    try {
+      const res = await fetch('/api/auto-process/run-now', { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Failed to start Auto Process')
+      toast.success('Auto Process run started', { id: toastId })
+      refreshAutoProcessStatus()
+      setTimeout(refreshAutoProcessStatus, 2_000)
+      setTimeout(refreshAutoProcessStatus, 6_000)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to start Auto Process', { id: toastId })
+    } finally {
+      setRunningAutoNow(false)
+    }
+  }
   // Stable (the settings modal's loader depends on it).
   const onAutoProcessEnabledChange = useCallback((on: boolean) => { setAutoProcessOn(on); refreshAutoProcessStatus() }, [setAutoProcessOn, refreshAutoProcessStatus])
   const [lastSSRefresh, setLastSSRefresh] = useState<number | null>(null)
@@ -8794,14 +8817,26 @@ export default function UnshippedOrders() {
               // Auto Process button with the robot's live status directly under it.
               <div className="flex flex-col items-start gap-1 min-w-0">
                 {isAdmin && (
-                  <button onClick={() => setShowAutoProcessModal(true)}
-                    title={autoProcessOn ? 'Auto Process is ON (turns off at midnight ET) — settings' : 'Auto Process settings (currently OFF)'}
-                    className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
-                      autoProcessOn
-                        ? 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600'
-                        : 'border-slate-200 bg-white text-gray-600 hover:border-amber-400 hover:text-amber-700')}>
-                    <Zap size={12} className={autoProcessOn ? 'fill-white' : ''} /> Auto Process {autoProcessOn ? 'ON' : 'OFF'}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button onClick={() => setShowAutoProcessModal(true)}
+                      title={autoProcessOn ? 'Auto Process is ON (turns off at midnight ET) — settings' : 'Auto Process settings (currently OFF)'}
+                      className={clsx('flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
+                        autoProcessOn
+                          ? 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600'
+                          : 'border-slate-200 bg-white text-gray-600 hover:border-amber-400 hover:text-amber-700')}>
+                      <Zap size={12} className={autoProcessOn ? 'fill-white' : ''} /> Auto Process {autoProcessOn ? 'ON' : 'OFF'}
+                    </button>
+                    {autoProcessOn && (
+                      <button onClick={handleRunAutoProcessNow}
+                        disabled={runningAutoNow || !!autoProcessActivity?.active}
+                        title="Run an Auto Process cycle now instead of waiting for the countdown"
+                        className="flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap border border-amber-500 text-amber-700 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+                        {runningAutoNow || autoProcessActivity?.active
+                          ? <><Loader2 size={12} className="animate-spin" /> Running…</>
+                          : <><Zap size={12} /> Run Now</>}
+                      </button>
+                    )}
+                  </div>
                 )}
                 <AutoProcessActivityStatus activity={autoProcessActivity} variant="compact" />
               </div>
