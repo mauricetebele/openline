@@ -6606,6 +6606,8 @@ export default function UnshippedOrders() {
   const [filterDueToday, setFilterDueToday]                     = useState(false)
   // Show only multi-quantity orders — more than one unit across all line items.
   const [filterMultiQty, setFilterMultiQty]                     = useState(false)
+  // Show only orders currently flagged SKIPPED by Auto Process (server-side filter).
+  const [filterAutoSkipped, setFilterAutoSkipped]               = useState(false)
   // Rate shop using applied presets
   const [rateShoppingApplied, setRateShoppingApplied]         = useState(false)
   const [applyingBmRules, setApplyingBmRules]                 = useState(false)
@@ -6747,6 +6749,8 @@ export default function UnshippedOrders() {
     if (filterChannel === 'accessorial') params.set('accessorial', '1')
     // "Ship By Today" only applies to tabs that carry a ship-by deadline
     if (filterDueToday && (activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting')) params.set('dueToday', '1')
+    // "Auto Process Skipped" shares the same tabs as "Ship By Today"
+    if (filterAutoSkipped && (activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting')) params.set('autoProcessSkipped', '1')
     fetch(`/api/orders?${params}`)
       .then(async res => { if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error ?? `${res.status}`) } return res.json() })
       .then(({ data, pagination: p }) => {
@@ -6757,9 +6761,9 @@ export default function UnshippedOrders() {
       .catch(err => { if (!cancelled) setFetchError(err instanceof Error ? err.message : String(err)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [selectedAccountId, activeTab, page, pageSize, search, sortBy, sortDir, fetchKey, filterChannel, filterDueToday])
+  }, [selectedAccountId, activeTab, page, pageSize, search, sortBy, sortDir, fetchKey, filterChannel, filterDueToday, filterAutoSkipped])
 
-  useEffect(() => { setPage(1); setFetchKey(k => k + 1); setSelectedOrderIds(new Set()) }, [search, selectedAccountId, pageSize, activeTab, sortBy, sortDir, filterChannel, filterDueToday])
+  useEffect(() => { setPage(1); setFetchKey(k => k + 1); setSelectedOrderIds(new Set()) }, [search, selectedAccountId, pageSize, activeTab, sortBy, sortDir, filterChannel, filterDueToday, filterAutoSkipped])
 
   // Fetch tab counts whenever the account, fetchKey, or channel filter changes
   useEffect(() => {
@@ -6795,6 +6799,10 @@ export default function UnshippedOrders() {
     if (filterChannel === 'amazon' || filterChannel === 'backmarket' || filterChannel === 'accessorial') {
       setWholesaleOrders([]); return
     }
+    // Wholesale orders are never auto-processed, so none can be flagged SKIPPED
+    if (filterAutoSkipped && (activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting')) {
+      setWholesaleOrders([]); return
+    }
 
     // Map active tab → wholesale fulfillmentStatus (wholesale skips the 'awaiting' step)
     const statusMap: Partial<Record<ActiveTab, string>> = {
@@ -6818,7 +6826,7 @@ export default function UnshippedOrders() {
       .catch(() => { if (!cancelled) setWholesaleOrders([]) })
 
     return () => { cancelled = true }
-  }, [activeTab, search, fetchKey, filterChannel])
+  }, [activeTab, search, fetchKey, filterChannel, filterAutoSkipped])
 
   function dismissSyncBarLater() {
     if (syncBarTimerRef.current) clearTimeout(syncBarTimerRef.current)
@@ -8638,6 +8646,18 @@ export default function UnshippedOrders() {
                 <input type="checkbox" checked={filterDueToday} onChange={e => setFilterDueToday(e.target.checked)} className="sr-only" />
                 <Clock size={11} />
                 <span>Ship By Today</span>
+              </label>
+            )}
+            {(activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting') && (
+              <label className={clsx(
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
+                filterAutoSkipped
+                  ? 'bg-amber-500 text-white'
+                  : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700',
+              )} title="Show only orders Auto Process skipped (flagged as requiring manual processing)">
+                <input type="checkbox" checked={filterAutoSkipped} onChange={e => setFilterAutoSkipped(e.target.checked)} className="sr-only" />
+                <AlertTriangle size={11} />
+                <span>Auto Process Skipped</span>
               </label>
             )}
             {(activeTab === 'pending' || activeTab === 'unshipped') && (
