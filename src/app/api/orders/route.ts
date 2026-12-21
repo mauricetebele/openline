@@ -1,5 +1,7 @@
 /**
  * GET    /api/orders?accountId=&tab=pending|unshipped|shipped&page=&pageSize=&search=
+ *        optional filters: orderSource=, prime=1, accessorial=1, dueToday=1,
+ *        autoProcessSkipped=1 (autoProcessStatus = 'SKIPPED')
  * DELETE /api/orders — delete all orders (admin only, for testing)
  */
 import { NextRequest, NextResponse } from 'next/server'
@@ -69,6 +71,9 @@ export async function GET(req: NextRequest) {
       ...(searchParams.get('prime') === '1' ? { isPrime: true } : {}),
       // Accessorial-only filter: synthetic accessory orders use an ACC- order id.
       ...(searchParams.get('accessorial') === '1' ? { amazonOrderId: { startsWith: 'ACC-' } } : {}),
+      // Auto Process skipped filter: orders currently flagged SKIPPED by the
+      // Auto Process cycle (evaluated but not auto-labeled; needs manual work).
+      ...(searchParams.get('autoProcessSkipped') === '1' ? { autoProcessStatus: 'SKIPPED' } : {}),
     }
 
     // Exclude FBA orders (Amazon fulfills those) but KEEP channel-less orders such
