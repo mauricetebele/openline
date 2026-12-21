@@ -17,6 +17,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { requireAdmin } from '@/lib/auth-helpers'
+import { loadSkuToDefaultPresetProduct, resolveDefaultPackagePreset } from '@/lib/default-package-presets'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,35 +50,11 @@ export async function POST(req: NextRequest) {
   })
   if (orders.length === 0) return NextResponse.json({ error: 'No matching orders found' }, { status: 404 })
 
-  // Build a map: sellerSku → Product (with defaultPackagePreset)
-  // Two lookups: marketplace SKU mappings first, then direct product SKU match as fallback
-  const allSkus = Array.from(new Set(orders.flatMap(o => o.items.map(i => i.sellerSku).filter((s): s is string => s != null))))
-
-  const [skuMappings, directProducts] = await Promise.all([
-    prisma.productGradeMarketplaceSku.findMany({
-      where: { sellerSku: { in: allSkus } },
-      include: {
-        product: {
-          include: { defaultPackagePreset: { select: { id: true, name: true } } },
-        },
-      },
-    }),
-    prisma.product.findMany({
-      where: { sku: { in: allSkus } },
-      include: { defaultPackagePreset: { select: { id: true, name: true } } },
-    }),
-  ])
-
-  const skuToProduct = new Map<string, { id: string; defaultPackagePreset: { id: string; name: string } | null }>()
-  for (const m of skuMappings) {
-    skuToProduct.set(m.sellerSku, m.product)
-  }
-  // Fallback: direct product SKU match (e.g. when item SKU was changed to internal SKU)
-  for (const p of directProducts) {
-    if (!skuToProduct.has(p.sku)) {
-      skuToProduct.set(p.sku, p)
-    }
-  }
+  // Build a map: sellerSku → Product (with defaultPackagePreset) — shared with
+  // the Auto Process cycle (lib/default-package-presets).
+  const skuToProduct = await loadSkuToDefaultPresetProduct(
+    orders.flatMap(o => o.items.map(i => i.sellerSku).filter((s): s is string => s != null)),
+  )
 
   const encoder = new TextEncoder()
 
@@ -94,64 +71,30 @@ export async function POST(req: NextRequest) {
       try {
         for (const order of orders) {
           try {
-            // Check single-qty constraint
-            const totalQty = order.items.reduce((s, i) => s + i.quantityOrdered, 0)
-            if (totalQty !== 1) {
+            const resolved = resolveDefaultPackagePreset(order, skuToProduct)
+            if (!resolved.ok) {
               skipped++
               send({
                 type: 'applied', orderId: order.id, amazonOrderId: order.amazonOrderId,
                 olmNumber: order.olmNumber, presetId: null, presetName: null,
-                error: `Skipped: ${totalQty} qty (only single-qty orders supported)`,
+                error: resolved.error,
               })
               continue
             }
-
-            // Find the seller SKU from the single item
-            const item = order.items[0]
-            const sellerSku = item?.sellerSku
-            if (!sellerSku) {
-              skipped++
-              send({
-                type: 'applied', orderId: order.id, amazonOrderId: order.amazonOrderId,
-                olmNumber: order.olmNumber, presetId: null, presetName: null,
-                error: 'Skipped: no seller SKU on order item',
-              })
-              continue
-            }
-
-            const product = skuToProduct.get(sellerSku)
-            if (!product) {
-              skipped++
-              send({
-                type: 'applied', orderId: order.id, amazonOrderId: order.amazonOrderId,
-                olmNumber: order.olmNumber, presetId: null, presetName: null,
-                error: `Skipped: SKU "${sellerSku}" not mapped to a product`,
-              })
-              continue
-            }
-
-            if (!product.defaultPackagePreset) {
-              skipped++
-              send({
-                type: 'applied', orderId: order.id, amazonOrderId: order.amazonOrderId,
-                olmNumber: order.olmNumber, presetId: null, presetName: null,
-                error: 'Skipped: product has no default package preset',
-              })
-              continue
-            }
+            const defaultPreset = resolved.preset
 
             // Save the package preset on the order
             await prisma.order.update({
               where: { id: order.id },
-              data: { appliedPackagePresetId: product.defaultPackagePreset.id },
+              data: { appliedPackagePresetId: defaultPreset.id },
             })
 
             applied++
             send({
               type: 'applied', orderId: order.id, amazonOrderId: order.amazonOrderId,
               olmNumber: order.olmNumber,
-              presetId: product.defaultPackagePreset.id,
-              presetName: product.defaultPackagePreset.name,
+              presetId: defaultPreset.id,
+              presetName: defaultPreset.name,
               error: null,
             })
 

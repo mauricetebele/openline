@@ -655,6 +655,17 @@ model Order {
   // warehouse staff know to serialize it. Highlights the row on the fulfillment grid.
   pleaseSerialize           Boolean                     @default(false)
   pleaseSerializeAt         DateTime?
+  // Auto Process (scheduled auto-labeling) outcome for this order:
+  //   'AUTO_PROCESSED' — Auto Process started a label batch for it (lightning bolt)
+  //   'SKIPPED'        — evaluated by Auto Process but not auto-labeled; needs
+  //                      manual processing (reason in autoProcessSkipReason)
+  //   null             — never evaluated. Never set by the manual buttons.
+  autoProcessStatus         String?
+  autoProcessedAt           DateTime? // when autoProcessStatus was last set
+  autoProcessSkipReason     String?
+  // Package preset id Auto Process applied to this order (step 1). When it
+  // differs from appliedPackagePresetId, the preset was applied by hand.
+  autoProcessAppliedPresetId String?
   marketplaceRMAs           MarketplaceRMA[]
 
   @@unique([accountId, amazonOrderId, orderSource])
@@ -1016,8 +1027,51 @@ model PackagePreset {
   products Product[] @relation("ProductDefaultPackagePreset")
   orders   Order[]
   calcTemplateCosts CalculationTemplatePackageCost[]
+  autoProcessConfig AutoProcessPresetConfig?
 
   @@map("package_presets")
+}
+
+// ─── Auto Process (scheduled auto-labeling) ───────────────────────────────────
+// Singleton settings + run lock + last-run summary for the 15-minute Auto Process
+// cycle (/api/cron/auto-process-labels). Master switch defaults OFF.
+model AutoProcessSettings {
+  id                String    @id @default("singleton")
+  enabled           Boolean   @default(false)
+  // When an admin last turned the master switch ON. Auto Process turns itself
+  // OFF at midnight America/New_York: enabled && enabledAt < today's ET midnight
+  // (or enabledAt null) ⇒ persisted back to enabled=false.
+  enabledAt         DateTime?
+  autoOffAt         DateTime? // when the midnight auto-off last switched it OFF
+  // DB run lock — a cycle claims it atomically; a lock older than the stale
+  // window is treated as abandoned (crashed/timed-out invocation).
+  lockToken         String?
+  lockedAt          DateTime?
+  // Last run summary (shown in the settings panel).
+  lastRunStartedAt  DateTime?
+  lastRunFinishedAt DateTime?
+  lastRunStatus     String? // 'RUNNING' | 'COMPLETED' | 'FAILED' | 'ABORTED'
+  lastRunError      String?   @db.Text
+  lastRunSummary    Json?
+  updatedBy         String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("auto_process_settings")
+}
+
+// Per package preset Auto Process rules.
+model AutoProcessPresetConfig {
+  id              String        @id @default(cuid())
+  packagePresetId String        @unique
+  packagePreset   PackagePreset @relation(fields: [packagePresetId], references: [id], onDelete: Cascade)
+  included        Boolean       @default(false)
+  maxRate         Decimal?      @db.Decimal(12, 2) // label rate max in dollars (inclusive)
+  allowedServices String[]      @default([]) // presetRateService display names, e.g. "UPS® Ground"
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@map("auto_process_preset_configs")
 }
 
 // ─── Back Market shipping logic (if/then rulesets) ────────────────────────────
