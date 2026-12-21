@@ -11,9 +11,13 @@
  *   3. The PDF is reformatted to a 4×6 page (reformatPdfTo4x6) and stored as a
  *      base64 row with the next free sequence number.
  *   4. Uploads are capped at the order's total quantity; extras are skipped.
- *   5. When uploads reach total qty, all labels are merged into the order's
- *      OrderLabel (carrier 'Amazon Buy Shipping') and the order advances to
- *      AWAITING_VERIFICATION.
+ *   5. When uploads reach the required count, all labels are merged into the
+ *      order's OrderLabel (carrier 'Amazon Buy Shipping') and the order advances
+ *      to AWAITING_VERIFICATION. The required count is the order's total qty,
+ *      unless Nori declared `labelsNeeded` (Amazon shipped the units on fewer
+ *      packages than the qty) — then min(labelsNeeded, totalQty). labelsNeeded
+ *      is stored as an AuditEvent ('label_labels_needed') and honored by later
+ *      Nori uploads for the order; manual uploads ignore it (see shouldFinalizeLabels).
  *
  * Steps 2/4/5 re-run inside a transaction holding a row lock on the order, so
  * concurrent uploads (e.g. Nori posting labels in parallel) can't exceed the
@@ -21,6 +25,7 @@
  */
 import { createHash } from 'crypto'
 import { PDFDocument } from 'pdf-lib'
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { reformatPdfTo4x6, mergeLabelPdfs } from '@/lib/labels/reformat-4x6'
 
@@ -59,7 +64,43 @@ export interface SaveLabelsResult {
   uploaded: number
   totalQty: number
   finalized: boolean
+  /** Effective number of labels required to finalize (= totalQty when no labelsNeeded is known). */
+  labelsNeeded: number
   labels: LabelUploadRow[]
+}
+
+export const LABELS_NEEDED_ACTION = 'label_labels_needed'
+
+/** Labels required to finalize: min(labelsNeeded, totalQty) when known, else totalQty. */
+export const requiredLabelCount = (totalQty: number, labelsNeeded: number | null) =>
+  labelsNeeded != null ? Math.min(labelsNeeded, totalQty) : totalQty
+
+/**
+ * Pure finalize decision. Finalize when at least one upload exists and the
+ * uploaded count meets the required count. Normally this call must have saved
+ * something (so a no-op re-post doesn't finalize); when a labelsNeeded is
+ * known (declared now or stored) a re-post that only hit duplicates still
+ * finalizes if the existing uploads already meet the required count.
+ */
+export function shouldFinalizeLabels(p: {
+  uploaded: number; saved: number; totalQty: number; labelsNeeded: number | null
+}): boolean {
+  if (p.uploaded <= 0 || p.uploaded < requiredLabelCount(p.totalQty, p.labelsNeeded)) return false
+  return p.saved > 0 || p.labelsNeeded != null
+}
+
+/** Most recent labelsNeeded Nori declared for this (internal) order, or null. */
+export async function storedLabelsNeeded(
+  orderId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<number | null> {
+  const ev = await db.auditEvent.findFirst({
+    where: { entityType: 'order', entityId: orderId, action: LABELS_NEEDED_ACTION },
+    orderBy: { timestamp: 'desc' },
+    select: { after: true },
+  })
+  const v = (ev?.after as { labelsNeeded?: unknown } | null)?.labelsNeeded
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null
 }
 
 export const LABEL_ROW_SELECT = {
@@ -116,7 +157,13 @@ interface Prepared {
 export async function saveLabelUploads(
   orderId: string,
   inputs: LabelInput[],
-  opts: { source: LabelSource; requestId?: string | null },
+  opts: {
+    source: LabelSource
+    requestId?: string | null
+    /** Nori only: validated (1..totalQty) count of packages Amazon actually used. */
+    labelsNeeded?: number | null
+    amazonOrderId?: string | null
+  },
 ): Promise<SaveLabelsResult> {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
@@ -177,12 +224,31 @@ export async function saveLabelUploads(
   }
 
   // ── Authoritative insert + finalize under a row lock on the order ──────────
-  const { saved, finalized } = await prisma.$transaction(async tx => {
+  const { saved, finalized, labelsNeeded } = await prisma.$transaction(async tx => {
     const locked = await tx.$queryRaw<{ workflowStatus: string }[]>`
       SELECT "workflowStatus"::text AS "workflowStatus" FROM "orders" WHERE "id" = ${orderId} FOR UPDATE`
+
+    // labelsNeeded: declared by this call (recorded for later calls) or the
+    // stored value. Only Nori uploads use it; manual uploads keep totalQty.
+    let needed: number | null = null
+    if (opts.source === 'nori') {
+      if (opts.labelsNeeded != null) {
+        needed = opts.labelsNeeded
+        await tx.auditEvent.create({
+          data: {
+            entityType: 'order', entityId: orderId, action: LABELS_NEEDED_ACTION, actorLabel: 'nori',
+            after: { labelsNeeded: needed, amazonOrderId: opts.amazonOrderId ?? null, requestId },
+          },
+        })
+      } else {
+        needed = await storedLabelsNeeded(orderId, tx)
+      }
+    }
+    const labelsNeeded = requiredLabelCount(totalQty, needed)
+
     if (locked[0]?.workflowStatus !== 'PROCESSING') {
       for (const p of prepared) skipped.push({ fileName: p.fileName, reason: 'Order is no longer Unshipped', code: 'not_unshipped' })
-      return { saved: 0, finalized: false }
+      return { saved: 0, finalized: false, labelsNeeded }
     }
 
     const existing = await tx.orderLabelUpload.findMany({
@@ -218,7 +284,11 @@ export async function saveLabelUploads(
     }
 
     // Finalize when every label is in: merge → OrderLabel → advance to verification.
-    if (saved === 0 || count < totalQty) return { saved, finalized: false }
+    // (The upload cap above stays at totalQty; once the required count is met
+    // the order leaves PROCESSING and further uploads are rejected anyway.)
+    if (!shouldFinalizeLabels({ uploaded: count, saved, totalQty, labelsNeeded: needed })) {
+      return { saved, finalized: false, labelsNeeded }
+    }
 
     const uploads = await tx.orderLabelUpload.findMany({
       where: { orderId },
@@ -259,9 +329,9 @@ export async function saveLabelUploads(
       where: { id: orderId },
       data: { workflowStatus: 'AWAITING_VERIFICATION', manualShipCost: totalCost },
     })
-    return { saved, finalized: true }
+    return { saved, finalized: true, labelsNeeded }
   }, { timeout: 30_000, maxWait: 10_000 })
 
   const labels = await listLabelUploads(orderId)
-  return { saved, skipped, uploaded: labels.length, totalQty, finalized, labels }
+  return { saved, skipped, uploaded: labels.length, totalQty, finalized, labelsNeeded, labels }
 }

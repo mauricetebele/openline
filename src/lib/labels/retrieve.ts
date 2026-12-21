@@ -44,6 +44,9 @@ export type RetrieveResult =
  * Ask Nori to reprint every Buy Shipping label for the order in Seller Central
  * and upload them to POST /api/nori/labels. Guarded to Amazon MFN unshipped
  * orders; deduped against a pending request from the last 15 minutes.
+ * If Seller Central shipped all units on fewer packages than totalQty (e.g.
+ * qty 2 in one "1 OF 1" package), Nori should send `labelsNeeded` with the
+ * upload so the order finalizes on that many labels.
  */
 export async function requestLabelRetrieval(
   internalOrderId: string,
