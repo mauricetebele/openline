@@ -59,23 +59,31 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ found: false })
     }
 
-    // Persist ssOrderId + address on the local Order record for the fast path next time
+    // Persist ssOrderId + address on the local Order record for the fast path next
+    // time. This MUST be awaited: on serverless the lambda freezes once the response
+    // is returned, so a fire-and-forget write is routinely killed before it commits
+    // — which left the address un-retained and forced a ShipStation re-query on every
+    // rate-shop open. Keep it best-effort (don't fail the lookup if the write errors).
     if (ssOrder.shipTo) {
-      prisma.order.updateMany({
-        where: { amazonOrderId },
-        data: {
-          ssOrderId: ssOrder.orderId,
-          shipToName: ssOrder.shipTo.name ?? null,
-          shipToAddress1: ssOrder.shipTo.street1 ?? null,
-          shipToAddress2: ssOrder.shipTo.street2 ?? null,
-          shipToCity: ssOrder.shipTo.city ?? null,
-          shipToState: ssOrder.shipTo.state ?? null,
-          shipToPostal: ssOrder.shipTo.postalCode ?? null,
-          shipToCountry: ssOrder.shipTo.country ?? null,
-          shipToPhone: ssOrder.shipTo.phone ?? null,
-        },
-      }).catch(() => {})
-    } // best-effort, don't block the response
+      try {
+        await prisma.order.updateMany({
+          where: { amazonOrderId },
+          data: {
+            ssOrderId: ssOrder.orderId,
+            shipToName: ssOrder.shipTo.name ?? null,
+            shipToAddress1: ssOrder.shipTo.street1 ?? null,
+            shipToAddress2: ssOrder.shipTo.street2 ?? null,
+            shipToCity: ssOrder.shipTo.city ?? null,
+            shipToState: ssOrder.shipTo.state ?? null,
+            shipToPostal: ssOrder.shipTo.postalCode ?? null,
+            shipToCountry: ssOrder.shipTo.country ?? null,
+            shipToPhone: ssOrder.shipTo.phone ?? null,
+          },
+        })
+      } catch (e) {
+        console.error('[order-lookup] failed to persist address for %s:', amazonOrderId, e)
+      }
+    }
 
     return NextResponse.json({
       found:       true,

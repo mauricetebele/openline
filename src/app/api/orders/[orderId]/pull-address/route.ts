@@ -40,10 +40,12 @@ export async function POST(_req: NextRequest, { params }: { params: { orderId: s
   // 1) the ShipStation order record; 2) fall back to the purchased shipment's
   //    ship-to (retained even when the order's buyer PII is scrubbed).
   let a: { name?: string | null; street1?: string | null; street2?: string | null; city?: string | null; state?: string | null; postalCode?: string | null; country?: string | null; phone?: string | null } | null = null
+  let ssOrderId: number | null = null
   let foundOrder = false
   try {
     const ssOrder = await client.findOrderByNumber(order.amazonOrderId)
     foundOrder = !!ssOrder
+    if (ssOrder?.orderId) ssOrderId = ssOrder.orderId
     if (ssOrder?.shipTo?.street1) a = ssOrder.shipTo
     if (!a) a = await client.findShipmentAddressByOrderNumber(order.amazonOrderId)
   } catch (e) {
@@ -59,6 +61,9 @@ export async function POST(_req: NextRequest, { params }: { params: { orderId: s
   }
 
   const data = {
+    // Persist ssOrderId (when the order record was found) so the rate-shop
+    // order-lookup fast path hits and doesn't re-query ShipStation next time.
+    ...(ssOrderId ? { ssOrderId } : {}),
     shipToName: a.name ?? null,
     shipToAddress1: a.street1 ?? null,
     shipToAddress2: a.street2 ?? null,

@@ -49,6 +49,9 @@ export async function POST() {
         await prisma.order.update({
           where: { id: order.id },
           data: {
+            // Persist ssOrderId so the rate-shop order-lookup fast path hits and
+            // doesn't re-query ShipStation for this order again.
+            ...(ssOrder.orderId ? { ssOrderId: ssOrder.orderId } : {}),
             shipToName:     st.name       || null,
             shipToAddress1: st.street1    || null,
             shipToAddress2: st.street2    || null,
