@@ -28,6 +28,12 @@ const SOURCE_BADGE: Record<ManifestRow['source'], { label: string; cls: string; 
   repair: { label: 'REPAIR', cls: 'bg-rose-100 text-rose-700 border-rose-200', ref: 'text-rose-600' },
 }
 
+// iOS Safari treats date inputs as menu-list buttons: unless width is a fixed
+// pixel length it sets a locale min-width and forces box-sizing:content-box, so
+// w-full + padding overflows the 2-col grid and the From/To fields overlap.
+// appearance-none skips that theme adjustment; min-w-0 lets the grid shrink.
+const dateInputCls = `${inputCls} min-w-0 max-w-full appearance-none box-border [&::-webkit-date-and-time-value]:min-h-[1.2em] [&::-webkit-date-and-time-value]:text-center`
+
 const TONE_CLS: Record<ReturnType<typeof trackingTone>, string> = {
   noScan: 'bg-amber-100 text-amber-800 border-amber-300',
   notScanned: 'bg-amber-100 text-amber-800 border-amber-300',
@@ -173,12 +179,12 @@ export default function MobileShippingManifest() {
         </div>
 
         {/* Custom range */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 [&>*]:min-w-0">
           <Field label="From">
-            <input type="date" className={inputCls} value={h.startDate} onChange={(e) => h.setStartDate(e.target.value)} />
+            <input type="date" className={dateInputCls} value={h.startDate} onChange={(e) => h.setStartDate(e.target.value)} />
           </Field>
           <Field label="To">
-            <input type="date" className={inputCls} value={h.endDate} onChange={(e) => h.setEndDate(e.target.value)} />
+            <input type="date" className={dateInputCls} value={h.endDate} onChange={(e) => h.setEndDate(e.target.value)} />
           </Field>
         </div>
         <div className="flex gap-2">
