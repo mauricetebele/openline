@@ -1,7 +1,8 @@
 /**
  * POST /api/maximus/cs-beta/threads/[id]/send
  * App-side send of an admin-approved reply via the connected mailbox.
- * Refuses unless CS_BETA_SEND_ENABLED=true. Never sends sample threads.
+ * Approval already triggers this send. Never sends sample threads or a reply
+ * that was already sent.
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { checkMaximusCsBetaAuth } from '@/lib/maximus-auth'

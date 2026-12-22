@@ -1,12 +1,12 @@
 /**
  * GET /api/maximus/cs-beta/ready-to-send
- * Approved, non-sample responses waiting to be sent. sendEnabled tells Maximus
- * whether the app will actually transmit. Default is false.
+ * Approved, non-sample responses that have not been sent yet. Approval normally
+ * sends immediately; this list is for retries after a send failure.
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { checkMaximusCsBetaAuth } from '@/lib/maximus-auth'
-import { isCsBetaSendEnabled } from '@/lib/cs-beta/send-gate'
+import { getCsBetaMailboxStatus } from '@/lib/cs-beta/mailbox'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   if (authErr) return authErr
 
   const threads = await prisma.csBetaThread.findMany({
-    where: { status: 'APPROVED', isSample: false, approvedResponse: { not: null } },
+    where: { status: { in: ['APPROVED', 'SEND_FAILED'] }, isSample: false, approvedResponse: { not: null } },
     orderBy: { updatedAt: 'asc' },
     select: {
       id: true, amazonOrderId: true, buyerAlias: true, replyToAddress: true,
@@ -29,8 +29,9 @@ export async function GET(req: NextRequest) {
     },
   })
 
+  const mailbox = await getCsBetaMailboxStatus()
   return NextResponse.json({
-    sendEnabled: isCsBetaSendEnabled(),
+    mailbox: { address: mailbox.mailbox, connected: mailbox.connected, reason: mailbox.reason },
     threads: threads.map(t => ({
       ...t,
       lastInbound: t.messages[0] ?? null,

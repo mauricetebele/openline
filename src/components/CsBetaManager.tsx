@@ -24,6 +24,8 @@ interface Feedback {
   id: string; decision: Decision; editedResponse: string | null; reason: string
   reviewerName: string; reviewerEmail: string; createdAt: string
 }
+interface SendAttempt { id: string; status: string; error: string | null; sentAt: string }
+interface MailboxStatus { address: string; connected: boolean; reason: string | null }
 interface Guideline {
   id: string; body: string; status: 'PROPOSED' | 'APPROVED' | 'REJECTED'
   proposedBy: string; reviewedByName: string | null; reviewedAt: string | null
@@ -79,7 +81,7 @@ export default function CsBetaManager() {
   const [threads, setThreads] = useState<ThreadRow[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [stats, setStats] = useState({ reviewed: 0, approvalAsIsRate: null as number | null, averageConfidence: null as number | null })
-  const [sendEnabled, setSendEnabled] = useState(false)
+  const [mailbox, setMailbox] = useState<MailboxStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [guidelines, setGuidelines] = useState<Guideline[]>([])
@@ -93,7 +95,7 @@ export default function CsBetaManager() {
       setThreads(d.threads ?? [])
       setCounts(d.counts ?? {})
       setStats(d.stats ?? { reviewed: 0, approvalAsIsRate: null, averageConfidence: null })
-      setSendEnabled(!!d.sendEnabled)
+      setMailbox(d.mailbox ?? null)
     }).catch(() => {}).finally(() => setLoading(false))
   }, [filter])
 
@@ -131,12 +133,12 @@ export default function CsBetaManager() {
             <Sparkles size={18} className="text-amazon-blue" /> Customer Service BETA
           </h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Maximus drafts Amazon buyer replies. Admins review them here. Approved replies are not emailed until sending is explicitly enabled.
+            Maximus drafts Amazon buyer replies. Admins review them here. Approving a real thread sends the reply from the Maximus mailbox.
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <span className={clsx('text-[11px] px-2 py-1 rounded font-medium', sendEnabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600')}>
-            {sendEnabled ? 'Sending enabled' : 'Sending disabled'}
+          <span className={clsx('text-[11px] px-2 py-1 rounded font-medium', mailbox?.connected ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800')} title={mailbox?.reason ?? undefined}>
+            {mailbox?.connected ? `Sends from ${mailbox.address}` : 'Mailbox not connected'}
           </span>
           <button onClick={loadSample} disabled={sampleBusy} className="h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50">
             {sampleBusy ? <Loader2 size={13} className="animate-spin inline" /> : 'Load SAMPLE data'}
@@ -216,7 +218,8 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
     replyToAddress: string; subject: string | null; status: Status; summary: string | null
     proposedResponse: string | null; confidence: number | null; confidenceReason: string | null
     approvedResponse: string | null; isSample: boolean; messages: Message[]; feedback: Feedback[]
-  }; orderContext: OrderContext; sendEnabled: boolean } | null>(null)
+    sendAttempts: SendAttempt[]
+  }; orderContext: OrderContext; mailbox: MailboxStatus } | null>(null)
   const [loading, setLoading] = useState(true)
   const [decision, setDecision] = useState<Decision>('APPROVE_AS_IS')
   const [reason, setReason] = useState('')
@@ -245,7 +248,8 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
       })
       const d = await res.json()
       if (!res.ok) { setError(d.error || 'Could not save feedback'); return }
-      setReason('')
+      if (d.sent === false && d.error) setError(d.error)
+      else setReason('')
       load(); onChanged()
     } finally { setSaving(false) }
   }
@@ -334,7 +338,29 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
             <button onClick={submit} disabled={saving} className="h-8 px-3 rounded-md bg-amazon-blue text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50">
               {saving ? <Loader2 size={13} className="animate-spin inline" /> : 'Save feedback'}
             </button>
-            <p className="text-[11px] text-gray-400">Saving approval does not email the buyer. Sending stays off until CS_BETA_SEND_ENABLED is turned on.</p>
+            <p className="text-[11px] text-gray-400">
+              {t.isSample
+                ? 'Approving a SAMPLE thread records feedback and does not email anyone.'
+                : 'Approving sends the approved text to the buyer from the Maximus mailbox.'}
+            </p>
+            {t.status === 'SEND_FAILED' && (
+              <div className="rounded-md bg-red-50 text-red-800 px-2.5 py-2 text-xs space-y-1">
+                <div className="font-semibold">Send failed</div>
+                <div>{t.sendAttempts.find(a => a.status === 'FAILED')?.error || data.mailbox.reason || 'The approved reply was not sent.'}</div>
+                {!t.isSample && (
+                  <button onClick={async () => {
+                    setSaving(true); setError(null)
+                    try {
+                      const res = await fetch(`/api/cs-beta/${id}/send`, { method: 'POST' })
+                      const d = await res.json()
+                      if (!res.ok) setError(d.error || 'Send failed')
+                      load(); onChanged()
+                    } finally { setSaving(false) }
+                  }} className="h-7 px-2 rounded-md border border-red-300 text-xs font-medium">Retry send</button>
+                )}
+              </div>
+            )}
+            {t.status === 'SENT' && <p className="text-xs text-green-700">Approved reply sent to the buyer.</p>}
             {t.feedback.length > 0 && (
               <div className="pt-2 border-t border-gray-100 dark:border-gray-800 space-y-2">
                 {t.feedback.map(f => (
