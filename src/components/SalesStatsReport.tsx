@@ -6,6 +6,7 @@ import {
   SALES_STATS_COLUMNS, useSalesStatsReport, type SortKey,
 } from '@/components/useSalesStatsReport'
 import SalesStatsLoadProgress from '@/components/SalesStatsLoadProgress'
+import GradeBadge from '@/components/GradeBadge'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -250,7 +251,16 @@ export default function SalesStatsReport() {
                       'hover:bg-blue-50/60 dark:hover:bg-blue-900/10',
                     )}
                   >
-                    <td className="px-3 py-1.5 font-mono font-medium">{row.sku}</td>
+                    <td className="px-3 py-1.5 font-mono font-medium">
+                      {(() => {
+                        // Rows are keyed "INTERNAL-SKU [Grade]" — split the grade
+                        // out and show it as a distinct color-coded badge.
+                        const m = row.sku.match(/^(.*?)\s*\[([^\]]+)\]\s*$/)
+                        return m
+                          ? <span className="inline-flex items-center gap-1.5">{m[1]}<GradeBadge grade={m[2]} /></span>
+                          : row.sku
+                      })()}
+                    </td>
                     <td className="px-3 py-1.5 max-w-[220px] truncate" title={row.title}>{row.title || '—'}</td>
                     <td className="px-3 py-1.5">{sourceBadge(row.channel)}</td>
                     <td className="px-3 py-1.5 text-right font-medium">{row.unitsSold}</td>
