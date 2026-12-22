@@ -2972,7 +2972,7 @@ function OrderDetailModal({
 }: {
   order: Order
   onClose: () => void
-  onSkuChanged?: (itemId: string, newSku: string | null, newTitle: string | null | undefined) => void
+  onSkuChanged?: (itemId: string, patch: { sellerSku: string | null; title: string | null; gradeId: string | null; internalSku: string | null; mappedGradeName: string | null }) => void
   /** Opens the shipping-labels (upload / Nori retrieve) modal for this order. */
   onOpenLabels?: () => void
 }) {
@@ -3065,8 +3065,8 @@ function OrderDetailModal({
           body: JSON.stringify({ sellerSku: change.newSku, gradeId: change.gradeId }),
         })
         if (res.ok) {
-          const data = await res.json() as { id: string; sellerSku: string | null; title: string | null }
-          onSkuChanged?.(itemId, data.sellerSku, data.title)
+          const data = await res.json() as { id: string; sellerSku: string | null; title: string | null; gradeId: string | null; internalSku: string | null; mappedGradeName: string | null }
+          onSkuChanged?.(itemId, data)
         }
       } catch { /* ignore */ }
     }
@@ -8197,9 +8197,9 @@ export default function UnshippedOrders() {
       )}
       {detailOrder  && <OrderDetailModal  order={detailOrder}  onClose={() => setDetailOrder(null)}
           onOpenLabels={() => setUploadLabelsOrder(detailOrder)}
-          onSkuChanged={(itemId, newSku, newTitle) => setOrders(prev => prev.map(o => o.id !== detailOrder.id ? o : {
+          onSkuChanged={(itemId, patch) => setOrders(prev => prev.map(o => o.id !== detailOrder.id ? o : {
             ...o, items: o.items.map(i => i.id === itemId
-              ? { ...i, sellerSku: newSku, ...(newTitle != null ? { title: newTitle } : {}) }
+              ? { ...i, sellerSku: patch.sellerSku, title: patch.title ?? i.title, gradeId: patch.gradeId, internalSku: patch.internalSku, mappedGradeName: patch.mappedGradeName }
               : i),
           }))}
         />}

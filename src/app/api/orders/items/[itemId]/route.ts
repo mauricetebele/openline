@@ -68,5 +68,22 @@ export async function PATCH(
     select: { id: true, sellerSku: true, title: true, gradeId: true },
   })
 
-  return NextResponse.json(updated)
+  // Resolve the fields the fulfillment grid actually displays (internal SKU +
+  // mapped grade) the SAME way GET /api/orders does, so the row updates in place
+  // without a page refresh.
+  const mapping = trimmedSku
+    ? await prisma.productGradeMarketplaceSku.findFirst({
+        where: { sellerSku: trimmedSku },
+        select: { product: { select: { sku: true } }, grade: { select: { grade: true } } },
+      })
+    : null
+  const selectedGrade = updated.gradeId
+    ? await prisma.grade.findUnique({ where: { id: updated.gradeId }, select: { grade: true } })
+    : null
+
+  return NextResponse.json({
+    ...updated,
+    internalSku: mapping?.product.sku ?? null,
+    mappedGradeName: selectedGrade?.grade ?? mapping?.grade?.grade ?? null,
+  })
 }
