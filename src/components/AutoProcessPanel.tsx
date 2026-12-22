@@ -101,8 +101,8 @@ export function AutoProcessOrderBadge({ status, reason }: { status?: string | nu
   if (status === 'AUTO_PROCESSED') {
     return (
       <span title="Auto Processed — label batch started by Auto Process"
-        className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-700 px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap">
-        <Zap size={9} className="fill-amber-400 text-amber-600 shrink-0" /> Auto Processed
+        className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-700 px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap">
+        <Zap size={9} className="fill-emerald-400 text-emerald-600 shrink-0" /> Auto Processed
       </span>
     )
   }

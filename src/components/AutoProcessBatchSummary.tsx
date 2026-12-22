@@ -40,9 +40,9 @@ const orderLabel = (d: { olmNumber: number | null; amazonOrderId: string }) =>
 
 export function AutoProcessedBadge({ className }: { className?: string }) {
   return (
-    <span className={clsx('inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 whitespace-nowrap', className)}
+    <span className={clsx('inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 whitespace-nowrap', className)}
       title="Started automatically by Auto Process">
-      <Zap size={10} className="fill-amber-400 text-amber-600" /> Auto Processed
+      <Zap size={10} className="fill-emerald-400 text-emerald-600" /> Auto Processed
     </span>
   )
 }
