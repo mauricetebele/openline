@@ -1,10 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import {
   AlertCircle, CheckCircle2, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Shield, Sparkles, XCircle,
+  RefreshCcw, Shield, Sparkles, X, XCircle,
 } from 'lucide-react'
 
 type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED'
@@ -75,6 +75,36 @@ const STATUS_CLASS: Record<Status, string> = {
 const fmtDT = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const fmtD = (iso: string) => new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
 const money = (n: number | null, c: string | null) => n == null ? '—' : n.toLocaleString('en-US', { style: 'currency', currency: c ?? 'USD' })
+const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`
+const OUTBOUND_ACCEPT = '.pdf,.png,.jpg,.jpeg,.gif,.txt,.docx,application/pdf,image/png,image/jpeg,image/gif,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const OUTBOUND_MAX_TOTAL = 10 * 1024 * 1024
+
+function uploadCsBetaFiles(
+  threadId: string,
+  files: File[],
+  onProgress: (pct: number) => void,
+): Promise<{ attachments: Attachment[] }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `/api/cs-beta/${threadId}/attachments`)
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100))
+    }
+    xhr.onload = () => {
+      try {
+        const d = JSON.parse(xhr.responseText || '{}')
+        if (xhr.status >= 200 && xhr.status < 300) resolve({ attachments: d.attachments ?? [] })
+        else reject(new Error(d.error || 'Upload failed'))
+      } catch {
+        reject(new Error('Upload failed'))
+      }
+    }
+    xhr.onerror = () => reject(new Error('Upload failed'))
+    const fd = new FormData()
+    files.forEach(f => fd.append('file', f))
+    xhr.send(fd)
+  })
+}
 
 export default function CsBetaManager() {
   const [filter, setFilter] = useState<'ALL' | Status>('ALL')
@@ -218,7 +248,7 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
     replyToAddress: string; subject: string | null; status: Status; summary: string | null
     proposedResponse: string | null; confidence: number | null; confidenceReason: string | null
     approvedResponse: string | null; isSample: boolean; messages: Message[]; feedback: Feedback[]
-    sendAttempts: SendAttempt[]
+    sendAttempts: SendAttempt[]; outboundAttachments: Attachment[]
   }; orderContext: OrderContext; mailbox: MailboxStatus } | null>(null)
   const [loading, setLoading] = useState(true)
   const [decision, setDecision] = useState<Decision>('APPROVE_AS_IS')
@@ -226,6 +256,11 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
   const [edited, setEdited] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [queued, setQueued] = useState<Attachment[]>([])
+  const [uploading, setUploading] = useState(false)
+  const [uploadPct, setUploadPct] = useState(0)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(() => {
     setLoading(true)
@@ -233,13 +268,47 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
       if (!d.error) {
         setData(d)
         setEdited(d.thread.proposedResponse ?? '')
+        setQueued(d.thread.outboundAttachments ?? [])
       }
     }).catch(() => {}).finally(() => setLoading(false))
   }, [id])
   useEffect(() => { load() }, [load])
 
+  async function onPickFiles(list: FileList | null) {
+    const files = Array.from(list ?? [])
+    if (!files.length) return
+    const nextTotal = queued.reduce((s, a) => s + a.size, 0) + files.reduce((s, f) => s + f.size, 0)
+    if (nextTotal > OUTBOUND_MAX_TOTAL) {
+      setUploadError('Attachments exceed the 10 MB total limit for Gmail and Amazon buyer messages.')
+      if (fileRef.current) fileRef.current.value = ''
+      return
+    }
+    setUploading(true); setUploadPct(0); setUploadError(null)
+    try {
+      const d = await uploadCsBetaFiles(id, files, setUploadPct)
+      setQueued(d.attachments)
+    } catch (e) {
+      setUploadError(e instanceof Error ? e.message : 'Upload failed')
+    } finally {
+      setUploading(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  async function removeQueued(att: Attachment) {
+    setUploadError(null)
+    const res = await fetch(`/api/cs-beta/${id}/attachments`, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: att.url, filename: att.filename }),
+    })
+    const d = await res.json().catch(() => ({}))
+    if (!res.ok) { setUploadError(d.error || 'Could not remove attachment'); return }
+    setQueued(d.attachments ?? [])
+  }
+
   async function submit() {
     if (!reason.trim()) { setError('Please say why.'); return }
+    if (uploading) { setError('Wait for attachments to finish uploading.'); return }
     setSaving(true); setError(null)
     try {
       const res = await fetch(`/api/cs-beta/${id}/feedback`, {
@@ -332,10 +401,47 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
               <textarea value={edited} onChange={e => setEdited(e.target.value)} rows={5}
                 className="w-full rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2.5 py-1.5 text-xs" />
             )}
+            {t.status !== 'SENT' && decision !== 'REJECT' && (
+              <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-600 px-2.5 py-2 space-y-2">
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading || saving}
+                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                    {uploading ? <Loader2 size={13} className="animate-spin" /> : <Paperclip size={13} />}
+                    Attach files
+                  </button>
+                  <span className="text-[11px] text-gray-400">PDF, PNG, JPG, GIF, TXT, DOCX · 10 MB total</span>
+                </div>
+                <input ref={fileRef} type="file" multiple hidden accept={OUTBOUND_ACCEPT} onChange={e => onPickFiles(e.target.files)} />
+                {uploading && (
+                  <div className="space-y-1">
+                    <div className="h-1.5 rounded bg-gray-100 overflow-hidden">
+                      <div className="h-full bg-amazon-blue transition-all" style={{ width: `${uploadPct}%` }} />
+                    </div>
+                    <p className="text-[11px] text-gray-500">Uploading… {uploadPct}%</p>
+                  </div>
+                )}
+                {queued.length > 0 && (
+                  <ul className="space-y-1">
+                    {queued.map((a, i) => (
+                      <li key={`${a.url ?? a.filename}-${i}`} className="flex items-center gap-2 text-[11px] text-gray-700 dark:text-gray-300">
+                        <Paperclip size={11} className="text-gray-400 shrink-0" />
+                        <span className="truncate">{a.filename}</span>
+                        <span className="text-gray-400 shrink-0">{fmtSize(a.size)}</span>
+                        <button type="button" onClick={() => removeQueued(a)} disabled={uploading || saving}
+                          className="ml-auto text-gray-400 hover:text-red-500" title={`Remove ${a.filename}`}>
+                          <X size={12} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {uploadError && <p className="text-xs text-red-600">{uploadError}</p>}
+              </div>
+            )}
             <textarea value={reason} onChange={e => setReason(e.target.value)} rows={2} placeholder="Why is this the right call?"
               className="w-full rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2.5 py-1.5 text-xs" />
             {error && <p className="text-xs text-red-600">{error}</p>}
-            <button onClick={submit} disabled={saving} className="h-8 px-3 rounded-md bg-amazon-blue text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50">
+            <button onClick={submit} disabled={saving || uploading} className="h-8 px-3 rounded-md bg-amazon-blue text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50">
               {saving ? <Loader2 size={13} className="animate-spin inline" /> : 'Save feedback'}
             </button>
             <p className="text-[11px] text-gray-400">
@@ -347,6 +453,9 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
               <div className="rounded-md bg-red-50 text-red-800 px-2.5 py-2 text-xs space-y-1">
                 <div className="font-semibold">Send failed</div>
                 <div>{t.sendAttempts.find(a => a.status === 'FAILED')?.error || data.mailbox.reason || 'The approved reply was not sent.'}</div>
+                {queued.length > 0 && (
+                  <div className="text-[11px]">Queued attachments will be included on retry: {queued.map(a => a.filename).join(', ')}</div>
+                )}
                 {!t.isSample && (
                   <button onClick={async () => {
                     setSaving(true); setError(null)

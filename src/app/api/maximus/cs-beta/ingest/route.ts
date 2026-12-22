@@ -7,6 +7,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { checkMaximusCsBetaAuth } from '@/lib/maximus-auth'
 import { storeCsBetaAttachments } from '@/lib/cs-beta/attachments'
@@ -79,6 +80,7 @@ export async function POST(req: NextRequest) {
       amazonOrderId: amazonOrderId ?? undefined,
       status: 'NEEDS_REVIEW',
       approvedResponse: null,
+      outboundAttachments: Prisma.DbNull,
     },
     create: {
       threadKey,
