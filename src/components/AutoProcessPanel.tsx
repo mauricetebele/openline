@@ -110,8 +110,8 @@ export function AutoProcessOrderBadge({ status, reason }: { status?: string | nu
     const why = reason?.trim() || 'No reason recorded'
     return (
       <span className="relative group inline-flex" title={`Skipped by Auto Process: ${why}`}>
-        <span className="inline-flex items-center gap-0.5 rounded-full bg-orange-50 border border-orange-300 text-orange-700 px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap cursor-help">
-          <AlertTriangle size={9} className="shrink-0" /> Skipped - requires manual processing
+        <span className="inline-flex items-center gap-0.5 rounded-full bg-orange-100 border border-orange-400 text-orange-700 px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap cursor-help">
+          <AlertTriangle size={9} className="shrink-0" /> Skipped
         </span>
         <span role="tooltip"
           className="pointer-events-none absolute right-0 top-full z-40 mt-1 w-64 whitespace-normal break-words rounded-lg bg-gray-900 px-2.5 py-2 text-left text-[11px] font-normal leading-snug text-white shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-opacity">
