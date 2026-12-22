@@ -1,5 +1,5 @@
 import { csBetaThreadKey, normalizeBuyerAlias, parseAmazonOrderId } from '../lib/cs-beta/parse'
-import { evaluateSendGate } from '../lib/cs-beta/send-gate'
+import { currentReplyAlreadySent, evaluateSendGate } from '../lib/cs-beta/send-gate'
 import {
   CS_BETA_OUTBOUND_MAX_TOTAL_BYTES,
   normalizeOutboundContentType,
@@ -67,6 +67,73 @@ describe('cs beta send gate', () => {
 
   it('allows a retry after a failed send', () => {
     expect(evaluateSendGate({ ...approved, status: 'SEND_FAILED' })).toEqual({ ok: true })
+  })
+
+  it('allows sending a later turn when the prior SENT attempt is not for this reply', () => {
+    expect(evaluateSendGate({ ...approved, alreadySent: false })).toEqual({ ok: true })
+  })
+})
+
+describe('cs beta current-reply idempotency', () => {
+  const firstInbound = '2026-12-22T19:10:00.000Z'
+  const firstSent = '2026-12-22T19:23:17.853Z'
+  const followUpInbound = '2026-12-22T19:33:22.000Z'
+  const secondSent = '2026-12-22T19:53:10.000Z'
+  const thirdInbound = '2026-12-22T20:10:00.000Z'
+
+  it('blocks a duplicate send of the same approved reply', () => {
+    expect(currentReplyAlreadySent({
+      latestInboundAt: firstInbound,
+      lastSentAt: firstSent,
+    })).toBe(true)
+    expect(evaluateSendGate({
+      status: 'APPROVED',
+      isSample: false,
+      approvedResponse: 'Hello',
+      replyToAddress: 'buyer@marketplace.amazon.com',
+      alreadySent: true,
+    }).ok).toBe(false)
+  })
+
+  it('allows a second reply after a new inbound buyer message on the same thread', () => {
+    expect(currentReplyAlreadySent({
+      latestInboundAt: followUpInbound,
+      lastSentAt: firstSent,
+    })).toBe(false)
+    expect(evaluateSendGate({
+      status: 'APPROVED',
+      isSample: false,
+      approvedResponse: 'Follow-up reply',
+      replyToAddress: 'buyer@marketplace.amazon.com',
+      alreadySent: false,
+    })).toEqual({ ok: true })
+  })
+
+  it('allows a third turn after another inbound message', () => {
+    expect(currentReplyAlreadySent({
+      latestInboundAt: thirdInbound,
+      lastSentAt: secondSent,
+    })).toBe(false)
+  })
+
+  it('allows recovery of an APPROVED thread whose SENT attempt was for an earlier inbound', () => {
+    const alreadySent = currentReplyAlreadySent({
+      latestInboundAt: followUpInbound,
+      lastSentAt: firstSent,
+    })
+    expect(alreadySent).toBe(false)
+    expect(evaluateSendGate({
+      status: 'APPROVED',
+      isSample: false,
+      approvedResponse: 'Edited follow-up reply',
+      replyToAddress: 'buyer@marketplace.amazon.com',
+      alreadySent,
+    })).toEqual({ ok: true })
+  })
+
+  it('treats a thread with no inbound as already sent when a SENT attempt exists', () => {
+    expect(currentReplyAlreadySent({ lastSentAt: firstSent })).toBe(true)
+    expect(currentReplyAlreadySent({ latestInboundAt: firstInbound })).toBe(false)
   })
 })
 
