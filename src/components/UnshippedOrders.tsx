@@ -9150,12 +9150,18 @@ export default function UnshippedOrders() {
                   <span className={clsx('text-[10px]', sortBy === 'workflowStatus' ? 'text-amazon-orange' : 'text-gray-400')}>{sortBy === 'workflowStatus' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
                 </span>
               </th>
-              <th onClick={() => handleSort('presetRateAmount')}
-                className="px-3 py-2 text-right font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
-                <span className="inline-flex items-center justify-end gap-1">Rate
-                  <span className={clsx('text-[10px]', sortBy === 'presetRateAmount' ? 'text-amazon-orange' : 'text-gray-400')}>{sortBy === 'presetRateAmount' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
-                </span>
-              </th>
+              {showShippedPrintCol ? (
+                <th className="px-3 py-2 text-right font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap select-none">
+                  <span className="inline-flex items-center justify-end gap-1" title="Actual shipping carrier, method, and cost paid">Paid</span>
+                </th>
+              ) : (
+                <th onClick={() => handleSort('presetRateAmount')}
+                  className="px-3 py-2 text-right font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 transition-colors">
+                  <span className="inline-flex items-center justify-end gap-1">Rate
+                    <span className={clsx('text-[10px]', sortBy === 'presetRateAmount' ? 'text-amazon-orange' : 'text-gray-400')}>{sortBy === 'presetRateAmount' ? (sortDir === 'asc' ? '↑' : '↓') : '↕'}</span>
+                  </span>
+                </th>
+              )}
               {showActionCol && (
                 <th className="px-3 py-2 text-center font-semibold text-slate-500 text-[10px] uppercase tracking-wider whitespace-nowrap">
                   {showProcessCol ? 'Actions' : showShipCol ? 'Ship' : showReinstateCol ? 'Reinstate' : showShippedPrintCol ? 'Actions' : 'Verify'}
@@ -9508,6 +9514,26 @@ export default function UnshippedOrders() {
                   {/* Rate — dedicated right-aligned column so amounts line up regardless of preset width */}
                   <td className="px-3 py-2 text-right align-top whitespace-nowrap">
                     {(() => {
+                      // Shipped tab: show what was ACTUALLY paid (purchased label, or
+                      // the manual-ship carrier/cost) — not the last shopped rate,
+                      // which is usually but not always the final method/cost.
+                      if (showShippedPrintCol) {
+                        const paidCarrier = order.label?.carrier ?? order.shipCarrier ?? null
+                        const paidService = order.label?.serviceCode ?? order.shipmentServiceLevel ?? null
+                        const paidCost = order.label?.shipmentCost ?? (order.actualShippingCost != null ? String(order.actualShippingCost) : null)
+                        if (!paidCarrier && !paidService && paidCost == null) {
+                          return <span className="text-gray-300 text-[10px]">—</span>
+                        }
+                        return (
+                          <div className="flex flex-col items-end gap-0.5" title="Actual shipping paid">
+                            {paidCost != null && (
+                              <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 tabular-nums">{fmt(paidCost)}</span>
+                            )}
+                            <CarrierLogo carrierCode={paidCarrier} serviceName={paidService} size={22} />
+                            {paidService && <span className="text-[9px] text-gray-400 text-right whitespace-nowrap">{paidService}</span>}
+                          </div>
+                        )
+                      }
                       const clientRating = ratingOrderIds.has(order.id) || pkgRatingOrderIds.has(order.id) || rateShopAppliedIds.has(order.id)
                       // Eligible for the Auto Process live "shopping" pill: a shoppable
                       // marketplace order still awaiting a rate (not shipped/skipped).
