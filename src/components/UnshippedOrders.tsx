@@ -9558,8 +9558,8 @@ export default function UnshippedOrders() {
                         <div className="ml-auto flex w-[128px] h-[56px] flex-col items-end justify-center gap-0.5 overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm"
                           title={showShippedPrintCol ? 'Actual shipping paid' : undefined}>
                           {hasRate && (
-                            <div className="flex items-center gap-1.5 max-w-full">
-                              {carrier && <CarrierLogo carrierCode={carrier} serviceName={service} size={20} />}
+                            <div className="flex w-full items-center justify-between gap-1.5">
+                              <span className="shrink-0">{carrier && <CarrierLogo carrierCode={carrier} serviceName={service} size={20} />}</span>
                               {cost != null && (
                                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
                                   {!showShippedPrintCol && autoShopping && <Zap size={10} className="fill-amber-400 text-amber-600 shrink-0" />}
