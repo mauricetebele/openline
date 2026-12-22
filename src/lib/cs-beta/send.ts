@@ -3,19 +3,18 @@
  * alias, from the connected maximus mailbox. Sample threads, rejected drafts,
  * and already-sent threads are never sent.
  */
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { sendRawMessage } from '@/lib/email/google'
 import { getCsBetaMailboxStatus } from './mailbox'
 import { evaluateSendGate } from './send-gate'
-
-function encodeHeader(value: string): string {
-  // eslint-disable-next-line no-control-regex
-  return /^[\x00-\x7F]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`
-}
-
-function toBase64Url(mime: string): string {
-  return Buffer.from(mime, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
+import { serializeAttachments } from './serialize'
+import {
+  loadOutboundAttachmentBytes,
+  validateOutboundAttachments,
+  type CsBetaOutboundFileBytes,
+} from './attachments'
+import { buildCsBetaReplyMime, encodeHeader, toBase64Url } from './mime'
 
 async function markFailed(threadId: string, error: string, reportedBy: string) {
   await prisma.csBetaSendAttempt.create({
@@ -52,21 +51,40 @@ export async function sendApprovedCsBetaReply(threadId: string, reportedBy: stri
     return { ok: false as const, status: 409, error }
   }
 
+  const queued = serializeAttachments(thread.outboundAttachments)
+  if (queued.length) {
+    const check = validateOutboundAttachments(queued.map(a => ({
+      filename: a.filename,
+      contentType: a.contentType,
+      size: a.size,
+    })))
+    if (!check.ok) {
+      await markFailed(threadId, check.error, reportedBy)
+      return { ok: false as const, status: 400, error: check.error }
+    }
+  }
+
+  let attachmentBytes: CsBetaOutboundFileBytes[] = []
+  try {
+    attachmentBytes = await Promise.all(queued.map(loadOutboundAttachmentBytes))
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err)
+    await markFailed(threadId, error, reportedBy)
+    return { ok: false as const, status: 502, error }
+  }
+
   const lastInbound = thread.messages.find(m => m.direction === 'INBOUND')
   const subject = thread.subject?.startsWith('Re:') ? thread.subject : `Re: ${thread.subject || 'Amazon buyer message'}`
   const from = mailbox.displayName ? `${encodeHeader(mailbox.displayName)} <${mailbox.email}>` : mailbox.email!
   const body = thread.approvedResponse!.trim()
-  const mime = [
-    `From: ${from}`,
-    `To: ${thread.replyToAddress}`,
-    `Subject: ${encodeHeader(subject)}`,
-    ...(lastInbound?.rfcMessageId ? [`In-Reply-To: ${lastInbound.rfcMessageId}`, `References: ${lastInbound.rfcMessageId}`] : []),
-    'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: base64',
-    '',
-    Buffer.from(body, 'utf8').toString('base64'),
-  ].join('\r\n')
+  const mime = buildCsBetaReplyMime({
+    from,
+    to: thread.replyToAddress,
+    subject,
+    body,
+    inReplyTo: lastInbound?.rfcMessageId,
+    attachments: attachmentBytes,
+  })
 
   try {
     const sent = await sendRawMessage(mailbox.accountId, toBase64Url(mime), thread.gmailThreadId ?? undefined) as { id?: string }
@@ -90,6 +108,7 @@ export async function sendApprovedCsBetaReply(threadId: string, reportedBy: stri
           subject,
           bodyText: body,
           receivedAt: new Date(),
+          attachments: queued.length ? queued as unknown as Prisma.InputJsonValue : undefined,
         },
       }),
     ])

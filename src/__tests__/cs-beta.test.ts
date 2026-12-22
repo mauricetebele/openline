@@ -1,5 +1,11 @@
 import { csBetaThreadKey, normalizeBuyerAlias, parseAmazonOrderId } from '../lib/cs-beta/parse'
 import { evaluateSendGate } from '../lib/cs-beta/send-gate'
+import {
+  CS_BETA_OUTBOUND_MAX_TOTAL_BYTES,
+  normalizeOutboundContentType,
+  validateOutboundAttachments,
+} from '../lib/cs-beta/attachments'
+import { buildCsBetaReplyMime } from '../lib/cs-beta/mime'
 
 describe('cs beta parse', () => {
   it('extracts an Amazon order id from subject or body', () => {
@@ -50,5 +56,49 @@ describe('cs beta send gate', () => {
 
   it('allows a retry after a failed send', () => {
     expect(evaluateSendGate({ ...approved, status: 'SEND_FAILED' })).toEqual({ ok: true })
+  })
+})
+
+describe('cs beta outbound attachments', () => {
+  it('accepts common buyer-safe types and infers them from the filename', () => {
+    expect(normalizeOutboundContentType('label.PDF', '')).toBe('application/pdf')
+    expect(validateOutboundAttachments([
+      { filename: 'return-label.pdf', contentType: 'application/pdf', size: 1200 },
+      { filename: 'photo.jpg', contentType: 'image/jpeg', size: 800 },
+    ])).toEqual({ ok: true })
+  })
+
+  it('rejects disallowed types and totals over 10 MB', () => {
+    expect(validateOutboundAttachments([
+      { filename: 'notes.exe', contentType: 'application/octet-stream', size: 100 },
+    ]).ok).toBe(false)
+    expect(validateOutboundAttachments(
+      [{ filename: 'big.pdf', contentType: 'application/pdf', size: 6 * 1024 * 1024 }],
+      [{ size: 5 * 1024 * 1024 }],
+    )).toEqual({
+      ok: false,
+      error: 'Attachments exceed the 10 MB total limit for Gmail and Amazon buyer messages.',
+    })
+    expect(CS_BETA_OUTBOUND_MAX_TOTAL_BYTES).toBe(10 * 1024 * 1024)
+  })
+
+  it('builds a multipart Gmail reply that includes the queued files', () => {
+    const mime = buildCsBetaReplyMime({
+      from: 'Maximus <maximus@openline.us>',
+      to: 'buyer@marketplace.amazon.com',
+      subject: 'Re: Order question',
+      body: 'Here is your return label.',
+      inReplyTo: '<abc@amazon>',
+      attachments: [{
+        filename: 'return-label.pdf',
+        contentType: 'application/pdf',
+        contentBase64: Buffer.from('%PDF-sample').toString('base64'),
+        size: 11,
+      }],
+    })
+    expect(mime).toContain('Content-Type: multipart/mixed;')
+    expect(mime).toContain('Content-Disposition: attachment; filename="return-label.pdf"')
+    expect(mime).toContain('To: buyer@marketplace.amazon.com')
+    expect(mime).toContain(Buffer.from('%PDF-sample').toString('base64'))
   })
 })

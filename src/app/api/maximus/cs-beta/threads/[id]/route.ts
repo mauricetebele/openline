@@ -29,6 +29,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   return NextResponse.json({
     thread: {
       ...thread,
+      outboundAttachments: serializeAttachments(thread.outboundAttachments),
       messages: thread.messages.map(m => ({ ...m, attachments: serializeAttachments(m.attachments) })),
     },
     orderContext,

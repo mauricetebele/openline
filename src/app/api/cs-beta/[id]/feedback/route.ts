@@ -5,10 +5,13 @@
  * reply to the buyer. Sample threads and rejections are never sent.
  */
 import { NextRequest, NextResponse } from 'next/server'
+import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
 import { sendApprovedCsBetaReply } from '@/lib/cs-beta/send'
+import { serializeAttachments } from '@/lib/cs-beta/serialize'
+import { validateOutboundAttachments } from '@/lib/cs-beta/attachments'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,6 +47,19 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json({ error: 'There is no proposed response to approve' }, { status: 400 })
   }
 
+  const queued = serializeAttachments(thread.outboundAttachments)
+  if (decision !== 'REJECT' && queued.length) {
+    const check = validateOutboundAttachments(queued.map(a => ({
+      filename: a.filename,
+      contentType: a.contentType,
+      size: a.size,
+    })))
+    if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 })
+    if (queued.some(a => !a.url)) {
+      return NextResponse.json({ error: 'One or more attachments failed to upload. Remove them and try again.' }, { status: 400 })
+    }
+  }
+
   const approvedResponse = decision === 'APPROVE_AS_IS'
     ? thread.proposedResponse
     : decision === 'EDIT_AND_APPROVE'
@@ -70,6 +86,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       data: {
         status: nextStatus,
         approvedResponse,
+        ...(decision === 'REJECT' ? { outboundAttachments: Prisma.DbNull } : {}),
       },
     }),
   ])
