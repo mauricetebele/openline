@@ -111,6 +111,17 @@ export async function POST(req: NextRequest) {
     },
   })
 
+  // Notify CS agents who opted in (best-effort — never block or fail ingest on it).
+  // Skipped for sample threads (UI-test data).
+  if (!thread.isSample) {
+    notifyCsAgents({
+      customerName: thread.buyerName || buyerAlias,
+      amazonOrderId,
+      bodyText: b.bodyText,
+      threadId: thread.id,
+    }).catch(err => console.error('[cs-beta ingest] notify failed:', err))
+  }
+
   return NextResponse.json({
     ok: true,
     duplicate: false,
@@ -119,4 +130,37 @@ export async function POST(req: NextRequest) {
     amazonOrderId,
     threadKey,
   })
+}
+
+async function notifyCsAgents(opts: { customerName: string; amazonOrderId: string | null; bodyText: string; threadId: string }) {
+  const recipients = await prisma.user.findMany({
+    where: {
+      csBetaEmailNotify: true,
+      OR: [{ role: 'MARKETPLACE_CS' }, { secondaryRoles: { has: 'MARKETPLACE_CS' } }],
+    },
+    select: { email: true },
+  })
+  const to = recipients.map(r => r.email).filter(Boolean)
+  if (to.length === 0) return
+
+  const { resend } = await import('@/lib/resend')
+  const subject = `Prime Mobility CS Message Received, ${opts.customerName}${opts.amazonOrderId ? `, Order ${opts.amazonOrderId}` : ''}`
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://openlinemobility.vercel.app'
+  const snippet = opts.bodyText.length > 400 ? `${opts.bodyText.slice(0, 400)}…` : opts.bodyText
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a;line-height:1.5">
+    <p style="font-size:15px;font-weight:600;margin:0 0 8px">New Customer Service message received</p>
+    <table style="font-size:13px;border-collapse:collapse">
+      <tr><td style="color:#888;padding:2px 10px 2px 0">Customer</td><td><strong>${esc(opts.customerName)}</strong></td></tr>
+      ${opts.amazonOrderId ? `<tr><td style="color:#888;padding:2px 10px 2px 0">Order</td><td><strong>${esc(opts.amazonOrderId)}</strong></td></tr>` : ''}
+    </table>
+    <div style="margin:12px 0;padding:10px 12px;background:#f5f5f5;border-radius:6px;font-size:13px;white-space:pre-wrap">${esc(snippet)}</div>
+    <a href="${appUrl}/cs-beta" style="display:inline-block;background:#146eb4;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:8px 16px;border-radius:6px">Open CS Beta</a>
+  </div>`
+
+  // Resend: one send per recipient keeps addresses private.
+  await Promise.all(to.map(addr =>
+    resend.emails.send({ from: 'Open Line Mobility <maurice@openline.us>', to: addr, subject, html })
+      .catch(err => console.error('[cs-beta ingest] email to %s failed:', addr, err)),
+  ))
 }

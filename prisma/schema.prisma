@@ -53,6 +53,8 @@ model User {
   canAccessOli          Boolean            @default(false)
   canAccessMail         Boolean            @default(false)
   canViewPurchaseOrders Boolean            @default(false)
+  // Marketplace CS agents: email me when a new CS Beta buyer message is ingested.
+  csBetaEmailNotify     Boolean            @default(false)
   vendorId              String?
   vendor                Vendor?            @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   fbaReturnReceipts     FbaReturnReceipt[]

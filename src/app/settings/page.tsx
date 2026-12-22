@@ -2017,6 +2017,7 @@ interface ManagedUser {
   canAccessOli: boolean
   canAccessMail: boolean
   canViewPurchaseOrders: boolean
+  csBetaEmailNotify?: boolean
   vendorId: string | null
   _count?: { clientLocationAccess: number; visibleUsers: number }
 }
@@ -2155,6 +2156,25 @@ function UsersSection() {
       })
       if (!res.ok) throw new Error((await res.json()).error)
       toast.success(`${u.name} is now ${newRole}`)
+      fetchUsers()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setTogglingId(null)
+    }
+  }
+
+  async function toggleCsBetaNotify(u: ManagedUser) {
+    const next = !u.csBetaEmailNotify
+    setTogglingId(u.id)
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: u.id, csBetaEmailNotify: next }),
+      })
+      if (!res.ok) throw new Error((await res.json()).error)
+      toast.success(`CS email notifications ${next ? 'on' : 'off'} for ${u.name}`)
       fetchUsers()
     } catch (err) {
       toast.error((err as Error).message)
@@ -2713,6 +2733,18 @@ function UsersSection() {
                   )
                 })}
               </span>
+              {/* CS Beta email notifications — only for Marketplace CS agents
+                  (primary or secondary role). */}
+              {(u.role === 'MARKETPLACE_CS' || (u.secondaryRoles ?? []).includes('MARKETPLACE_CS')) && (
+                <button
+                  onClick={() => toggleCsBetaNotify(u)}
+                  disabled={togglingId === u.id}
+                  title={u.csBetaEmailNotify ? 'Email notifications ON for new CS Beta messages — click to turn off' : 'Email me when a new CS Beta message is received'}
+                  className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium transition-colors border whitespace-nowrap',
+                    u.csBetaEmailNotify ? 'bg-sky-100 text-sky-700 border-sky-300' : 'bg-white text-gray-400 border-gray-200 hover:border-sky-300 hover:text-sky-600')}>
+                  {u.csBetaEmailNotify ? '✓ CS Emails' : '+ CS Emails'}
+                </button>
+              )}
               <button
                 onClick={() => handleResetPassword(u)}
                 className="text-gray-400 hover:text-amazon-blue transition-colors"

@@ -74,7 +74,7 @@ export async function GET() {
   const users = await prisma.user.findMany({
     select: {
       id: true, name: true, email: true, role: true, secondaryRoles: true, createdAt: true, companyName: true, canAccessOli: true,
-      canAccessMail: true, canViewPurchaseOrders: true, vendorId: true,
+      canAccessMail: true, canViewPurchaseOrders: true, csBetaEmailNotify: true, vendorId: true,
       _count: { select: { clientLocationAccess: true, visibleUsers: true } },
     },
     orderBy: { name: 'asc' },
@@ -144,7 +144,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await req.json()
-  const { userId, role, secondaryRoles, name, companyName, canAccessOli, canAccessMail, canViewPurchaseOrders, vendorId, newPassword } = body as {
+  const { userId, role, secondaryRoles, name, companyName, canAccessOli, canAccessMail, canViewPurchaseOrders, csBetaEmailNotify, vendorId, newPassword } = body as {
     userId?: string
     role?: string
     secondaryRoles?: string[]
@@ -153,6 +153,7 @@ export async function PATCH(req: NextRequest) {
     canAccessOli?: boolean
     canAccessMail?: boolean
     canViewPurchaseOrders?: boolean
+    csBetaEmailNotify?: boolean
     vendorId?: string | null
     newPassword?: string
   }
@@ -229,6 +230,7 @@ export async function PATCH(req: NextRequest) {
   if (typeof canAccessOli === 'boolean') data.canAccessOli = canAccessOli
   if (typeof canAccessMail === 'boolean') data.canAccessMail = canAccessMail
   if (typeof canViewPurchaseOrders === 'boolean') data.canViewPurchaseOrders = canViewPurchaseOrders
+  if (typeof csBetaEmailNotify === 'boolean') data.csBetaEmailNotify = csBetaEmailNotify
   if (vendorId !== undefined) data.vendorId = vendorId ?? null
 
   if (Object.keys(data).length === 0)
@@ -238,7 +240,7 @@ export async function PATCH(req: NextRequest) {
     const updated = await prisma.user.update({
       where: { id: userId },
       data,
-      select: { id: true, name: true, email: true, role: true, secondaryRoles: true, createdAt: true, companyName: true, canAccessOli: true, canAccessMail: true, canViewPurchaseOrders: true, vendorId: true },
+      select: { id: true, name: true, email: true, role: true, secondaryRoles: true, createdAt: true, companyName: true, canAccessOli: true, canAccessMail: true, canViewPurchaseOrders: true, csBetaEmailNotify: true, vendorId: true },
     })
     return NextResponse.json({ data: updated })
   } catch {
