@@ -30,27 +30,25 @@ describe('cs beta send gate', () => {
     replyToAddress: 'buyer@marketplace.amazon.com',
   }
 
-  afterEach(() => {
-    delete process.env.CS_BETA_SEND_ENABLED
+  it('allows an approved real thread without a separate send switch', () => {
+    expect(evaluateSendGate(approved)).toEqual({ ok: true })
   })
 
-  it('blocks sending unless CS_BETA_SEND_ENABLED is true', () => {
-    process.env.CS_BETA_SEND_ENABLED = 'false'
-    expect(evaluateSendGate(approved).ok).toBe(false)
-  })
-
-  it('blocks sample threads even when sending is enabled', () => {
-    process.env.CS_BETA_SEND_ENABLED = 'true'
+  it('blocks sample threads', () => {
     expect(evaluateSendGate({ ...approved, isSample: true }).ok).toBe(false)
   })
 
-  it('blocks unapproved threads', () => {
-    process.env.CS_BETA_SEND_ENABLED = 'true'
+  it('blocks rejected and unapproved threads', () => {
     expect(evaluateSendGate({ ...approved, status: 'NEEDS_REVIEW' }).ok).toBe(false)
+    expect(evaluateSendGate({ ...approved, status: 'REJECTED' }).ok).toBe(false)
   })
 
-  it('allows an approved non-sample thread only when sending is enabled', () => {
-    process.env.CS_BETA_SEND_ENABLED = 'true'
-    expect(evaluateSendGate(approved)).toEqual({ ok: true })
+  it('blocks a reply that was already sent', () => {
+    expect(evaluateSendGate({ ...approved, status: 'SENT' }).ok).toBe(false)
+    expect(evaluateSendGate({ ...approved, alreadySent: true }).ok).toBe(false)
+  })
+
+  it('allows a retry after a failed send', () => {
+    expect(evaluateSendGate({ ...approved, status: 'SEND_FAILED' })).toEqual({ ok: true })
   })
 })

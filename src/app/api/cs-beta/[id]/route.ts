@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma'
 import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
 import { loadCsBetaOrderContext } from '@/lib/cs-beta/order-context'
 import { serializeAttachments } from '@/lib/cs-beta/serialize'
-import { isCsBetaSendEnabled } from '@/lib/cs-beta/send-gate'
+import { getCsBetaMailboxStatus } from '@/lib/cs-beta/mailbox'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +25,10 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   })
   if (!thread) return NextResponse.json({ error: 'Thread not found' }, { status: 404 })
 
-  const orderContext = await loadCsBetaOrderContext(thread.amazonOrderId)
+  const [orderContext, mailbox] = await Promise.all([
+    loadCsBetaOrderContext(thread.amazonOrderId),
+    getCsBetaMailboxStatus(),
+  ])
 
   return NextResponse.json({
     thread: {
@@ -36,6 +39,6 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       })),
     },
     orderContext,
-    sendEnabled: isCsBetaSendEnabled(),
+    mailbox: { address: mailbox.mailbox, connected: mailbox.connected, reason: mailbox.reason },
   })
 }

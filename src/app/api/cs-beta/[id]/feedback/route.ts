@@ -1,12 +1,14 @@
 /**
  * POST /api/cs-beta/[id]/feedback
  * Body: { decision: APPROVE_AS_IS | EDIT_AND_APPROVE | REJECT, reason, editedResponse? }
- * Records reviewer + timestamp. Does not send email.
+ * Records reviewer + timestamp. Approving a real thread sends the approved
+ * reply to the buyer. Sample threads and rejections are never sent.
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
+import { sendApprovedCsBetaReply } from '@/lib/cs-beta/send'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,6 +32,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     include: { drafts: { orderBy: { createdAt: 'desc' }, take: 1 } },
   })
   if (!thread) return NextResponse.json({ error: 'Thread not found' }, { status: 404 })
+  if (thread.status === 'SENT') {
+    return NextResponse.json({ error: 'This reply was already sent and cannot be approved again.' }, { status: 409 })
+  }
 
   const { decision, reason, editedResponse } = parsed.data
   if (decision === 'EDIT_AND_APPROVE' && !editedResponse) {
@@ -69,5 +74,26 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     }),
   ])
 
-  return NextResponse.json({ ok: true, feedback, status: nextStatus, sendQueued: nextStatus === 'APPROVED' })
+  if (decision === 'REJECT' || thread.isSample) {
+    return NextResponse.json({
+      ok: true,
+      feedback,
+      status: nextStatus,
+      sent: false,
+      sampleSkipped: thread.isSample && decision !== 'REJECT',
+    })
+  }
+
+  const send = await sendApprovedCsBetaReply(thread.id, user.email)
+  if (!send.ok) {
+    return NextResponse.json({
+      ok: true,
+      feedback,
+      status: 'SEND_FAILED',
+      sent: false,
+      error: send.error,
+    })
+  }
+
+  return NextResponse.json({ ok: true, feedback, status: 'SENT', sent: true, gmailMessageId: send.gmailMessageId })
 }

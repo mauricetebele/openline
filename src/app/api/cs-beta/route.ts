@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
 import { serializeThreadListItem } from '@/lib/cs-beta/serialize'
-import { isCsBetaSendEnabled } from '@/lib/cs-beta/send-gate'
+import { getCsBetaMailboxStatus } from '@/lib/cs-beta/mailbox'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const status = req.nextUrl.searchParams.get('status')
   const where = status && status !== 'ALL' ? { status: status as 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED' } : {}
 
-  const [rows, grouped, feedback, drafts] = await Promise.all([
+  const [rows, grouped, feedback, drafts, mailbox] = await Promise.all([
     prisma.csBetaThread.findMany({
       where,
       orderBy: { lastMessageAt: 'desc' },
@@ -26,6 +26,7 @@ export async function GET(req: NextRequest) {
     prisma.csBetaThread.groupBy({ by: ['status'], _count: { _all: true } }),
     prisma.csBetaFeedback.findMany({ select: { decision: true } }),
     prisma.csBetaDraft.findMany({ select: { confidence: true } }),
+    getCsBetaMailboxStatus(),
   ])
 
   const counts: Record<string, number> = { ALL: 0, NEEDS_REVIEW: 0, APPROVED: 0, SENT: 0, REJECTED: 0, SEND_FAILED: 0 }
@@ -48,6 +49,6 @@ export async function GET(req: NextRequest) {
       approvalAsIsRate: reviewed ? Math.round((asIs / reviewed) * 100) : null,
       averageConfidence: avgConfidence,
     },
-    sendEnabled: isCsBetaSendEnabled(),
+    mailbox: { address: mailbox.mailbox, connected: mailbox.connected, reason: mailbox.reason },
   })
 }
