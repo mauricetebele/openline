@@ -3,7 +3,7 @@ import { AuthProvider, useAuth } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
 import { useRouter } from 'next/navigation'
 import { useEffect } from 'react'
-import { LogOut } from 'lucide-react'
+import { LogOut, Headset } from 'lucide-react'
 
 function ResolutionProviderHeader() {
   const { user, signOut } = useAuth()
@@ -27,6 +27,14 @@ function ResolutionProviderHeader() {
 
         <div className="w-px h-6 bg-white/10 shrink-0" />
         <span className="text-sm font-medium text-gray-300">Resolution Center</span>
+
+        {/* Cross-link to the Customer Service area for multi-role users who also
+            hold the Marketplace CS agent role. */}
+        {(user?.secondaryRoles ?? []).includes('MARKETPLACE_CS') && (
+          <a href="/customer-service" className="ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors">
+            <Headset size={13} /> Customer Service
+          </a>
+        )}
 
         <div className="flex-1" />
 

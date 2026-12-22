@@ -11,6 +11,7 @@ export interface AuthUser {
   email: string
   name: string
   role: string
+  secondaryRoles?: string[]
   dbId: string
   canAccessOli: boolean
   canAccessMail: boolean

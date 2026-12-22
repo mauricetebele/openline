@@ -29,3 +29,9 @@ export const roleCookieOpts = {
   maxAge: SESSION_DURATION_S,
   path: '/',
 }
+
+// Comma-joined primary + secondary roles for the `__roles` middleware cookie.
+// Middleware grants a path if ANY of these roles permits it.
+export function rolesCookieValue(role: string, secondaryRoles?: string[] | null): string {
+  return [role, ...(secondaryRoles ?? [])].filter(Boolean).join(',')
+}

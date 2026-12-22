@@ -7,7 +7,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
-import { signSessionToken, sessionCookieOpts, roleCookieOpts } from '@/lib/session'
+import { signSessionToken, sessionCookieOpts, roleCookieOpts, rolesCookieValue } from '@/lib/session'
 
 const API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY!
 
@@ -54,13 +54,14 @@ export async function POST(req: NextRequest) {
     const { prisma } = await import('@/lib/prisma')
     const dbUser = await prisma.user.findUnique({
       where: { firebaseUid: fbUser.localId },
-      select: { role: true },
+      select: { role: true, secondaryRoles: true },
     })
     const role = dbUser?.role ?? 'REVIEWER'
 
     const res = NextResponse.json({ ok: true, token: idToken, role })
     res.cookies.set('__session', sessionToken, sessionCookieOpts)
     res.cookies.set('__role', role, roleCookieOpts) // non-httpOnly, for middleware routing
+    res.cookies.set('__roles', rolesCookieValue(role, dbUser?.secondaryRoles), roleCookieOpts)
     return res
   } catch (err) {
     console.error('Session creation error:', err)
@@ -72,5 +73,6 @@ export async function DELETE() {
   const res = NextResponse.json({ ok: true })
   res.cookies.set('__session', '', { maxAge: 0, path: '/' })
   res.cookies.set('__role', '', { maxAge: 0, path: '/' })
+  res.cookies.set('__roles', '', { maxAge: 0, path: '/' })
   return res
 }

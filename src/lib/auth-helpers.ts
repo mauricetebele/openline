@@ -27,6 +27,15 @@ export function requireAdmin(user: AuthUser): NextResponse | null {
 }
 
 /**
+ * True if the user holds `role` as its primary OR a secondary role. Use this for
+ * feature-access gates so multi-role users (e.g. a Resolution Provider who is
+ * also a Marketplace CS agent) get the union of their roles' privileges.
+ */
+export function hasRole(user: { role: string; secondaryRoles?: string[] | null }, role: string): boolean {
+  return user.role === role || (user.secondaryRoles ?? []).includes(role)
+}
+
+/**
  * Looks up an Amazon account by ID and verifies it is active.
  * Returns the account on success, or a NextResponse error on failure.
  */

@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server'
 import { getAuthUser, type AuthUser } from '@/lib/get-auth-user'
-import { requireAdmin } from '@/lib/auth-helpers'
+import { hasRole } from '@/lib/auth-helpers'
 
+// CS Beta is open to Admins and Marketplace CS agents (primary or secondary role).
 export async function requireCsBetaAdmin(): Promise<AuthUser | NextResponse> {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const adminErr = requireAdmin(user)
-  if (adminErr) return adminErr
+  if (!hasRole(user, 'ADMIN') && !hasRole(user, 'MARKETPLACE_CS')) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
   return user
 }
 

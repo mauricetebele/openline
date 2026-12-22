@@ -7,18 +7,20 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { hasRole } from '@/lib/auth-helpers'
 import { prisma } from '@/lib/prisma'
 
 export const dynamic = 'force-dynamic'
 
-const CAN_ACCESS = (role: string) => role === 'ADMIN' || role === 'MARKETPLACE_CS'
+const CAN_ACCESS = (user: { role: string; secondaryRoles?: string[] | null }) =>
+  hasRole(user, 'ADMIN') || hasRole(user, 'MARKETPLACE_CS')
 
 interface Attachment { url: string; filename: string; contentType: string; size: number }
 
 export async function GET(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!CAN_ACCESS(user.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!CAN_ACCESS(user)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
   const isAdmin = user.role === 'ADMIN'
   const tab = req.nextUrl.searchParams.get('tab') === 'resolved' ? 'RESOLVED' : 'OPEN'
@@ -64,7 +66,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!CAN_ACCESS(user.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!CAN_ACCESS(user)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
   const b = await req.json().catch(() => ({})) as { orderId?: string; description?: string; attachments?: Attachment[] }
   const description = typeof b.description === 'string' ? b.description.trim() : ''

@@ -73,7 +73,7 @@ export async function GET() {
 
   const users = await prisma.user.findMany({
     select: {
-      id: true, name: true, email: true, role: true, createdAt: true, companyName: true, canAccessOli: true,
+      id: true, name: true, email: true, role: true, secondaryRoles: true, createdAt: true, companyName: true, canAccessOli: true,
       canAccessMail: true, canViewPurchaseOrders: true, vendorId: true,
       _count: { select: { clientLocationAccess: true, visibleUsers: true } },
     },
@@ -144,9 +144,10 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await req.json()
-  const { userId, role, name, companyName, canAccessOli, canAccessMail, canViewPurchaseOrders, vendorId, newPassword } = body as {
+  const { userId, role, secondaryRoles, name, companyName, canAccessOli, canAccessMail, canViewPurchaseOrders, vendorId, newPassword } = body as {
     userId?: string
     role?: string
+    secondaryRoles?: string[]
     name?: string
     companyName?: string | null
     canAccessOli?: boolean
@@ -214,8 +215,15 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
-  const data: Record<string, string | boolean | null> = {}
-  if (role && ['ADMIN', 'EMPLOYEE', 'REVIEWER', 'CLIENT', 'RESOLUTION_PROVIDER', 'VENDOR', 'MARKETPLACE_CS'].includes(role)) data.role = role
+  const VALID_ROLES = ['ADMIN', 'EMPLOYEE', 'REVIEWER', 'CLIENT', 'RESOLUTION_PROVIDER', 'VENDOR', 'MARKETPLACE_CS']
+  const data: Record<string, unknown> = {}
+  if (role && VALID_ROLES.includes(role)) data.role = role
+  if (Array.isArray(secondaryRoles)) {
+    // Dedupe, keep only valid roles, and never list the primary role as secondary.
+    const primary = (role && VALID_ROLES.includes(role)) ? role : undefined
+    data.secondaryRoles = Array.from(new Set(secondaryRoles))
+      .filter(r => VALID_ROLES.includes(r) && r !== primary)
+  }
   if (name) data.name = name
   if (companyName !== undefined) data.companyName = companyName ?? null
   if (typeof canAccessOli === 'boolean') data.canAccessOli = canAccessOli
@@ -230,7 +238,7 @@ export async function PATCH(req: NextRequest) {
     const updated = await prisma.user.update({
       where: { id: userId },
       data,
-      select: { id: true, name: true, email: true, role: true, createdAt: true, companyName: true, canAccessOli: true, canAccessMail: true, canViewPurchaseOrders: true, vendorId: true },
+      select: { id: true, name: true, email: true, role: true, secondaryRoles: true, createdAt: true, companyName: true, canAccessOli: true, canAccessMail: true, canViewPurchaseOrders: true, vendorId: true },
     })
     return NextResponse.json({ data: updated })
   } catch {

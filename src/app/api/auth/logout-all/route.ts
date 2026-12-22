@@ -8,7 +8,7 @@
 import { NextResponse } from 'next/server'
 import { getAuthUser, invalidateSessionCutoffCache } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
-import { signSessionToken, sessionCookieOpts, roleCookieOpts } from '@/lib/session'
+import { signSessionToken, sessionCookieOpts, roleCookieOpts, rolesCookieValue } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,5 +31,6 @@ export async function POST() {
   const res = NextResponse.json({ ok: true, at: cutoff.toISOString() })
   res.cookies.set('__session', signSessionToken({ uid: user.uid, email: user.email, name: user.name }), sessionCookieOpts)
   res.cookies.set('__role', user.role, roleCookieOpts)
+  res.cookies.set('__roles', rolesCookieValue(user.role, user.secondaryRoles), roleCookieOpts)
   return res
 }

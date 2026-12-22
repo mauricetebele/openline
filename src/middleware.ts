@@ -27,6 +27,11 @@ export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
   const session = req.cookies.get('__session')?.value
   const role = req.cookies.get('__role')?.value
+  // All roles held (primary + secondary). Access is the UNION of what each role
+  // permits. Falls back to the single `__role` for sessions minted before
+  // multi-role existed.
+  const roles = (req.cookies.get('__roles')?.value || role || '')
+    .split(',').map(s => s.trim()).filter(Boolean)
 
   // Allow public paths and static files through
   if (
@@ -59,57 +64,43 @@ export function middleware(req: NextRequest) {
     return NextResponse.redirect(loginUrl)
   }
 
-  // CLIENT role routing
-  if (role === 'CLIENT') {
-    // Allow client API and client pages
-    if (pathname.startsWith('/client') || pathname.startsWith('/api/client/') || pathname.startsWith('/api/auth/')) {
-      return NextResponse.next()
-    }
-    // Redirect CLIENT hitting /login or any internal page to client portal
-    return NextResponse.redirect(new URL('/client/inventory', req.url))
+  // Restricted (scoped) roles: each confines the user to its own area. A user
+  // may hold several — access is the UNION of what any of them permits, so a
+  // Resolution Provider who is ALSO a Marketplace CS agent reaches both areas.
+  // (ADMIN / EMPLOYEE are "full internal" and handled further below.)
+  const RESTRICTED: Record<string, { home: string; allow: (p: string) => boolean }> = {
+    CLIENT: {
+      home: '/client/inventory',
+      allow: p => p.startsWith('/client') || p.startsWith('/api/client/') || p.startsWith('/api/auth/'),
+    },
+    VENDOR: {
+      home: '/vendor/inventory',
+      allow: p => p.startsWith('/vendor') || p.startsWith('/api/vendor/') || p.startsWith('/api/auth/') || p.startsWith('/api/oli/'),
+    },
+    RESOLUTION_PROVIDER: {
+      home: '/cases',
+      allow: p => p.startsWith('/cases') || p === '/api/cases' || p.startsWith('/api/cases/') || p.startsWith('/api/auth/'),
+    },
+    MARKETPLACE_CS: {
+      home: '/customer-service',
+      allow: p => p.startsWith('/customer-service') || p.startsWith('/api/cs-cases') || p === '/api/cases/upload'
+        || p.startsWith('/api/auth/') || p.startsWith('/cs-beta') || p.startsWith('/api/cs-beta'),
+    },
+    REVIEWER: {
+      home: '/removal-cases',
+      allow: p => p.startsWith('/removal-cases') || p.startsWith('/api/removal-cases') || p === '/api/cases/upload' || p.startsWith('/api/auth/'),
+    },
   }
 
-  // VENDOR role routing
-  if (role === 'VENDOR') {
-    if (pathname.startsWith('/vendor') || pathname.startsWith('/api/vendor/') || pathname.startsWith('/api/auth/')
-        || pathname.startsWith('/api/oli/')) {
+  const hasFullInternal = roles.includes('ADMIN') || roles.includes('EMPLOYEE')
+  const heldRestricted = roles.filter(r => RESTRICTED[r])
+  if (heldRestricted.length > 0 && !hasFullInternal) {
+    if (heldRestricted.some(r => RESTRICTED[r].allow(pathname))) {
       return NextResponse.next()
     }
-    return NextResponse.redirect(new URL('/vendor/inventory', req.url))
-  }
-
-  // RESOLUTION_PROVIDER role routing
-  if (role === 'RESOLUTION_PROVIDER') {
-    if (pathname.startsWith('/cases') || pathname === '/api/cases' || pathname.startsWith('/api/cases/') || pathname.startsWith('/api/auth/')) {
-      return NextResponse.next()
-    }
-    return NextResponse.redirect(new URL('/cases', req.url))
-  }
-
-  // MARKETPLACE_CS role — restricted to the Customer Service Case Manager only
-  if (role === 'MARKETPLACE_CS') {
-    if (
-      pathname.startsWith('/customer-service') ||
-      pathname.startsWith('/api/cs-cases') ||
-      pathname === '/api/cases/upload' ||
-      pathname.startsWith('/api/auth/')
-    ) {
-      return NextResponse.next()
-    }
-    return NextResponse.redirect(new URL('/customer-service', req.url))
-  }
-
-  // REVIEWER role — restricted to the Removal Cases feature only
-  if (role === 'REVIEWER') {
-    if (
-      pathname.startsWith('/removal-cases') ||
-      pathname.startsWith('/api/removal-cases') ||
-      pathname === '/api/cases/upload' ||
-      pathname.startsWith('/api/auth/')
-    ) {
-      return NextResponse.next()
-    }
-    return NextResponse.redirect(new URL('/removal-cases', req.url))
+    // Land on the primary role's home (or the first restricted role's).
+    const home = RESTRICTED[role ?? '']?.home ?? RESTRICTED[heldRestricted[0]].home
+    return NextResponse.redirect(new URL(home, req.url))
   }
 
   // EMPLOYEE — full internal access EXCEPT the Reports section.

@@ -5,11 +5,13 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { hasRole } from '@/lib/auth-helpers'
 import { prisma } from '@/lib/prisma'
 
 export const dynamic = 'force-dynamic'
 
-const CAN_ACCESS = (role: string) => role === 'ADMIN' || role === 'MARKETPLACE_CS'
+const CAN_ACCESS = (user: { role: string; secondaryRoles?: string[] | null }) =>
+  hasRole(user, 'ADMIN') || hasRole(user, 'MARKETPLACE_CS')
 
 async function loadLinkedOrder(orderId: string | null) {
   if (!orderId) return null
@@ -49,7 +51,7 @@ async function loadLinkedOrder(orderId: string | null) {
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!CAN_ACCESS(user.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!CAN_ACCESS(user)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const { id } = await params
 
   const c = await prisma.csCase.findUnique({

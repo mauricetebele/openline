@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { getAuthUser } from '@/lib/get-auth-user'
+import { hasRole } from '@/lib/auth-helpers'
 import { prisma } from '@/lib/prisma'
 import { sendCsCaseMessageNotification } from '@/lib/cs-case-emails'
 
@@ -15,7 +16,7 @@ interface Attachment { url: string; filename: string; contentType: string; size:
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (user.role !== 'ADMIN' && user.role !== 'MARKETPLACE_CS') {
+  if (!hasRole(user, 'ADMIN') && !hasRole(user, 'MARKETPLACE_CS')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
   const { id } = await params

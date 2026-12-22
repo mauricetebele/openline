@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { toast } from 'sonner'
+import { clsx } from 'clsx'
 import {
   CheckCircle, AlertTriangle, Clock, RefreshCw, FlaskConical,
   ExternalLink, Warehouse, Truck, Settings,
@@ -2010,6 +2011,7 @@ interface ManagedUser {
   name: string
   email: string
   role: string
+  secondaryRoles?: string[]
   createdAt: string
   companyName: string | null
   canAccessOli: boolean
@@ -2018,6 +2020,13 @@ interface ManagedUser {
   vendorId: string | null
   _count?: { clientLocationAccess: number; visibleUsers: number }
 }
+
+// Roles that make sense as ADDITIONAL (scoped-feature) roles on top of a primary.
+const SECONDARY_ROLE_OPTIONS: { value: string; label: string }[] = [
+  { value: 'MARKETPLACE_CS',      label: 'Marketplace CS Agent' },
+  { value: 'RESOLUTION_PROVIDER', label: 'Resolution Provider' },
+  { value: 'REVIEWER',            label: 'Removal Cases Reviewer' },
+]
 
 function UsersSection() {
   const [users, setUsers] = useState<ManagedUser[]>([])
@@ -2146,6 +2155,28 @@ function UsersSection() {
       })
       if (!res.ok) throw new Error((await res.json()).error)
       toast.success(`${u.name} is now ${newRole}`)
+      fetchUsers()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setTogglingId(null)
+    }
+  }
+
+  async function toggleSecondaryRole(u: ManagedUser, roleValue: string) {
+    const current = u.secondaryRoles ?? []
+    const next = current.includes(roleValue)
+      ? current.filter(r => r !== roleValue)
+      : [...current, roleValue]
+    setTogglingId(u.id)
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: u.id, secondaryRoles: next }),
+      })
+      if (!res.ok) throw new Error((await res.json()).error)
+      toast.success(`Updated additional roles for ${u.name}`)
       fetchUsers()
     } catch (err) {
       toast.error((err as Error).message)
@@ -2664,6 +2695,24 @@ function UsersSection() {
                 <option value="VENDOR">Vendor</option>
                 <option value="MARKETPLACE_CS">Marketplace Customer Service Agent</option>
               </select>
+              {/* Additional (secondary) roles — grant extra feature access on top
+                  of the primary role (access = union of all roles' privileges). */}
+              <span className="inline-flex items-center gap-1 pl-1 border-l border-gray-200 dark:border-gray-700" title="Additional roles — extra access on top of the primary role">
+                <span className="text-[9px] uppercase tracking-wide text-gray-400">+Roles</span>
+                {SECONDARY_ROLE_OPTIONS.filter(o => o.value !== u.role).map(o => {
+                  const on = (u.secondaryRoles ?? []).includes(o.value)
+                  return (
+                    <button key={o.value}
+                      onClick={() => toggleSecondaryRole(u, o.value)}
+                      disabled={togglingId === u.id}
+                      title={on ? `Remove ${o.label}` : `Add ${o.label}`}
+                      className={clsx('px-2 py-1 rounded-full text-[11px] font-medium transition-colors border',
+                        on ? 'bg-emerald-100 text-emerald-700 border-emerald-300' : 'bg-white text-gray-400 border-gray-200 hover:border-emerald-300 hover:text-emerald-600')}>
+                      {on ? '✓ ' : '+ '}{o.label}
+                    </button>
+                  )
+                })}
+              </span>
               <button
                 onClick={() => handleResetPassword(u)}
                 className="text-gray-400 hover:text-amazon-blue transition-colors"

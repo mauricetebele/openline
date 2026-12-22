@@ -3,7 +3,7 @@ import { AuthProvider, useAuth } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
 import { useRouter } from 'next/navigation'
 import { useEffect } from 'react'
-import { LogOut } from 'lucide-react'
+import { LogOut, Gavel, FlaskConical } from 'lucide-react'
 
 function CustomerServiceHeader() {
   const { user, signOut } = useAuth()
@@ -26,6 +26,18 @@ function CustomerServiceHeader() {
 
         <div className="w-px h-6 bg-white/10 shrink-0" />
         <span className="text-sm font-medium text-gray-300">Customer Service</span>
+
+        {/* Cross-link back to the Resolution Center for multi-role users who also
+            hold the Resolution Provider role. */}
+        {(user?.role === 'RESOLUTION_PROVIDER' || (user?.secondaryRoles ?? []).includes('RESOLUTION_PROVIDER')) && (
+          <a href="/cases" className="ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors">
+            <Gavel size={13} /> Resolution Center
+          </a>
+        )}
+        {/* CS Beta is available to all Marketplace CS agents. */}
+        <a href="/cs-beta" className="ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors">
+          <FlaskConical size={13} /> CS Beta
+        </a>
 
         <div className="flex-1" />
 
@@ -52,11 +64,14 @@ function CustomerServiceShellInner({ children }: { children: React.ReactNode }) 
   const { user, loading } = useAuth()
   const router = useRouter()
 
+  // CS area is open to users with MARKETPLACE_CS as a primary OR secondary role.
+  const isCsAgent = !!user && (user.role === 'MARKETPLACE_CS' || (user.secondaryRoles ?? []).includes('MARKETPLACE_CS'))
+
   useEffect(() => {
-    if (!loading && user && user.role !== 'MARKETPLACE_CS') {
+    if (!loading && user && !isCsAgent) {
       router.replace('/inventory')
     }
-  }, [user, loading, router])
+  }, [user, loading, router, isCsAgent])
 
   if (loading) {
     return (
@@ -66,7 +81,7 @@ function CustomerServiceShellInner({ children }: { children: React.ReactNode }) 
     )
   }
 
-  if (!user || user.role !== 'MARKETPLACE_CS') return null
+  if (!user || !isCsAgent) return null
 
   return (
     <div className="flex flex-col min-h-screen">

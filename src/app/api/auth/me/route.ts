@@ -5,7 +5,7 @@
  */
 import { NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
-import { signSessionToken, sessionCookieOpts, roleCookieOpts } from '@/lib/session'
+import { signSessionToken, sessionCookieOpts, roleCookieOpts, rolesCookieValue } from '@/lib/session'
 
 export async function GET() {
   const user = await getAuthUser()
@@ -15,6 +15,7 @@ export async function GET() {
     email: user.email,
     name: user.name,
     role: user.role,
+    secondaryRoles: user.secondaryRoles,
     dbId: user.dbId,
     canAccessOli: user.canAccessOli,
     canAccessMail: user.canAccessMail,
@@ -26,6 +27,7 @@ export async function GET() {
   try {
     res.cookies.set('__session', signSessionToken({ uid: user.uid, email: user.email, name: user.name }), sessionCookieOpts)
     res.cookies.set('__role', user.role, roleCookieOpts)
+    res.cookies.set('__roles', rolesCookieValue(user.role, user.secondaryRoles), roleCookieOpts)
   } catch { /* leave the existing cookie in place */ }
   return res
 }

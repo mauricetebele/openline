@@ -43,7 +43,9 @@ export interface AuthUser {
   uid: string
   email: string
   dbId: string       // our internal User.id
-  role: string       // ADMIN | EMPLOYEE | REVIEWER | CLIENT | RESOLUTION_PROVIDER | VENDOR
+  role: string       // ADMIN | EMPLOYEE | REVIEWER | CLIENT | RESOLUTION_PROVIDER | VENDOR | MARKETPLACE_CS
+  // Extra roles granted on top of `role` — access = union of all roles' privileges.
+  secondaryRoles: string[]
   name: string
   canAccessOli: boolean
   canAccessMail: boolean
@@ -78,6 +80,7 @@ async function resolveDbUser(decoded: { uid: string; email: string; name: string
     email: decoded.email,
     dbId: user.id,
     role: user.role,
+    secondaryRoles: user.secondaryRoles ?? [],
     name: user.name,
     canAccessOli: user.canAccessOli,
     canAccessMail: user.canAccessMail,
