@@ -9364,7 +9364,7 @@ export default function UnshippedOrders() {
                   {/* Customer + Ship To / Tracking */}
                   <td className="px-3 py-2 whitespace-nowrap align-top">
                     <div className="flex flex-col gap-0.5">
-                      <span className="flex items-center gap-1 max-w-[180px]">
+                      <span className="flex items-center gap-1 max-w-[150px]">
                         <span className="text-xs font-medium text-gray-800 dark:text-gray-200 truncate" title={order.shipToName ?? order.wholesaleCustomerName ?? ''}>
                           {order.shipToName ?? order.wholesaleCustomerName ?? '—'}
                         </span>
@@ -9385,8 +9385,9 @@ export default function UnshippedOrders() {
                                   href={trackingUrl(tn)}
                                   target="_blank"
                                   rel="noopener noreferrer"
+                                  title={tn}
                                   className={clsx(
-                                    'font-mono text-[10px] font-medium hover:underline',
+                                    'font-mono text-[10px] font-medium hover:underline block max-w-[130px] truncate',
                                     order.label ? 'text-purple-700' : 'text-emerald-700',
                                   )}
                                 >
@@ -9449,7 +9450,7 @@ export default function UnshippedOrders() {
                                   <span className="text-[13px] font-semibold text-gray-900 dark:text-gray-100 leading-tight">{sku}</span>
                                   {i.mappedGradeName && <GradeBadge grade={i.mappedGradeName} size="xs" />}
                                 </span>
-                                {i.title && <span className="block text-[10px] text-gray-400 truncate max-w-[200px] mt-0.5" title={i.title}>{i.title}</span>}
+                                {i.title && <span className="block text-[10px] text-gray-400 truncate max-w-[150px] mt-0.5" title={i.title}>{i.title}</span>}
                               </>
                             ) : (
                               // No SKU (accessorial / manual item): show the name prominently,
@@ -9514,7 +9515,7 @@ export default function UnshippedOrders() {
                         && order.autoProcessStatus !== 'SKIPPED'
                       if (!showShippedPrintCol && (clientRating || (autoCandidate && !order.presetRateAmount && !order.presetRateError))) {
                         return (
-                          <div className="ml-auto flex w-[140px] h-[56px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm">
+                          <div className="ml-auto flex w-[128px] h-[56px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm">
                             {autoCandidate ? (
                               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300 animate-pulse" title="Auto Process is shopping rates for this order">
                                 <Zap size={10} className="fill-amber-400 text-amber-600" /> Shopping…
@@ -9529,7 +9530,7 @@ export default function UnshippedOrders() {
                       }
                       if (!showShippedPrintCol && order.presetRateError) {
                         return (
-                          <div title={order.presetRateError} className="ml-auto flex w-[140px] h-[56px] flex-col items-end justify-center gap-0.5 overflow-hidden cursor-help rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1 shadow-sm">
+                          <div title={order.presetRateError} className="ml-auto flex w-[128px] h-[56px] flex-col items-end justify-center gap-0.5 overflow-hidden cursor-help rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1 shadow-sm">
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-red-600"><AlertCircle size={10} className="shrink-0" /> Rate error</span>
                             <span className="text-[9px] text-red-400 leading-tight text-right line-clamp-2 break-words whitespace-normal">{order.presetRateError}</span>
                           </div>
@@ -9548,13 +9549,13 @@ export default function UnshippedOrders() {
                       const autoStatus = (order.autoProcessStatus === 'AUTO_PROCESSED' || order.autoProcessStatus === 'SKIPPED') ? order.autoProcessStatus : null
 
                       if (!hasRate && !autoStatus) return (
-                        <div className="ml-auto flex w-[140px] h-[56px] items-center justify-center rounded-xl border border-slate-200/70 dark:border-gray-700/60 bg-slate-50/40 dark:bg-gray-800/20 px-2.5 py-1">
+                        <div className="ml-auto flex w-[128px] h-[56px] items-center justify-center rounded-xl border border-slate-200/70 dark:border-gray-700/60 bg-slate-50/40 dark:bg-gray-800/20 px-2.5 py-1">
                           <span className="text-gray-300 dark:text-gray-600 text-[11px]">—</span>
                         </div>
                       )
 
                       return (
-                        <div className="ml-auto flex w-[140px] h-[56px] flex-col items-end justify-center gap-0.5 overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm"
+                        <div className="ml-auto flex w-[128px] h-[56px] flex-col items-end justify-center gap-0.5 overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm"
                           title={showShippedPrintCol ? 'Actual shipping paid' : undefined}>
                           {hasRate && (
                             <div className="flex items-center gap-1.5 max-w-full">
