@@ -1,5 +1,5 @@
 'use client'
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import {
   Search, RefreshCcw, Package, X, AlertCircle, ChevronLeft, ChevronRight,
   Download, Link2, CheckCircle2, Truck, Settings, FlaskConical, ClipboardCheck,
@@ -3765,35 +3765,27 @@ const FROM_ZIP_KEY  = 'ss_from_zip'
 const WH_KEY        = 'ss_warehouse_id'
 // Test mode removed — labels are always real
 
-const CARRIER_LOGOS: Record<string, string> = {
-  usps: '/logos/usps.svg',
-  stamps_com: '/logos/usps.svg',
-  ups: '/logos/ups.svg',
-  ups_walleted: '/logos/ups.svg',
-  fedex: '/logos/fedex.svg',
-  fedex_direct: '/logos/fedex.svg',
-  ups_direct: '/logos/ups.svg',
-  dhl_express: '/logos/dhl.svg',
-  dhl_express_worldwide: '/logos/dhl.svg',
-}
-
-function carrierLogo(carrierCode: string | null | undefined, serviceName?: string | null): string | null {
-  const candidates = [carrierCode, serviceName].filter(Boolean).map(s => s!.toLowerCase())
-  for (const key of candidates) {
-    if (CARRIER_LOGOS[key]) return CARRIER_LOGOS[key]
-    if (key.includes('usps') || key.includes('stamps')) return '/logos/usps.svg'
-    if (key.includes('ups')) return '/logos/ups.svg'
-    if (key.includes('fedex')) return '/logos/fedex.svg'
-    if (key.includes('dhl')) return '/logos/dhl.svg'
-  }
-  return null
-}
+// Smooth, rounded brand chips (overhaul of the old hard rectangular logo images).
+const CARRIER_BRANDS: { test: RegExp; label: ReactNode; cls: string }[] = [
+  { test: /fedex/i,         label: <><span className="text-white">Fed</span><span className="text-orange-400">Ex</span></>, cls: 'bg-[#4D148C]' },
+  { test: /usps|stamps/i,   label: 'USPS', cls: 'bg-[#004B87] text-white' },
+  { test: /\bups\b|ups_/i,  label: 'UPS',  cls: 'bg-[#4B2E12] text-amber-300' },
+  { test: /dhl/i,           label: 'DHL',  cls: 'bg-[#FFCC00] text-[#D40511]' },
+  { test: /amazon/i,        label: 'Amazon', cls: 'bg-[#232F3E] text-white' },
+]
 
 function CarrierLogo({ carrierCode, serviceName, size = 16 }: { carrierCode: string | null | undefined; serviceName?: string | null; size?: number }) {
-  const src = carrierLogo(carrierCode, serviceName)
-  if (!src) return null
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt="" width={size * 2.5} height={size} className="shrink-0 object-contain" />
+  const hay = `${carrierCode ?? ''} ${serviceName ?? ''}`.trim()
+  if (!hay) return null
+  const textSz = size <= 12 ? 'text-[8px]' : size <= 16 ? 'text-[9px]' : 'text-[10px]'
+  const brand = CARRIER_BRANDS.find(b => b.test.test(hay))
+  if (brand) {
+    return <span className={clsx('inline-flex items-center rounded-full px-1.5 py-0.5 font-extrabold tracking-tight leading-none shrink-0 shadow-sm', brand.cls, textSz)}>{brand.label}</span>
+  }
+  // Unknown carrier → neutral rounded chip with a short label (never a raw image).
+  const label = (carrierCode ?? '').trim()
+  if (!label) return null
+  return <span className={clsx('inline-flex items-center rounded-full px-1.5 py-0.5 font-bold tracking-tight leading-none shrink-0 bg-slate-200 text-slate-600 dark:bg-gray-700 dark:text-gray-200', textSz)}>{label.length > 12 ? `${label.slice(0, 12)}…` : label}</span>
 }
 
 function LabelPanel({ order, ssAccount, onClose, onLabelSaved }: LabelPanelProps) {
