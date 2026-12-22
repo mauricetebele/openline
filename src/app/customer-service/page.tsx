@@ -6,9 +6,13 @@ import CustomerServiceShell from '@/components/CustomerServiceShell'
 import CustomerServiceCases from '@/components/CustomerServiceCases'
 
 export default function CustomerServicePage() {
-  const role = cookies().get('__role')?.value
+  // Choose the shell by ALL roles (primary + secondary), not just the primary —
+  // a multi-role user (e.g. Resolution Provider who is also a CS agent) must get
+  // the CustomerServiceShell, otherwise AppShell bounces them back to their
+  // primary role's home.
+  const roles = (cookies().get('__roles')?.value || cookies().get('__role')?.value || '').split(',')
 
-  if (role === 'MARKETPLACE_CS') {
+  if (roles.includes('MARKETPLACE_CS')) {
     return (
       <CustomerServiceShell>
         <CustomerServiceCases />
