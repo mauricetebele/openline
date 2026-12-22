@@ -354,7 +354,7 @@ export async function computeSalesStats(
   const report = (progress: SalesStatsProgress) => { onProgress?.(progress) }
   report({ phase: 'lookups', processed: 0, total: null, label: 'Loading cost lookups…' })
 
-  const [cogsRows, costCodeRows, allProducts, mskuRows] = await Promise.all([
+  const [cogsRows, costCodeRows, allProducts, mskuRows, gradeRows] = await Promise.all([
     prisma.$queryRaw<
       { productId: string; gradeId: string | null; unitCost: number }[]
     >(Prisma.sql`
@@ -377,6 +377,7 @@ export async function computeSalesStats(
     prisma.productGradeMarketplaceSku.findMany({
       select: { sellerSku: true, productId: true, gradeId: true },
     }),
+    prisma.grade.findMany({ select: { id: true, grade: true } }),
   ])
 
   const cogsMap = new Map<string, number>()
@@ -400,6 +401,16 @@ export async function computeSalesStats(
   const skuMap = new Map<string, { productId: string; gradeId: string | null }>()
   for (const p of allProducts) skuMap.set(p.sku, { productId: p.id, gradeId: null })
   for (const m of mskuRows) skuMap.set(m.sellerSku, { productId: m.productId, gradeId: m.gradeId })
+
+  // Sales stats group by INTERNAL product SKU + grade (not the marketplace seller
+  // SKU). Resolve a product/grade to its display key "INTERNAL-SKU [Grade]".
+  const productSkuById = new Map(allProducts.map(p => [p.id, p.sku]))
+  const gradeLabelById = new Map(gradeRows.map(g => [g.id, g.grade]))
+  function internalSkuGradeKey(productId: string | null | undefined, gradeId: string | null | undefined, fallbackSku: string): string {
+    const base = (productId && productSkuById.get(productId)) || fallbackSku
+    const gradeLabel = gradeId ? gradeLabelById.get(gradeId) : null
+    return gradeLabel ? `${base} [${gradeLabel}]` : base
+  }
 
   function resolveSerialCost(sa: { orderItemId: string; inventorySerial: SerialCost }) {
     const serial = sa.inventorySerial
@@ -528,6 +539,9 @@ export async function computeSalesStats(
         const totalShipping = Number(order.label?.shipmentCost ?? order.manualShipCost ?? 0)
 
         const serialCostsByItem = new Map<string, { cogs: number; cc: number; count: number }>()
+        // Representative product/grade per item (the first serial sold) — the
+        // source of truth for the internal-SKU+grade grouping key.
+        const serialPgByItem = new Map<string, { productId: string; gradeId: string | null }>()
         for (const sa of order.serialAssignments) {
           const sc = resolveSerialCost(sa)
           const existing = serialCostsByItem.get(sc.orderItemId) ?? { cogs: 0, cc: 0, count: 0 }
@@ -535,12 +549,18 @@ export async function computeSalesStats(
           existing.cc += sc.costCodeAmount
           existing.count += 1
           serialCostsByItem.set(sc.orderItemId, existing)
+          if (!serialPgByItem.has(sc.orderItemId)) {
+            serialPgByItem.set(sc.orderItemId, { productId: sa.inventorySerial.productId, gradeId: sa.inventorySerial.gradeId })
+          }
         }
 
         const totalSale = order.items.reduce((sum, item) => sum + Number(item.itemPrice ?? 0), 0)
 
         for (const item of order.items) {
-          const sku = item.sellerSku || item.asin || 'UNKNOWN'
+          // Group by internal SKU + grade: prefer the serial actually sold, else
+          // the marketplace-SKU → product/grade mapping, else the raw seller SKU.
+          const pg = serialPgByItem.get(item.id) ?? (item.sellerSku ? skuMap.get(item.sellerSku) : null)
+          const sku = internalSkuGradeKey(pg?.productId, pg?.gradeId, item.sellerSku || item.asin || 'UNKNOWN')
           const title = item.title || ''
           const bucket = getOrCreateBucket(sku, title, order.orderSource)
 
@@ -612,6 +632,7 @@ export async function computeSalesStats(
         const totalShipping = Number(order.shippingCost ?? 0)
 
         const serialCostsByItem = new Map<string, { cogs: number; cc: number; count: number }>()
+        const serialPgByItem = new Map<string, { productId: string; gradeId: string | null }>()
         for (const sa of order.serialAssignments) {
           const serial = sa.inventorySerial
           const polCost = serial.receiptLine?.purchaseOrderLine
@@ -629,10 +650,16 @@ export async function computeSalesStats(
           }
           existing.count += 1
           serialCostsByItem.set(itemId, existing)
+          if (!serialPgByItem.has(itemId)) {
+            serialPgByItem.set(itemId, { productId: serial.productId, gradeId: serial.gradeId })
+          }
         }
 
         for (const item of order.items) {
-          const sku = item.sku || 'UNKNOWN'
+          // Group by internal SKU + grade: prefer the serial actually sold, else
+          // the line's own product id (wholesale lines carry productId directly).
+          const pg = serialPgByItem.get(item.id) ?? (item.productId ? { productId: item.productId, gradeId: null } : null)
+          const sku = internalSkuGradeKey(pg?.productId, pg?.gradeId, item.sku || 'UNKNOWN')
           const title = item.title || ''
           const bucket = getOrCreateBucket(sku, title, 'wholesale')
 
