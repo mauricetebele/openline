@@ -10,6 +10,7 @@ export type SkipCategory =
   | 'no_default_preset'
   | 'preset_not_enabled'
   | 'manual_preset'
+  | 'price_mistake'
   | 'rate_shop_failed'
   | 'method_not_allowed'
   | 'over_max_rate'
@@ -20,6 +21,7 @@ export const SKIP_CATEGORY_LABELS: Record<SkipCategory, string> = {
   no_default_preset:  'No default package preset',
   preset_not_enabled: 'Package preset not enabled for auto process',
   manual_preset:      'Package preset applied by hand',
+  price_mistake:      'Possible price mistake',
   rate_shop_failed:   'Rate shop failed',
   method_not_allowed: 'Shipping method not allowed',
   over_max_rate:      'Over max rate',

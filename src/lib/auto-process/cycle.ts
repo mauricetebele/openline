@@ -12,9 +12,13 @@
  *      Process (same logic as POST /api/orders/rate-shop-applied-presets).
  *      Orders whose preset was applied by hand (not by step 1) are never
  *      auto-labeled — they are flagged SKIPPED for manual processing.
+ *      Orders whose sold item's finished goods avg unit cost is higher than
+ *      the sale price (possible price mistake — see ./price-check) are
+ *      flagged SKIPPED before rate shopping.
  *   5. Start ONE label batch (same flow as the Label Batch button) for eligible
  *      orders whose saved winning rate is an allowed shipping method for the
- *      preset AND ≤ the preset's max rate. Immediately before creating it, the
+ *      preset AND ≤ the preset's max rate, re-checking the price-mistake rule
+ *      so no label is bought for one. Immediately before creating it, the
  *      master switch + midnight ET cutoff are re-checked; if off, abort.
  *
  * Eligibility (re-checked at every step and inside the batch transaction):
@@ -45,6 +49,7 @@ import {
   releaseAutoProcessLock, touchAutoProcessLock,
 } from './settings'
 import { AutoProcessActivityReporter } from './activity-server'
+import { loadPriceCheckContext, priceCheckNote, priceCheckOrder, type PriceCheckContext } from './price-check'
 
 export { SKIP_CATEGORY_LABELS } from './run-types'
 export type { SkipCategory, AutoProcessRunSummary } from './run-types'
@@ -136,6 +141,22 @@ function withManualNote(o: CandidateOrder, skip: Skip): Skip {
 }
 
 const fmtServices = (list: string[]) => (list.length ? list.join(', ') : 'none configured')
+
+/**
+ * Load price-check data (SKU mapping + finished goods avg unit cost) for the
+ * given single-unit orders. A failed lookup never stops the cycle and never
+ * skips an order for price — null means "price check unavailable".
+ */
+async function loadPriceCheckSafe(orders: CandidateOrder[], stage: string): Promise<{ ctx: PriceCheckContext | null; error: string | null }> {
+  const single = orders.filter(o => totalQty(o) === 1)
+  if (single.length === 0) return { ctx: null, error: null }
+  try {
+    return { ctx: await loadPriceCheckContext(single), error: null }
+  } catch (e) {
+    console.error(`[AutoProcess] ${stage} price check lookup failed — not skipping any order for price:`, e)
+    return { ctx: null, error: e instanceof Error ? e.message : String(e) }
+  }
+}
 
 /**
  * Per-order decision trail for this cycle ("how it decided"). Recording only —
@@ -364,6 +385,7 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     activity.phase('rate_shopping', 'Checking package presets on the queue…')
     const configs = await loadPresetConfigs()
     const step4 = await loadCandidates()
+    const price4 = await loadPriceCheckSafe(step4, 'Step 4')
     const skips = new Map<string, Skip>()
     const toRateShop: CandidateOrder[] = []
 
@@ -398,6 +420,18 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
       if (!cfg?.included) {
         setSkip(o, { category: 'preset_not_enabled', reason: `Package preset not enabled for auto process ("${preset.name}")` }, 'Step 4')
         continue
+      }
+      // Possible price mistake: finished goods avg unit cost > sale price.
+      // Checked before rate shopping so these orders aren't rate shopped.
+      if (price4.ctx) {
+        const pc = priceCheckOrder(o, price4.ctx)
+        if (pc.kind === 'skip') {
+          setSkip(o, { category: 'price_mistake', reason: pc.reason }, 'Step 4')
+          continue
+        }
+        log.note(o, priceCheckNote('Step 4', pc))
+      } else if (price4.error) {
+        log.note(o, `Step 4: price check not applied — cost lookup failed (${price4.error})`)
       }
       log.note(o,
         `Step 4: preset "${preset.name}" is enabled for Auto Process ` +
@@ -460,6 +494,8 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
     const step5 = await loadCandidates()
     finalIds = new Set(step5.map(o => o.id))
     const qualifying: string[] = []
+    // Fresh price-check data for the orders that can still qualify.
+    const price5 = await loadPriceCheckSafe(step5.filter(o => shoppedWith.has(o.id)), 'Step 5')
 
     for (const o of step5) {
       const shoppedPresetId = shoppedWith.get(o.id)
@@ -513,6 +549,15 @@ export async function runAutoProcessCycle(opts: { origin?: string | null } = {})
       if (amount > max + 1e-9) {
         skip({ category: 'over_max_rate', reason: `Lowest rate (${money(amount)}) was over the max threshold (${money(max)})` })
         continue
+      }
+      // Re-check the price-mistake rule right before qualifying (no label is
+      // bought for a possible price mistake).
+      if (price5.ctx) {
+        const pc = priceCheckOrder(o, price5.ctx)
+        if (pc.kind === 'skip') { skip({ category: 'price_mistake', reason: pc.reason }); continue }
+        log.note(o, priceCheckNote('Step 5', pc))
+      } else if (price5.error) {
+        log.note(o, `Step 5: price check not applied — cost lookup failed (${price5.error})`)
       }
       log.note(o,
         `Step 5: winning rate ${money(amount)} ${service} — method is allowed for "${preset.name}" ` +
