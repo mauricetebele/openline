@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import {
   AlertCircle, CheckCircle2, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Shield, Sparkles, X, XCircle,
+  RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink,
 } from 'lucide-react'
+import OrderDetailView from './OrderDetailView'
 
 type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED'
 type Decision = 'APPROVE_AS_IS' | 'EDIT_AND_APPROVE' | 'REJECT'
@@ -35,7 +36,7 @@ interface OrderContext {
   reason: string | null
   message: string | null
   order: null | {
-    amazonOrderId: string; olmNumber: number | null; purchaseDate: string
+    id: string; amazonOrderId: string; olmNumber: number | null; purchaseDate: string
     orderStatus: string; workflowStatus: string; fulfillmentChannel: string | null
     orderTotal: number | null; currency: string | null; shipToName: string | null
     shipToCity: string | null; shipToState: string | null
@@ -260,6 +261,8 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
   const [uploading, setUploading] = useState(false)
   const [uploadPct, setUploadPct] = useState(0)
   const [uploadError, setUploadError] = useState<string | null>(null)
+  // Internal order opened in an overlay modal (blue Order ID in the sidebar).
+  const [orderModalId, setOrderModalId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(() => {
@@ -331,7 +334,19 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
     <div className="h-full flex flex-col">
       <div className="px-4 py-2.5 border-b border-gray-100 dark:border-gray-800 flex items-center gap-2">
         {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">SAMPLE</span>}
-        <span className="text-sm font-bold font-mono text-gray-900 dark:text-white">{t.amazonOrderId ?? 'No order number'}</span>
+        {t.amazonOrderId ? (
+          <a
+            href={`https://sellercentral.amazon.com/orders-v3/order/${t.amazonOrderId}`}
+            target="_blank" rel="noopener noreferrer"
+            title="Open this order on Amazon Seller Central"
+            className="group inline-flex items-center gap-1 text-sm font-bold font-mono text-gray-900 dark:text-white hover:text-amazon-orange"
+          >
+            {t.amazonOrderId}
+            <ExternalLink size={12} className="opacity-0 group-hover:opacity-100 text-gray-400" />
+          </a>
+        ) : (
+          <span className="text-sm font-bold font-mono text-gray-900 dark:text-white">No order number</span>
+        )}
         <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
         <span className="text-xs text-gray-500 truncate">{t.buyerName || t.buyerAlias}</span>
       </div>
@@ -344,9 +359,12 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
             </div>
           )}
 
-          <section>
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 flex items-center gap-1"><MessageSquare size={12} /> Buyer thread</h2>
-            <div className="space-y-2">
+          <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/40 overflow-hidden">
+            <h2 className="flex items-center gap-2 px-3.5 py-2.5 border-b border-gray-100 dark:border-gray-800 text-sm font-bold text-gray-800 dark:text-gray-100">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-indigo-100 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-300"><MessageSquare size={14} /></span>
+              Buyer Thread
+            </h2>
+            <div className="space-y-2 p-3.5">
               {t.messages.map(m => (
                 <div key={m.id} className={clsx('flex', m.direction === 'OUTBOUND' ? 'justify-end' : 'justify-start')}>
                   <div className={clsx('max-w-[85%] rounded-lg px-3 py-2', m.direction === 'OUTBOUND' ? 'bg-indigo-50 dark:bg-indigo-900/30' : 'bg-gray-100 dark:bg-gray-800')}>
@@ -362,29 +380,38 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
             </div>
           </section>
 
-          <section className="border border-gray-200 dark:border-gray-700 rounded-lg p-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Inquiry summary</h2>
-            <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{t.summary || 'Maximus has not posted a summary yet.'}</p>
+          <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/40 overflow-hidden">
+            <h2 className="flex items-center gap-2 px-3.5 py-2.5 border-b border-gray-100 dark:border-gray-800 text-sm font-bold text-gray-800 dark:text-gray-100">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-sky-100 text-sky-600 dark:bg-sky-900/40 dark:text-sky-300"><FileText size={14} /></span>
+              Inquiry Summary
+            </h2>
+            <p className="px-3.5 py-3 text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{t.summary || 'Maximus has not posted a summary yet.'}</p>
           </section>
 
-          <section className="border border-gray-200 dark:border-gray-700 rounded-lg p-3">
-            <div className="flex items-center gap-2 mb-1">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Maximus proposed response</h2>
+          <section className="rounded-xl border border-violet-200 dark:border-violet-800/60 bg-white dark:bg-gray-900/40 overflow-hidden ring-1 ring-violet-100 dark:ring-violet-900/30">
+            <h2 className="flex items-center gap-2 px-3.5 py-2.5 border-b border-violet-100 dark:border-violet-900/40 text-sm font-bold text-gray-800 dark:text-gray-100 bg-violet-50/60 dark:bg-violet-900/10">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300"><Sparkles size={14} /></span>
+              Maximus&rsquo; Proposed Response
               {t.confidence != null && (
-                <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold', t.confidence >= 80 ? 'bg-green-100 text-green-800' : t.confidence >= 60 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800')}>
+                <span className={clsx('ml-auto text-[10px] px-1.5 py-0.5 rounded-full font-semibold', t.confidence >= 80 ? 'bg-green-100 text-green-800' : t.confidence >= 60 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800')}>
                   {t.confidence}% confidence
                 </span>
               )}
+            </h2>
+            <div className="px-3.5 py-3">
+              {t.confidenceReason && <p className="text-[11px] text-gray-500 mb-2">{t.confidenceReason}</p>}
+              <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{t.proposedResponse || 'No proposed response yet.'}</p>
+              {t.approvedResponse && t.approvedResponse !== t.proposedResponse && (
+                <div className="mt-2 text-xs text-gray-600"><span className="font-semibold">Approved text:</span> {t.approvedResponse}</div>
+              )}
             </div>
-            {t.confidenceReason && <p className="text-[11px] text-gray-500 mb-2">{t.confidenceReason}</p>}
-            <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{t.proposedResponse || 'No proposed response yet.'}</p>
-            {t.approvedResponse && t.approvedResponse !== t.proposedResponse && (
-              <div className="mt-2 text-xs text-gray-600"><span className="font-semibold">Approved text:</span> {t.approvedResponse}</div>
-            )}
           </section>
 
-          <section className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-400 flex items-center gap-1"><Shield size={12} /> Administrator feedback</h2>
+          <section className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-gray-900/40 ring-1 ring-amber-100 dark:ring-amber-900/30 p-3.5 space-y-2.5">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-gray-800 dark:text-gray-100">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-300"><Shield size={14} /></span>
+              Administrator Feedback
+            </h2>
             <div className="flex flex-wrap gap-2 text-xs">
               {([
                 ['APPROVE_AS_IS', 'Good as-is', CheckCircle2],
@@ -492,7 +519,14 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
             </div>
           ) : o.order && (
             <>
-              <div className="font-mono text-amazon-blue">{o.order.amazonOrderId}{o.order.olmNumber != null ? ` · OLM-${o.order.olmNumber}` : ''}</div>
+              <button
+                type="button"
+                onClick={() => o.order && setOrderModalId(o.order.id)}
+                title="Open the full order in a panel"
+                className="font-mono text-amazon-blue hover:underline text-left"
+              >
+                {o.order.amazonOrderId}{o.order.olmNumber != null ? ` · OLM-${o.order.olmNumber}` : ''}
+              </button>
               <KV k="Order date" v={fmtD(o.order.purchaseDate)} />
               <KV k="Amazon status" v={o.order.orderStatus} />
               <KV k="Workflow" v={o.order.workflowStatus} />
@@ -554,6 +588,20 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
           )}
         </aside>
       </div>
+
+      {orderModalId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4" onClick={() => setOrderModalId(null)}>
+          <div className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-gray-50 dark:bg-gray-900 rounded-xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900">
+              <h2 className="text-sm font-semibold text-gray-900 dark:text-white font-mono">Order {o.order?.amazonOrderId}</h2>
+              <button onClick={() => setOrderModalId(null)} className="text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label="Close"><X size={18} /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto overscroll-contain">
+              <OrderDetailView orderId={orderModalId} />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

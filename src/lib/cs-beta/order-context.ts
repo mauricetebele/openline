@@ -113,6 +113,7 @@ export async function loadCsBetaOrderContext(amazonOrderId: string | null) {
     reason: null,
     message: null,
     order: {
+      id: order.id,
       amazonOrderId: order.amazonOrderId,
       olmNumber: order.olmNumber,
       orderSource: order.orderSource,
