@@ -9533,7 +9533,7 @@ export default function UnshippedOrders() {
                       }
                       if (!showShippedPrintCol && order.presetRateError) {
                         return (
-                          <div title={order.presetRateError} className="flex flex-col items-end cursor-help max-w-[120px] ml-auto rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1.5">
+                          <div title={order.presetRateError} className="flex flex-col items-end cursor-help w-[140px] ml-auto rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1.5">
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-red-600"><AlertCircle size={10} className="shrink-0" /> Rate error</span>
                             <span className="text-[9px] text-red-400 leading-tight text-right line-clamp-2 break-words whitespace-normal">{order.presetRateError}</span>
                           </div>
@@ -9554,10 +9554,10 @@ export default function UnshippedOrders() {
                       if (!hasRate && !autoStatus) return <span className="text-gray-300 text-[10px]">—</span>
 
                       return (
-                        <div className="ml-auto inline-flex flex-col items-end gap-1 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1.5 shadow-sm"
+                        <div className="ml-auto flex w-[140px] flex-col items-end gap-1 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1.5 shadow-sm"
                           title={showShippedPrintCol ? 'Actual shipping paid' : undefined}>
                           {hasRate && (
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 max-w-full">
                               {carrier && <CarrierLogo carrierCode={carrier} serviceName={service} size={20} />}
                               {cost != null && (
                                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
@@ -9568,7 +9568,7 @@ export default function UnshippedOrders() {
                             </div>
                           )}
                           {hasRate && service && (
-                            <span className="text-[9px] text-gray-400 leading-none text-right whitespace-nowrap max-w-[130px] truncate">{service}</span>
+                            <span className="text-[9px] text-gray-400 leading-none text-right whitespace-nowrap max-w-full truncate">{service}</span>
                           )}
                           {autoStatus === 'AUTO_PROCESSED' && (
                             <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-400" title="Auto Processed — label batch started by Auto Process">
