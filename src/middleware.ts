@@ -19,6 +19,8 @@ const PUBLIC_PATHS = [
   '/api/nori/labels',
   // Nori ASIN stock-probe results for probe_asin_stock — same Bearer auth.
   '/api/nori/asin-stock',
+  // Maximus CS Beta ingest/draft/feedback — Bearer auth (MAXIMUS_CS_BETA_KEY).
+  '/api/maximus/cs-beta',
 ]
 
 export function middleware(req: NextRequest) {
