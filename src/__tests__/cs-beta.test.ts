@@ -6,6 +6,17 @@ import {
   validateOutboundAttachments,
 } from '../lib/cs-beta/attachments'
 import { buildCsBetaReplyMime } from '../lib/cs-beta/mime'
+import { createHmac } from 'crypto'
+import {
+  CS_BETA_INGEST_COOLDOWN_MS,
+  buildCsBetaIngestBody,
+  finishCsBetaIngest,
+  readCsBetaIngestWebhookConfig,
+  resetCsBetaIngestGateForTests,
+  signCsBetaIngestBody,
+  triggerCsBetaIngestWebhook,
+  tryBeginCsBetaIngest,
+} from '../lib/cs-beta/ingest-now'
 
 describe('cs beta parse', () => {
   it('extracts an Amazon order id from subject or body', () => {
@@ -100,5 +111,97 @@ describe('cs beta outbound attachments', () => {
     expect(mime).toContain('Content-Disposition: attachment; filename="return-label.pdf"')
     expect(mime).toContain('To: buyer@marketplace.amazon.com')
     expect(mime).toContain(Buffer.from('%PDF-sample').toString('base64'))
+  })
+})
+
+describe('cs beta on-demand ingest', () => {
+  afterEach(() => {
+    resetCsBetaIngestGateForTests()
+  })
+
+  it('requires both ingest webhook env vars', () => {
+    expect(readCsBetaIngestWebhookConfig({}).ok).toBe(false)
+    expect(readCsBetaIngestWebhookConfig({
+      MAXIMUS_CS_BETA_INGEST_WEBHOOK_URL: 'https://example.test/ingest',
+    }).ok).toBe(false)
+    expect(readCsBetaIngestWebhookConfig({
+      MAXIMUS_CS_BETA_INGEST_WEBHOOK_SECRET: 'secret',
+    }).ok).toBe(false)
+    expect(readCsBetaIngestWebhookConfig({
+      MAXIMUS_CS_BETA_INGEST_WEBHOOK_URL: 'https://example.test/ingest',
+      MAXIMUS_CS_BETA_INGEST_WEBHOOK_SECRET: 'secret',
+    })).toEqual({
+      ok: true,
+      url: 'https://example.test/ingest',
+      secret: 'secret',
+    })
+  })
+
+  it('builds the ingest payload and signs it Stripe-style', () => {
+    const requestedAt = new Date('2026-12-22T17:00:00.000Z')
+    const body = buildCsBetaIngestBody('admin@openline.us', requestedAt)
+    expect(JSON.parse(body)).toEqual({
+      event: 'cs_beta.ingest_requested',
+      requestedBy: 'admin@openline.us',
+      requestedAt: '2026-12-22T17:00:00.000Z',
+    })
+
+    const header = signCsBetaIngestBody('webhook-secret', body, requestedAt.getTime())
+    const t = Math.floor(requestedAt.getTime() / 1000)
+    const v1 = createHmac('sha256', 'webhook-secret').update(`${t}.${body}`).digest('hex')
+    expect(header).toBe(`t=${t},v1=${v1}`)
+  })
+
+  it('posts a signed webhook and treats 2xx as success', async () => {
+    const fetchImpl = jest.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.method).toBe('POST')
+      expect(init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
+      const signature = (init?.headers as Record<string, string>)['X-Openline-Signature']
+      expect(signature).toMatch(/^t=\d+,v1=[0-9a-f]+$/)
+      expect(JSON.parse(String(init?.body)).event).toBe('cs_beta.ingest_requested')
+      return new Response('{}', { status: 202 })
+    }) as unknown as typeof fetch
+
+    const result = await triggerCsBetaIngestWebhook({
+      url: 'https://example.test/ingest',
+      secret: 'webhook-secret',
+      requestedBy: 'admin@openline.us',
+      fetchImpl,
+      now: new Date('2026-12-22T17:00:00.000Z'),
+    })
+    expect(result).toEqual({ ok: true, triggeredAt: '2026-12-22T17:00:00.000Z' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns a clean error when the webhook is non-2xx or unreachable', async () => {
+    const failing = jest.fn(async () => new Response('nope', { status: 500 })) as unknown as typeof fetch
+    await expect(triggerCsBetaIngestWebhook({
+      url: 'https://example.test/ingest',
+      secret: 'webhook-secret',
+      requestedBy: 'admin@openline.us',
+      fetchImpl: failing,
+    })).resolves.toEqual({ ok: false, error: 'Maximus ingest webhook returned HTTP 500.' })
+
+    const unreachable = jest.fn(async () => { throw new Error('ECONNREFUSED') }) as unknown as typeof fetch
+    await expect(triggerCsBetaIngestWebhook({
+      url: 'https://example.test/ingest',
+      secret: 'webhook-secret',
+      requestedBy: 'admin@openline.us',
+      fetchImpl: unreachable,
+    })).resolves.toEqual({ ok: false, error: 'Could not reach the Maximus ingest webhook.' })
+  })
+
+  it('blocks overlapping and rapid repeat ingest requests', () => {
+    expect(tryBeginCsBetaIngest(1_000)).toEqual({ ok: true })
+    expect(tryBeginCsBetaIngest(1_100)).toEqual({
+      ok: false,
+      status: 409,
+      error: 'An ingest request is already in progress.',
+    })
+    finishCsBetaIngest(true, 1_200)
+    const blocked = tryBeginCsBetaIngest(1_200 + 1_000)
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) expect(blocked.status).toBe(429)
+    expect(tryBeginCsBetaIngest(1_200 + CS_BETA_INGEST_COOLDOWN_MS)).toEqual({ ok: true })
   })
 })

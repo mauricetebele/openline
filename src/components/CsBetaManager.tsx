@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import {
-  AlertCircle, CheckCircle2, Loader2, MessageSquare, Package, Paperclip,
+  AlertCircle, CheckCircle2, Inbox, Loader2, MessageSquare, Package, Paperclip,
   RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
@@ -117,18 +117,24 @@ export default function CsBetaManager() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [guidelines, setGuidelines] = useState<Guideline[]>([])
   const [sampleBusy, setSampleBusy] = useState(false)
+  const [ingestBusy, setIngestBusy] = useState(false)
+  const [ingestNotice, setIngestNotice] = useState<string | null>(null)
+  const [ingestError, setIngestError] = useState<string | null>(null)
   const [tab, setTab] = useState<'threads' | 'guidelines'>('threads')
+  const ingestTimers = useRef<number[]>([])
 
-  const loadList = useCallback(() => {
-    setLoading(true)
+  const loadList = useCallback((opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true)
     const q = filter === 'ALL' ? '' : `?status=${filter}`
     fetch(`/api/cs-beta${q}`).then(r => r.json()).then(d => {
       setThreads(d.threads ?? [])
       setCounts(d.counts ?? {})
       setStats(d.stats ?? { reviewed: 0, approvalAsIsRate: null, averageConfidence: null })
       setMailbox(d.mailbox ?? null)
-    }).catch(() => {}).finally(() => setLoading(false))
+    }).catch(() => {}).finally(() => { if (!opts?.silent) setLoading(false) })
   }, [filter])
+  const loadListRef = useRef(loadList)
+  loadListRef.current = loadList
 
   const loadGuidelines = useCallback(() => {
     fetch('/api/cs-beta/guidelines').then(r => r.json()).then(d => setGuidelines(d.guidelines ?? [])).catch(() => {})
@@ -139,6 +145,10 @@ export default function CsBetaManager() {
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get('thread')
     if (id) setSelectedId(id)
+  }, [])
+  useEffect(() => () => {
+    ingestTimers.current.forEach(id => window.clearTimeout(id))
+    ingestTimers.current = []
   }, [])
 
   async function loadSample() {
@@ -156,6 +166,31 @@ export default function CsBetaManager() {
     } finally { setSampleBusy(false) }
   }
 
+  async function ingestNow() {
+    if (ingestBusy) return
+    setIngestBusy(true)
+    setIngestError(null)
+    setIngestNotice(null)
+    try {
+      const res = await fetch('/api/cs-beta/ingest-now', { method: 'POST' })
+      const d = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
+      if (!res.ok || !d.ok) {
+        setIngestError(d.error || 'Could not trigger message ingest.')
+        return
+      }
+      setIngestNotice('Ingestion triggered. New messages and drafts will appear shortly.')
+      loadListRef.current({ silent: true })
+      ingestTimers.current.forEach(id => window.clearTimeout(id))
+      ingestTimers.current = [3000, 8000, 15000].map(ms =>
+        window.setTimeout(() => loadListRef.current({ silent: true }), ms),
+      )
+    } catch {
+      setIngestError('Could not trigger message ingest.')
+    } finally {
+      setIngestBusy(false)
+    }
+  }
+
   return (
     <div className="p-4 space-y-3">
       <div className="flex flex-wrap items-start gap-3">
@@ -171,6 +206,14 @@ export default function CsBetaManager() {
           <span className={clsx('text-[11px] px-2 py-1 rounded font-medium', mailbox?.connected ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800')} title={mailbox?.reason ?? undefined}>
             {mailbox?.connected ? `Sends from ${mailbox.address}` : 'Mailbox not connected'}
           </span>
+          <button
+            onClick={ingestNow}
+            disabled={ingestBusy}
+            className="h-8 px-2.5 rounded-md bg-amazon-blue text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            {ingestBusy ? <Loader2 size={13} className="animate-spin" /> : <Inbox size={13} />}
+            {ingestBusy ? 'Ingesting…' : 'Ingest Messages'}
+          </button>
           <button onClick={loadSample} disabled={sampleBusy} className="h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50">
             {sampleBusy ? <Loader2 size={13} className="animate-spin inline" /> : 'Load SAMPLE data'}
           </button>
@@ -179,6 +222,19 @@ export default function CsBetaManager() {
           </button>
         </div>
       </div>
+
+      {ingestNotice && (
+        <div className="flex items-start gap-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800">
+          <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+          <span>{ingestNotice}</span>
+        </div>
+      )}
+      {ingestError && (
+        <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+          <AlertCircle size={14} className="mt-0.5 shrink-0" />
+          <span>{ingestError}</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Stat label="Threads" value={String(counts.ALL ?? 0)} />
