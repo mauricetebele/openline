@@ -175,6 +175,7 @@ const NAV_ITEMS: NavTopItem[] = [
   { href: '/oli',              label: 'OLI',               icon: Brain, requires: 'oli' },
   { href: '/cases',            label: 'Resolution Center', icon: FolderOpen },
   { href: '/customer-service', label: 'Customer Service',  icon: MessageSquare, requires: 'admin' },
+  { href: '/cs-beta',          label: 'CS Beta',           icon: Sparkles,      requires: 'admin' },
   { href: '/serial-search',    label: 'Serial Search',    icon: Barcode },
   { href: '/device-diagnostics', label: 'Diagnostics',     icon: Smartphone },
   {
