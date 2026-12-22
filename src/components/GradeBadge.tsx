@@ -1,47 +1,51 @@
 'use client'
 
 /**
- * Grade badge — a sleek, color-coded gem/shield chip.
+ * Grade badge — a tiny phone with the grade letter on its screen.
  *
- * Replaces the old purple magnifying-glass lens. Each grade gets its own color
- * so grades are distinguishable at a glance (A=emerald, B=sky, C=amber,
- * D=orange, Damaged=rose, anything else=slate), rendered as a glossy gradient
- * chip with a bold white letter, an inset ring, and a subtle top shine.
+ * A graphite phone body (bezel + camera notch) wraps a screen that shows the
+ * grade letter. The screen gets a soft grade-tinted "wallpaper" so grades are
+ * still distinguishable, but the dominant visual is the phone itself:
+ * A=emerald, B=sky, C=amber, D=orange, Damaged=rose (✕), else slate.
  */
 
-type GradeStyle = { grad: string; ring: string; glow: string }
-
-const GRADE_STYLES: Record<string, GradeStyle> = {
-  A:       { grad: 'from-emerald-400 to-emerald-600', ring: 'ring-emerald-700/30', glow: 'shadow-emerald-500/30' },
-  B:       { grad: 'from-sky-400 to-sky-600',         ring: 'ring-sky-700/30',     glow: 'shadow-sky-500/30' },
-  C:       { grad: 'from-amber-300 to-amber-500',     ring: 'ring-amber-700/30',   glow: 'shadow-amber-500/30' },
-  D:       { grad: 'from-orange-400 to-orange-600',   ring: 'ring-orange-700/30',  glow: 'shadow-orange-500/30' },
-  DAMAGED: { grad: 'from-rose-400 to-rose-600',       ring: 'ring-rose-700/30',    glow: 'shadow-rose-500/30' },
+const SCREEN: Record<string, string> = {
+  A:       'bg-emerald-100 text-emerald-700',
+  B:       'bg-sky-100 text-sky-700',
+  C:       'bg-amber-100 text-amber-700',
+  D:       'bg-orange-100 text-orange-700',
+  DAMAGED: 'bg-rose-100 text-rose-700',
 }
-const DEFAULT_STYLE: GradeStyle = { grad: 'from-slate-400 to-slate-600', ring: 'ring-slate-700/30', glow: 'shadow-slate-500/30' }
+const DEFAULT_SCREEN = 'bg-slate-100 text-slate-700'
 
 export default function GradeBadge({ grade, size = 'sm' }: { grade: string; size?: 'sm' | 'xs' }) {
   const cleaned = grade.replace(/^Grade\s*/i, '').trim()
   const key = cleaned.toUpperCase()
-  const style = GRADE_STYLES[key] ?? DEFAULT_STYLE
-  // Keep single letters as-is; shorten the long "Damaged" label to a tight tag.
-  const label = key === 'DAMAGED' ? 'DMG' : cleaned
+  const screen = SCREEN[key] ?? DEFAULT_SCREEN
+  const label = key === 'DAMAGED' ? '✕' : cleaned
   const sm = size === 'sm'
 
   return (
     <span
       title={`Grade ${cleaned}`}
       className={[
-        'relative inline-flex items-center justify-center overflow-hidden select-none align-middle',
-        'rounded-[5px] font-black uppercase tracking-tight text-white leading-none',
-        'bg-gradient-to-br ring-1 ring-inset shadow-sm',
-        style.grad, style.ring, style.glow,
-        sm ? 'h-5 min-w-[20px] px-1 text-[11px]' : 'h-4 min-w-[16px] px-[3px] text-[9px]',
+        'relative inline-flex items-center justify-center align-middle shrink-0',
+        'bg-gradient-to-b from-slate-600 to-slate-900 ring-1 ring-black/25 shadow-sm',
+        sm ? 'h-[22px] w-[15px] rounded-[4px] p-[1.5px]' : 'h-[18px] w-[12px] rounded-[3px] p-[1px]',
       ].join(' ')}
     >
-      {/* glossy top shine */}
-      <span className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-white/25 rounded-t-[5px]" />
-      <span className="relative drop-shadow-[0_1px_0_rgba(0,0,0,0.25)]">{label}</span>
+      {/* camera notch */}
+      <span className={['absolute left-1/2 -translate-x-1/2 rounded-full bg-black/50', sm ? 'top-[2px] h-[1.5px] w-[4px]' : 'top-[1.5px] h-[1px] w-[3px]'].join(' ')} />
+      {/* screen */}
+      <span
+        className={[
+          'flex h-full w-full items-center justify-center font-black leading-none tracking-tight',
+          screen,
+          sm ? 'rounded-[2.5px] text-[10px]' : 'rounded-[2px] text-[8px]',
+        ].join(' ')}
+      >
+        {label}
+      </span>
     </span>
   )
 }
