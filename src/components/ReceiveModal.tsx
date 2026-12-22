@@ -45,6 +45,7 @@ interface ReceiptLineAPI {
 interface LineState {
   poLineId:        string
   product:         Product
+  unitCost:        string
   ordered:         number
   alreadyReceived: number
   qtyInput:        string   // raw input string — avoids Safari type="number" DOM exception
@@ -395,6 +396,7 @@ export default function ReceiveModal({
         po.lines.map(l => ({
           poLineId:        l.id,
           product:         l.product,
+          unitCost:        l.unitCost,
           ordered:         l.qty,
           alreadyReceived: receivedMap.get(l.id) ?? 0,
           qtyInput:        '',
@@ -606,11 +608,19 @@ export default function ReceiveModal({
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="text-sm font-semibold text-gray-900">{ls.product.description}</p>
-                          <p className="text-xs font-mono text-gray-500">{ls.product.sku}</p>
+                          <p className="text-xs font-mono text-gray-500">
+                            {ls.product.sku}
+                            <span className="ml-2 font-sans font-semibold text-gray-700">${(Number(ls.unitCost) || 0).toFixed(2)}/unit</span>
+                          </p>
                         </div>
                         <div className="flex items-center gap-3 text-xs text-gray-500 shrink-0 flex-wrap justify-end">
                           <span>Ordered: <strong className="text-gray-800">{ls.ordered}</strong></span>
                           <span>Received: <strong className="text-gray-800">{ls.alreadyReceived}</strong></span>
+                          {qtyToReceive > 0 && (
+                            <span title="Cost of the units being received on this line">
+                              Line cost: <strong className="text-gray-800">${((Number(ls.unitCost) || 0) * qtyToReceive).toFixed(2)}</strong>
+                            </span>
+                          )}
                           <span className={`font-semibold ${remaining > 0 ? 'text-amber-600' : 'text-green-600'}`}>
                             {remaining > 0 ? `${remaining} remaining` : 'Fully received'}
                           </span>
