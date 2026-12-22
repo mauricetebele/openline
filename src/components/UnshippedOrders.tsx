@@ -9521,19 +9521,23 @@ export default function UnshippedOrders() {
                         && order.workflowStatus !== 'SHIPPED'
                         && order.autoProcessStatus !== 'SKIPPED'
                       if (!showShippedPrintCol && (clientRating || (autoCandidate && !order.presetRateAmount && !order.presetRateError))) {
-                        return autoCandidate ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-100 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 rounded-full animate-pulse" title="Auto Process is shopping rates for this order">
-                            <Zap size={10} className="fill-amber-400 text-amber-600" /> Shopping…
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600">
-                            <RefreshCcw size={10} className="animate-spin" /> Rating…
-                          </span>
+                        return (
+                          <div className="ml-auto flex w-[140px] h-[52px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm">
+                            {autoCandidate ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300 animate-pulse" title="Auto Process is shopping rates for this order">
+                                <Zap size={10} className="fill-amber-400 text-amber-600" /> Shopping…
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600">
+                                <RefreshCcw size={10} className="animate-spin" /> Rating…
+                              </span>
+                            )}
+                          </div>
                         )
                       }
                       if (!showShippedPrintCol && order.presetRateError) {
                         return (
-                          <div title={order.presetRateError} className="flex flex-col items-end cursor-help w-[140px] ml-auto rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1.5">
+                          <div title={order.presetRateError} className="ml-auto flex w-[140px] h-[52px] flex-col items-end justify-center gap-0.5 overflow-hidden cursor-help rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1 shadow-sm">
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-red-600"><AlertCircle size={10} className="shrink-0" /> Rate error</span>
                             <span className="text-[9px] text-red-400 leading-tight text-right line-clamp-2 break-words whitespace-normal">{order.presetRateError}</span>
                           </div>
@@ -9551,10 +9555,14 @@ export default function UnshippedOrders() {
                       const hasRate = cost != null || !!carrier || !!service
                       const autoStatus = (order.autoProcessStatus === 'AUTO_PROCESSED' || order.autoProcessStatus === 'SKIPPED') ? order.autoProcessStatus : null
 
-                      if (!hasRate && !autoStatus) return <span className="text-gray-300 text-[10px]">—</span>
+                      if (!hasRate && !autoStatus) return (
+                        <div className="ml-auto flex w-[140px] h-[52px] items-center justify-center rounded-xl border border-slate-200/70 dark:border-gray-700/60 bg-slate-50/40 dark:bg-gray-800/20 px-2.5 py-1">
+                          <span className="text-gray-300 dark:text-gray-600 text-[11px]">—</span>
+                        </div>
+                      )
 
                       return (
-                        <div className="ml-auto flex w-[140px] flex-col items-end gap-1 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1.5 shadow-sm"
+                        <div className="ml-auto flex w-[140px] h-[52px] flex-col items-end justify-center gap-0.5 overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm"
                           title={showShippedPrintCol ? 'Actual shipping paid' : undefined}>
                           {hasRate && (
                             <div className="flex items-center gap-1.5 max-w-full">
