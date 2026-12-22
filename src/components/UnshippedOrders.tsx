@@ -23,7 +23,7 @@ import { AutoProcessBatchSummary, AutoProcessRunCard, AutoProcessedBadge } from 
 import type { AutoProcessRunBrief } from '@/lib/auto-process/run-types'
 import { canHaveUploadedLabels } from '@/lib/labels/eligibility'
 import { useAuth } from '@/context/AuthContext'
-import { AutoProcessOrderBadge, AutoProcessSettingsModal, useAutoProcessStatus } from '@/components/AutoProcessPanel'
+import { AutoProcessSettingsModal, useAutoProcessStatus } from '@/components/AutoProcessPanel'
 import { AutoProcessActivityStatus } from '@/components/AutoProcessActivity'
 
 // ─── Scanner confirmation tone (Web Audio API) ──────────────────────────────
@@ -9522,7 +9522,7 @@ export default function UnshippedOrders() {
                         && order.autoProcessStatus !== 'SKIPPED'
                       if (!showShippedPrintCol && (clientRating || (autoCandidate && !order.presetRateAmount && !order.presetRateError))) {
                         return (
-                          <div className="ml-auto flex w-[140px] h-[52px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm">
+                          <div className="ml-auto flex w-[140px] h-[56px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm">
                             {autoCandidate ? (
                               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300 animate-pulse" title="Auto Process is shopping rates for this order">
                                 <Zap size={10} className="fill-amber-400 text-amber-600" /> Shopping…
@@ -9537,7 +9537,7 @@ export default function UnshippedOrders() {
                       }
                       if (!showShippedPrintCol && order.presetRateError) {
                         return (
-                          <div title={order.presetRateError} className="ml-auto flex w-[140px] h-[52px] flex-col items-end justify-center gap-0.5 overflow-hidden cursor-help rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1 shadow-sm">
+                          <div title={order.presetRateError} className="ml-auto flex w-[140px] h-[56px] flex-col items-end justify-center gap-0.5 overflow-hidden cursor-help rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1 shadow-sm">
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-red-600"><AlertCircle size={10} className="shrink-0" /> Rate error</span>
                             <span className="text-[9px] text-red-400 leading-tight text-right line-clamp-2 break-words whitespace-normal">{order.presetRateError}</span>
                           </div>
@@ -9556,13 +9556,13 @@ export default function UnshippedOrders() {
                       const autoStatus = (order.autoProcessStatus === 'AUTO_PROCESSED' || order.autoProcessStatus === 'SKIPPED') ? order.autoProcessStatus : null
 
                       if (!hasRate && !autoStatus) return (
-                        <div className="ml-auto flex w-[140px] h-[52px] items-center justify-center rounded-xl border border-slate-200/70 dark:border-gray-700/60 bg-slate-50/40 dark:bg-gray-800/20 px-2.5 py-1">
+                        <div className="ml-auto flex w-[140px] h-[56px] items-center justify-center rounded-xl border border-slate-200/70 dark:border-gray-700/60 bg-slate-50/40 dark:bg-gray-800/20 px-2.5 py-1">
                           <span className="text-gray-300 dark:text-gray-600 text-[11px]">—</span>
                         </div>
                       )
 
                       return (
-                        <div className="ml-auto flex w-[140px] h-[52px] flex-col items-end justify-center gap-0.5 overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm"
+                        <div className="ml-auto flex w-[140px] h-[56px] flex-col items-end justify-center gap-0.5 overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1 shadow-sm"
                           title={showShippedPrintCol ? 'Actual shipping paid' : undefined}>
                           {hasRate && (
                             <div className="flex items-center gap-1.5 max-w-full">
@@ -9579,12 +9579,14 @@ export default function UnshippedOrders() {
                             <span className="text-[9px] text-gray-400 leading-none text-right whitespace-nowrap max-w-full truncate">{service}</span>
                           )}
                           {autoStatus === 'AUTO_PROCESSED' && (
-                            <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-400" title="Auto Processed — label batch started by Auto Process">
+                            <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-400 leading-none" title="Auto Processed — label batch started by Auto Process">
                               <Zap size={9} className="fill-emerald-400 text-emerald-600 shrink-0" /> Auto Processed
                             </span>
                           )}
                           {autoStatus === 'SKIPPED' && (
-                            <AutoProcessOrderBadge status="SKIPPED" reason={order.autoProcessSkipReason} />
+                            <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-orange-600 dark:text-orange-400 leading-none" title={`Skipped by Auto Process: ${order.autoProcessSkipReason?.trim() || 'No reason recorded'}`}>
+                              <AlertTriangle size={9} className="shrink-0" /> Skipped
+                            </span>
                           )}
                         </div>
                       )
