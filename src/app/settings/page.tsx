@@ -2538,8 +2538,8 @@ function UsersSection() {
 
         <div className="divide-y">
           {users.map(u => (
-            <div key={u.id} className="flex items-center gap-4 px-5 py-3">
-              <div className="flex-1 min-w-0">
+            <div key={u.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3">
+              <div className="min-w-[240px] flex-1 basis-[240px]">
                 {editingId === u.id ? (
                   <form
                     onSubmit={e => { e.preventDefault(); handleRename(u) }}
