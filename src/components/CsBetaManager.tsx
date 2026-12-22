@@ -532,10 +532,17 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
                 ? 'Approving a SAMPLE thread records feedback and does not email anyone.'
                 : 'Approving sends the approved text to the buyer from the Maximus mailbox.'}
             </p>
-            {t.status === 'SEND_FAILED' && (
-              <div className="rounded-md bg-red-50 text-red-800 px-2.5 py-2 text-xs space-y-1">
-                <div className="font-semibold">Send failed</div>
-                <div>{t.sendAttempts.find(a => a.status === 'FAILED')?.error || data.mailbox.reason || 'The approved reply was not sent.'}</div>
+            {(t.status === 'SEND_FAILED' || (t.status === 'APPROVED' && !t.isSample)) && (
+              <div className={clsx(
+                'rounded-md px-2.5 py-2 text-xs space-y-1',
+                t.status === 'SEND_FAILED' ? 'bg-red-50 text-red-800' : 'bg-blue-50 text-blue-900',
+              )}>
+                <div className="font-semibold">{t.status === 'SEND_FAILED' ? 'Send failed' : 'Approved reply not sent yet'}</div>
+                <div>
+                  {t.sendAttempts.find(a => a.status === 'FAILED' || a.status === 'BLOCKED')?.error
+                    || data.mailbox.reason
+                    || 'The approved reply was not sent.'}
+                </div>
                 {queued.length > 0 && (
                   <div className="text-[11px]">Queued attachments will be included on retry: {queued.map(a => a.filename).join(', ')}</div>
                 )}
@@ -548,7 +555,10 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
                       if (!res.ok) setError(d.error || 'Send failed')
                       load(); onChanged()
                     } finally { setSaving(false) }
-                  }} className="h-7 px-2 rounded-md border border-red-300 text-xs font-medium">Retry send</button>
+                  }} className={clsx(
+                    'h-7 px-2 rounded-md border text-xs font-medium',
+                    t.status === 'SEND_FAILED' ? 'border-red-300' : 'border-blue-300',
+                  )}>{t.status === 'SEND_FAILED' ? 'Retry send' : 'Send approved reply'}</button>
                 )}
               </div>
             )}

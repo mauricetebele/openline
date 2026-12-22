@@ -1,13 +1,13 @@
 /**
  * Send an admin-approved CS Beta reply as a Gmail reply to the buyer's Amazon
  * alias, from the connected maximus mailbox. Sample threads, rejected drafts,
- * and already-sent threads are never sent.
+ * and a reply that was already sent for the current buyer turn are never sent.
  */
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { sendRawMessage } from '@/lib/email/google'
 import { getCsBetaMailboxStatus } from './mailbox'
-import { evaluateSendGate } from './send-gate'
+import { currentReplyAlreadySent, evaluateSendGate } from './send-gate'
 import { serializeAttachments } from './serialize'
 import {
   loadOutboundAttachmentBytes,
@@ -27,15 +27,23 @@ export async function sendApprovedCsBetaReply(threadId: string, reportedBy: stri
   const thread = await prisma.csBetaThread.findUnique({
     where: { id: threadId },
     include: {
-      messages: { orderBy: { receivedAt: 'desc' }, take: 20 },
-      sendAttempts: { where: { status: 'SENT' }, take: 1 },
+      messages: {
+        where: { direction: 'INBOUND' },
+        orderBy: { receivedAt: 'desc' },
+        take: 1,
+      },
+      sendAttempts: { where: { status: 'SENT' }, orderBy: { sentAt: 'desc' }, take: 1 },
     },
   })
   if (!thread) return { ok: false as const, status: 404, error: 'Thread not found' }
 
+  const lastInbound = thread.messages[0]
   const gate = evaluateSendGate({
     ...thread,
-    alreadySent: thread.sendAttempts.length > 0,
+    alreadySent: currentReplyAlreadySent({
+      latestInboundAt: lastInbound?.receivedAt,
+      lastSentAt: thread.sendAttempts[0]?.sentAt,
+    }),
   })
   if (!gate.ok) {
     await prisma.csBetaSendAttempt.create({
@@ -73,7 +81,6 @@ export async function sendApprovedCsBetaReply(threadId: string, reportedBy: stri
     return { ok: false as const, status: 502, error }
   }
 
-  const lastInbound = thread.messages.find(m => m.direction === 'INBOUND')
   const subject = thread.subject?.startsWith('Re:') ? thread.subject : `Re: ${thread.subject || 'Amazon buyer message'}`
   const from = mailbox.displayName ? `${encodeHeader(mailbox.displayName)} <${mailbox.email}>` : mailbox.email!
   const body = thread.approvedResponse!.trim()
