@@ -9514,72 +9514,73 @@ export default function UnshippedOrders() {
                   {/* Rate — dedicated right-aligned column so amounts line up regardless of preset width */}
                   <td className="px-3 py-2 text-right align-top whitespace-nowrap">
                     {(() => {
-                      // Shipped tab: show what was ACTUALLY paid (purchased label, or
-                      // the manual-ship carrier/cost) — not the last shopped rate,
-                      // which is usually but not always the final method/cost.
-                      if (showShippedPrintCol) {
-                        const paidCarrier = order.label?.carrier ?? order.shipCarrier ?? null
-                        const paidService = order.label?.serviceCode ?? order.shipmentServiceLevel ?? null
-                        const paidCost = order.label?.shipmentCost ?? (order.actualShippingCost != null ? String(order.actualShippingCost) : null)
-                        if (!paidCarrier && !paidService && paidCost == null) {
-                          return <span className="text-gray-300 text-[10px]">—</span>
-                        }
-                        return (
-                          <div className="flex flex-col items-end gap-0.5" title="Actual shipping paid">
-                            {paidCost != null && (
-                              <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 tabular-nums">{fmt(paidCost)}</span>
-                            )}
-                            <CarrierLogo carrierCode={paidCarrier} serviceName={paidService} size={22} />
-                            {paidService && <span className="text-[9px] text-gray-400 text-right whitespace-nowrap">{paidService}</span>}
-                          </div>
-                        )
-                      }
+                      // Transient / error states show as their own momentary pills.
                       const clientRating = ratingOrderIds.has(order.id) || pkgRatingOrderIds.has(order.id) || rateShopAppliedIds.has(order.id)
-                      // Eligible for the Auto Process live "shopping" pill: a shoppable
-                      // marketplace order still awaiting a rate (not shipped/skipped).
                       const autoCandidate = autoShopping
                         && (order.orderSource === 'amazon' || order.orderSource === 'backmarket')
                         && order.workflowStatus !== 'SHIPPED'
                         && order.autoProcessStatus !== 'SKIPPED'
-                      return (clientRating || (autoCandidate && !order.presetRateAmount && !order.presetRateError)) ? (
-                      autoCandidate ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-100 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 rounded-full animate-pulse" title="Auto Process is shopping rates for this order">
-                          <Zap size={10} className="fill-amber-400 text-amber-600" /> Shopping…
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600">
-                          <RefreshCcw size={10} className="animate-spin" /> Rating…
-                        </span>
+                      if (!showShippedPrintCol && (clientRating || (autoCandidate && !order.presetRateAmount && !order.presetRateError))) {
+                        return autoCandidate ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-100 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 rounded-full animate-pulse" title="Auto Process is shopping rates for this order">
+                            <Zap size={10} className="fill-amber-400 text-amber-600" /> Shopping…
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600">
+                            <RefreshCcw size={10} className="animate-spin" /> Rating…
+                          </span>
+                        )
+                      }
+                      if (!showShippedPrintCol && order.presetRateError) {
+                        return (
+                          <div title={order.presetRateError} className="flex flex-col items-end cursor-help max-w-[120px] ml-auto rounded-xl border border-red-200 bg-red-50/70 dark:border-red-800 dark:bg-red-900/20 px-2.5 py-1.5">
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-red-600"><AlertCircle size={10} className="shrink-0" /> Rate error</span>
+                            <span className="text-[9px] text-red-400 leading-tight text-right line-clamp-2 break-words whitespace-normal">{order.presetRateError}</span>
+                          </div>
+                        )
+                      }
+
+                      // Unified summary: carrier + cost + method + auto/skip status in
+                      // one clean rounded box. Shipped tab shows the ACTUAL paid values;
+                      // other tabs show the shopped preset rate.
+                      const cost = showShippedPrintCol
+                        ? (order.label?.shipmentCost ?? (order.actualShippingCost != null ? String(order.actualShippingCost) : null))
+                        : (order.presetRateAmount ?? null)
+                      const carrier = showShippedPrintCol ? (order.label?.carrier ?? order.shipCarrier ?? null) : order.presetRateCarrier
+                      const service = showShippedPrintCol ? (order.label?.serviceCode ?? order.shipmentServiceLevel ?? null) : order.presetRateService
+                      const hasRate = cost != null || !!carrier || !!service
+                      const autoStatus = (order.autoProcessStatus === 'AUTO_PROCESSED' || order.autoProcessStatus === 'SKIPPED') ? order.autoProcessStatus : null
+
+                      if (!hasRate && !autoStatus) return <span className="text-gray-300 text-[10px]">—</span>
+
+                      return (
+                        <div className="ml-auto inline-flex flex-col items-end gap-1 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/40 px-2.5 py-1.5 shadow-sm"
+                          title={showShippedPrintCol ? 'Actual shipping paid' : undefined}>
+                          {hasRate && (
+                            <div className="flex items-center gap-1.5">
+                              {carrier && <CarrierLogo carrierCode={carrier} serviceName={service} size={20} />}
+                              {cost != null && (
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
+                                  {!showShippedPrintCol && autoShopping && <Zap size={10} className="fill-amber-400 text-amber-600 shrink-0" />}
+                                  {fmt(cost)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {hasRate && service && (
+                            <span className="text-[9px] text-gray-400 leading-none text-right whitespace-nowrap max-w-[130px] truncate">{service}</span>
+                          )}
+                          {autoStatus === 'AUTO_PROCESSED' && (
+                            <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-400" title="Auto Processed — label batch started by Auto Process">
+                              <Zap size={9} className="fill-emerald-400 text-emerald-600 shrink-0" /> Auto Processed
+                            </span>
+                          )}
+                          {autoStatus === 'SKIPPED' && (
+                            <AutoProcessOrderBadge status="SKIPPED" reason={order.autoProcessSkipReason} />
+                          )}
+                        </div>
                       )
-                    ) : order.presetRateError ? (
-                      <div title={order.presetRateError} className="flex flex-col items-end cursor-help max-w-[110px] ml-auto">
-                        <span className="inline-flex items-center gap-0.5 text-[10px] text-red-600">
-                          <AlertCircle size={10} className="shrink-0" /> Err
-                        </span>
-                        <span className="text-[9px] text-red-400 leading-tight text-right line-clamp-1 break-words whitespace-normal">
-                          {order.presetRateError}
-                        </span>
-                      </div>
-                    ) : order.presetRateAmount ? (
-                      <div className="flex flex-col items-end gap-0.5">
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
-                          {autoShopping && <Zap size={10} className="fill-amber-400 text-amber-600 shrink-0" />}
-                          {fmt(order.presetRateAmount)}
-                        </span>
-                        <CarrierLogo carrierCode={order.presetRateCarrier} serviceName={order.presetRateService} size={22} />
-                        {order.presetRateService && (
-                          <span className="text-[9px] text-gray-400 text-right whitespace-nowrap">{order.presetRateService}</span>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-gray-300 text-[10px]">—</span>
-                    )
                     })()}
-                    {(order.autoProcessStatus === 'AUTO_PROCESSED' || order.autoProcessStatus === 'SKIPPED') && (
-                      <div className="mt-1 flex justify-end">
-                        <AutoProcessOrderBadge status={order.autoProcessStatus} reason={order.autoProcessSkipReason} />
-                      </div>
-                    )}
                   </td>
                   {/* Action column */}
                   {showProcessCol && (
