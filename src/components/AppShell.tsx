@@ -1,27 +1,33 @@
 'use client'
 import { AuthProvider, useAuth } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
-import { useRouter } from 'next/navigation'
+import { useRouter, usePathname } from 'next/navigation'
 import { useEffect } from 'react'
 import TopNav from './TopNav'
 
 function AppShellInner({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
   const router = useRouter()
+  const pathname = usePathname()
+
+  // Scoped-role users are normally bounced to their home from internal pages.
+  // Exception: CS Beta is open to Marketplace CS agents (primary OR secondary
+  // role), so don't bounce a CS agent who is viewing /cs-beta.
+  const isCsAgent = user?.role === 'MARKETPLACE_CS' || (user?.secondaryRoles ?? []).includes('MARKETPLACE_CS')
+  const allowHere = !!pathname?.startsWith('/cs-beta') && isCsAgent
 
   useEffect(() => {
-    if (!loading && user?.role === 'CLIENT') {
+    if (loading || allowHere) return
+    if (user?.role === 'CLIENT') {
       router.replace('/client/inventory')
-    }
-    if (!loading && user?.role === 'RESOLUTION_PROVIDER') {
+    } else if (user?.role === 'RESOLUTION_PROVIDER') {
       router.replace('/cases')
-    }
-    if (!loading && user?.role === 'MARKETPLACE_CS') {
+    } else if (user?.role === 'MARKETPLACE_CS') {
       router.replace('/customer-service')
     }
-  }, [user, loading, router])
+  }, [user, loading, router, allowHere])
 
-  if (!loading && (user?.role === 'CLIENT' || user?.role === 'RESOLUTION_PROVIDER' || user?.role === 'MARKETPLACE_CS')) return null
+  if (!loading && !allowHere && (user?.role === 'CLIENT' || user?.role === 'RESOLUTION_PROVIDER' || user?.role === 'MARKETPLACE_CS')) return null
 
   return (
     <div className="flex flex-col min-h-screen">
