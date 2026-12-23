@@ -320,9 +320,9 @@ export default function TopNav() {
   }
 
   return (
-    <header className="sticky top-0 z-30 bg-gradient-to-b from-amazon-dark to-[#1a1f2e] text-white shadow-lg">
+    <header className="sticky top-0 z-30 bg-gradient-to-b from-amazon-dark to-[#1a1f2e] text-white shadow-lg overflow-x-hidden">
       {/* Row 1: Logo, search boxes, controls */}
-      <div className="flex items-center gap-3 px-4 h-12 border-b border-white/[0.06]">
+      <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 h-12 border-b border-white/[0.06] min-w-0">
 
         {/* Logo */}
         <Link href="/" className="flex items-center gap-2 mr-2 shrink-0 group">
@@ -443,7 +443,7 @@ export default function TopNav() {
           {/* Hamburger */}
           <button
             onClick={() => setMobileOpen(v => !v)}
-            className="text-white/80 hover:text-white p-1"
+            className="text-white/80 hover:text-white h-11 w-11 inline-flex items-center justify-center"
             aria-label="Toggle navigation"
           >
             {mobileOpen ? <X size={20} /> : <Menu size={20} />}

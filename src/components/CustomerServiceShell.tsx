@@ -9,8 +9,8 @@ function CustomerServiceHeader() {
   const { user, signOut } = useAuth()
 
   return (
-    <header className="sticky top-0 z-30 bg-gradient-to-b from-amazon-dark to-[#1a1f2e] text-white shadow-lg">
-      <div className="flex items-center gap-3 px-4 h-12">
+    <header className="sticky top-0 z-30 bg-gradient-to-b from-amazon-dark to-[#1a1f2e] text-white shadow-lg overflow-x-hidden">
+      <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 min-h-12 py-1.5 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" fill="none" className="h-7 w-auto shrink-0">
             <defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stopColor="#1B5EA6"/><stop offset="100%" stopColor="#C1342C"/></linearGradient></defs>
@@ -24,24 +24,24 @@ function CustomerServiceHeader() {
           </div>
         </div>
 
-        <div className="w-px h-6 bg-white/10 shrink-0" />
-        <span className="text-sm font-medium text-gray-300">Customer Service</span>
+        <div className="hidden sm:block w-px h-6 bg-white/10 shrink-0" />
+        <span className="hidden sm:inline text-sm font-medium text-gray-300 truncate">Customer Service</span>
 
         {/* Cross-link back to the Resolution Center for multi-role users who also
             hold the Resolution Provider role. */}
         {(user?.role === 'RESOLUTION_PROVIDER' || (user?.secondaryRoles ?? []).includes('RESOLUTION_PROVIDER')) && (
-          <a href="/cases" className="ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors">
-            <Gavel size={13} /> Resolution Center
+          <a href="/cases" className="ml-1 sm:ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors min-h-[44px] sm:min-h-0 px-1">
+            <Gavel size={13} /> <span className="hidden sm:inline">Resolution Center</span>
           </a>
         )}
         {/* CS Beta is available to all Marketplace CS agents. */}
-        <a href="/cs-beta" className="ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors">
+        <a href="/cs-beta" className="ml-1 sm:ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors min-h-[44px] sm:min-h-0 px-1 shrink-0">
           <FlaskConical size={13} /> CS Beta
         </a>
 
-        <div className="flex-1" />
+        <div className="flex-1 min-w-0" />
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-full bg-gradient-to-br from-indigo-400 to-indigo-600 flex items-center justify-center text-xs font-bold text-white uppercase shrink-0 shadow-sm">
               {user?.email?.[0] ?? '?'}
@@ -50,9 +50,9 @@ function CustomerServiceHeader() {
               {user?.name ?? user?.email?.split('@')[0]}
             </span>
           </div>
-          <button onClick={signOut} className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-white transition-colors">
+          <button onClick={signOut} className="flex items-center justify-center gap-1.5 text-xs text-gray-400 hover:text-white transition-colors min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0" aria-label="Sign out">
             <LogOut size={13} />
-            Sign out
+            <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
       </div>
@@ -84,9 +84,9 @@ function CustomerServiceShellInner({ children }: { children: React.ReactNode }) 
   if (!user || !isCsAgent) return null
 
   return (
-    <div className="flex flex-col min-h-screen">
+    <div className="flex flex-col min-h-screen min-w-0 overflow-x-hidden">
       <CustomerServiceHeader />
-      <main className="flex-1 overflow-auto">{children}</main>
+      <main className="flex-1 overflow-auto min-w-0 max-w-full">{children}</main>
     </div>
   )
 }
