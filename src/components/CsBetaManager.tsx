@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import {
-  AlertCircle, CheckCircle2, Inbox, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink,
+  AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, Inbox, Loader2, MessageSquare, Package, Paperclip,
+  RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 
@@ -80,6 +80,9 @@ const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.r
 const OUTBOUND_ACCEPT = '.pdf,.png,.jpg,.jpeg,.gif,.txt,.docx,application/pdf,image/png,image/jpeg,image/gif,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const OUTBOUND_MAX_TOTAL = 10 * 1024 * 1024
 
+const TOUCH_BTN = 'min-h-[44px] lg:min-h-0'
+const FIELD = 'w-full rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2.5 py-2 lg:py-1.5 text-base sm:text-sm'
+
 function uploadCsBetaFiles(
   threadId: string,
   files: File[],
@@ -107,6 +110,13 @@ function uploadCsBetaFiles(
   })
 }
 
+function orderContextSummary(o: OrderContext): string {
+  if (!o.found || !o.order) return o.message || 'No matching order'
+  const item = o.order.items[0]?.title || o.order.items[0]?.sku || 'Order'
+  const ret = o.returns?.mfn[0]?.returnStatus || o.returns?.fba[0]?.status
+  return [item, o.order.orderStatus, ret ? `Return ${ret}` : null].filter(Boolean).join(' · ')
+}
+
 export default function CsBetaManager() {
   const [filter, setFilter] = useState<'ALL' | Status>('ALL')
   const [threads, setThreads] = useState<ThreadRow[]>([])
@@ -121,7 +131,9 @@ export default function CsBetaManager() {
   const [ingestNotice, setIngestNotice] = useState<string | null>(null)
   const [ingestError, setIngestError] = useState<string | null>(null)
   const [tab, setTab] = useState<'threads' | 'guidelines'>('threads')
+  const [sampleOpen, setSampleOpen] = useState(false)
   const ingestTimers = useRef<number[]>([])
+  const sampleMenuRef = useRef<HTMLDivElement>(null)
 
   const loadList = useCallback((opts?: { silent?: boolean }) => {
     if (!opts?.silent) setLoading(true)
@@ -140,30 +152,63 @@ export default function CsBetaManager() {
     fetch('/api/cs-beta/guidelines').then(r => r.json()).then(d => setGuidelines(d.guidelines ?? [])).catch(() => {})
   }, [])
 
+  const writeThreadParam = useCallback((id: string | null, mode: 'push' | 'replace') => {
+    const url = new URL(window.location.href)
+    if (id) url.searchParams.set('thread', id)
+    else url.searchParams.delete('thread')
+    const next = url.pathname + url.search
+    if (mode === 'push') window.history.pushState({ csBetaThread: id }, '', next)
+    else window.history.replaceState({ csBetaThread: id }, '', next)
+  }, [])
+
+  const openThread = useCallback((id: string) => {
+    setSelectedId(id)
+    writeThreadParam(id, 'push')
+  }, [writeThreadParam])
+
+  const closeThread = useCallback(() => {
+    setSelectedId(null)
+    if (window.history.state?.csBetaThread) window.history.back()
+    else writeThreadParam(null, 'replace')
+  }, [writeThreadParam])
+
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { loadGuidelines() }, [loadGuidelines])
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get('thread')
     if (id) setSelectedId(id)
+    const onPop = () => {
+      setSelectedId(new URLSearchParams(window.location.search).get('thread'))
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
   }, [])
   useEffect(() => () => {
     ingestTimers.current.forEach(id => window.clearTimeout(id))
     ingestTimers.current = []
   }, [])
+  useEffect(() => {
+    if (!sampleOpen) return
+    function onDoc(e: MouseEvent) {
+      if (!sampleMenuRef.current?.contains(e.target as Node)) setSampleOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [sampleOpen])
 
   async function loadSample() {
     setSampleBusy(true)
     try {
       await fetch('/api/cs-beta/sample', { method: 'POST' })
       loadList(); loadGuidelines()
-    } finally { setSampleBusy(false) }
+    } finally { setSampleBusy(false); setSampleOpen(false) }
   }
   async function clearSample() {
     setSampleBusy(true)
     try {
       await fetch('/api/cs-beta/sample', { method: 'DELETE' })
-      setSelectedId(null); loadList(); loadGuidelines()
-    } finally { setSampleBusy(false) }
+      setSelectedId(null); writeThreadParam(null, 'replace'); loadList(); loadGuidelines()
+    } finally { setSampleBusy(false); setSampleOpen(false) }
   }
 
   async function ingestNow() {
@@ -191,72 +236,122 @@ export default function CsBetaManager() {
     }
   }
 
+  const mobileDetail = tab === 'threads' && !!selectedId
+
   return (
-    <div className="p-4 space-y-3">
-      <div className="flex flex-wrap items-start gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-            <Sparkles size={18} className="text-amazon-blue" /> Customer Service BETA
-          </h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Maximus drafts Amazon buyer replies. Admins review them here. Approving a real thread sends the reply from the Maximus mailbox.
-          </p>
+    <div className="min-w-0 max-w-full overflow-x-hidden">
+      <div className={clsx('p-3 sm:p-4 space-y-3', mobileDetail && 'hidden lg:block')}>
+        <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-start">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+              <Sparkles size={18} className="text-amazon-blue shrink-0" /> Customer Service BETA
+            </h1>
+            <p className="text-sm text-gray-500 mt-0.5 break-words">
+              Maximus drafts Amazon buyer replies. Admins review them here. Approving a real thread sends the reply from the Maximus mailbox.
+            </p>
+            <span className={clsx('mt-2 inline-flex max-w-full lg:hidden text-[11px] px-2 py-1 rounded font-medium break-words', mailbox?.connected ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800')} title={mailbox?.reason ?? undefined}>
+              {mailbox?.connected ? `Sends from ${mailbox.address}` : 'Mailbox not connected'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 lg:ml-auto">
+            <span className={clsx('hidden lg:inline-flex text-[11px] px-2 py-1 rounded font-medium', mailbox?.connected ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800')} title={mailbox?.reason ?? undefined}>
+              {mailbox?.connected ? `Sends from ${mailbox.address}` : 'Mailbox not connected'}
+            </span>
+            <button
+              type="button"
+              onClick={ingestNow}
+              disabled={ingestBusy}
+              className={clsx('flex-1 lg:flex-none h-11 lg:h-8 px-3 lg:px-2.5 rounded-md bg-amazon-blue text-white text-sm lg:text-xs font-medium hover:bg-blue-700 disabled:opacity-50 inline-flex items-center justify-center gap-1.5', TOUCH_BTN)}
+            >
+              {ingestBusy ? <Loader2 size={16} className="animate-spin" /> : <Inbox size={16} />}
+              {ingestBusy ? 'Ingesting…' : 'Ingest Messages'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { loadList(); loadGuidelines() }}
+              className={clsx('h-11 w-11 lg:h-8 lg:w-8 shrink-0 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-50 inline-flex items-center justify-center', TOUCH_BTN)}
+              aria-label="Refresh threads"
+              title="Refresh"
+            >
+              <RefreshCcw size={16} />
+            </button>
+            <div className="relative lg:hidden" ref={sampleMenuRef}>
+              <button
+                type="button"
+                onClick={() => setSampleOpen(v => !v)}
+                className="h-11 w-11 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-50 inline-flex items-center justify-center"
+                aria-label="Sample data"
+                aria-expanded={sampleOpen}
+              >
+                {sampleBusy ? <Loader2 size={16} className="animate-spin" /> : <MoreHorizontal size={18} />}
+              </button>
+              {sampleOpen && (
+                <div className="absolute right-0 mt-1 w-48 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-lg z-20 py-1">
+                  <button type="button" onClick={loadSample} disabled={sampleBusy} className="w-full text-left px-3 py-2.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-800">
+                    Load SAMPLE data
+                  </button>
+                  <button type="button" onClick={clearSample} disabled={sampleBusy} className="w-full text-left px-3 py-2.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-800">
+                    Clear SAMPLE data
+                  </button>
+                </div>
+              )}
+            </div>
+            <button type="button" onClick={loadSample} disabled={sampleBusy} className="hidden lg:inline-flex h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50 items-center">
+              {sampleBusy ? <Loader2 size={13} className="animate-spin inline" /> : 'Load SAMPLE data'}
+            </button>
+            <button type="button" onClick={clearSample} disabled={sampleBusy} className="hidden lg:inline-flex h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50 items-center">
+              Clear SAMPLE data
+            </button>
+          </div>
         </div>
-        <div className="ml-auto flex items-center gap-2">
-          <span className={clsx('text-[11px] px-2 py-1 rounded font-medium', mailbox?.connected ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800')} title={mailbox?.reason ?? undefined}>
-            {mailbox?.connected ? `Sends from ${mailbox.address}` : 'Mailbox not connected'}
-          </span>
-          <button
-            onClick={ingestNow}
-            disabled={ingestBusy}
-            className="h-8 px-2.5 rounded-md bg-amazon-blue text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-1.5"
-          >
-            {ingestBusy ? <Loader2 size={13} className="animate-spin" /> : <Inbox size={13} />}
-            {ingestBusy ? 'Ingesting…' : 'Ingest Messages'}
-          </button>
-          <button onClick={loadSample} disabled={sampleBusy} className="h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50">
-            {sampleBusy ? <Loader2 size={13} className="animate-spin inline" /> : 'Load SAMPLE data'}
-          </button>
-          <button onClick={clearSample} disabled={sampleBusy} className="h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50">
-            Clear SAMPLE data
-          </button>
-        </div>
-      </div>
 
-      {ingestNotice && (
-        <div className="flex items-start gap-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800">
-          <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
-          <span>{ingestNotice}</span>
-        </div>
-      )}
-      {ingestError && (
-        <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-          <AlertCircle size={14} className="mt-0.5 shrink-0" />
-          <span>{ingestError}</span>
-        </div>
-      )}
+        {ingestNotice && (
+          <div className="flex items-start gap-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800 break-words">
+            <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+            <span className="min-w-0">{ingestNotice}</span>
+          </div>
+        )}
+        {ingestError && (
+          <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 break-words">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" />
+            <span className="min-w-0">{ingestError}</span>
+          </div>
+        )}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-        <Stat label="Threads" value={String(counts.ALL ?? 0)} />
-        <Stat label="Reviewed" value={String(stats.reviewed)} />
-        <Stat label="Approved as-is" value={stats.approvalAsIsRate == null ? '—' : `${stats.approvalAsIsRate}%`} />
-        <Stat label="Avg confidence" value={stats.averageConfidence == null ? '—' : `${stats.averageConfidence}%`} />
-      </div>
+        <div className="grid grid-cols-4 gap-1.5 lg:gap-2">
+          <Stat label="Threads" value={String(counts.ALL ?? 0)} />
+          <Stat label="Reviewed" value={String(stats.reviewed)} />
+          <Stat label="As-is" desktopLabel="Approved as-is" value={stats.approvalAsIsRate == null ? '—' : `${stats.approvalAsIsRate}%`} />
+          <Stat label="Conf." desktopLabel="Avg confidence" value={stats.averageConfidence == null ? '—' : `${stats.averageConfidence}%`} />
+        </div>
 
-      <div className="flex gap-2 text-xs">
-        <button onClick={() => setTab('threads')} className={clsx('px-2.5 py-1 rounded font-medium', tab === 'threads' ? 'bg-amazon-blue text-white' : 'text-gray-500')}>Threads</button>
-        <button onClick={() => setTab('guidelines')} className={clsx('px-2.5 py-1 rounded font-medium', tab === 'guidelines' ? 'bg-amazon-blue text-white' : 'text-gray-500')}>Guidelines</button>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setTab('threads')} className={clsx('flex-1 lg:flex-none min-h-[44px] lg:min-h-0 px-3 lg:px-2.5 py-2 lg:py-1 rounded-md text-sm lg:text-xs font-medium', tab === 'threads' ? 'bg-amazon-blue text-white' : 'text-gray-500 bg-white lg:bg-transparent border border-gray-200 lg:border-0')}>Threads</button>
+          <button type="button" onClick={() => setTab('guidelines')} className={clsx('flex-1 lg:flex-none min-h-[44px] lg:min-h-0 px-3 lg:px-2.5 py-2 lg:py-1 rounded-md text-sm lg:text-xs font-medium', tab === 'guidelines' ? 'bg-amazon-blue text-white' : 'text-gray-500 bg-white lg:bg-transparent border border-gray-200 lg:border-0')}>Guidelines</button>
+        </div>
       </div>
 
       {tab === 'guidelines' ? (
-        <GuidelinesPanel guidelines={guidelines} onChanged={loadGuidelines} />
+        <div className="px-3 sm:px-4 pb-4">
+          <GuidelinesPanel guidelines={guidelines} onChanged={loadGuidelines} />
+        </div>
       ) : (
-        <div className="flex h-[calc(100vh-16rem)] gap-4">
-          <div className="w-96 shrink-0 flex flex-col border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-            <div className="flex flex-wrap gap-1 p-2 border-b border-gray-100 dark:border-gray-800">
+        <div className={clsx(
+          'flex flex-col lg:flex-row min-w-0 min-h-0 lg:h-[calc(100vh-16rem)] lg:gap-4 lg:px-4 lg:pb-4',
+          mobileDetail ? 'h-[calc(100dvh-3rem)]' : 'px-3 sm:px-4 pb-4',
+        )}>
+          <div className={clsx(
+            'w-full lg:w-96 shrink-0 flex-col border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-white dark:bg-gray-900 min-w-0',
+            selectedId ? 'hidden lg:flex' : 'flex',
+            'min-h-[50vh] lg:min-h-0 lg:h-full',
+          )}>
+            <div className="flex gap-1.5 p-2 border-b border-gray-100 dark:border-gray-800 overflow-x-auto no-scrollbar lg:flex-wrap">
               {(['ALL', 'NEEDS_REVIEW', 'APPROVED', 'SENT', 'REJECTED', 'SEND_FAILED'] as const).map(s => (
-                <button key={s} onClick={() => { setFilter(s); setSelectedId(null) }}
-                  className={clsx('px-2 py-0.5 rounded text-[11px] font-medium', filter === s ? 'bg-amazon-blue text-white' : 'text-gray-500 hover:text-gray-700')}>
+                <button key={s} type="button" onClick={() => { setFilter(s); setSelectedId(null); writeThreadParam(null, 'replace') }}
+                  className={clsx(
+                    'shrink-0 whitespace-nowrap min-h-[44px] lg:min-h-0 px-3 lg:px-2 py-2 lg:py-0.5 rounded-md lg:rounded text-xs lg:text-[11px] font-medium',
+                    filter === s ? 'bg-amazon-blue text-white' : 'text-gray-500 hover:text-gray-700 bg-gray-50 lg:bg-transparent',
+                  )}>
                   {s === 'ALL' ? 'All' : STATUS_LABEL[s]} <span className="opacity-70">{counts[s] ?? 0}</span>
                 </button>
               ))}
@@ -265,24 +360,29 @@ export default function CsBetaManager() {
               {loading ? <div className="p-6 text-center text-gray-400"><Loader2 className="animate-spin inline" size={16} /></div>
                 : threads.length === 0 ? <div className="p-6 text-center text-sm text-gray-400">No buyer threads yet. Maximus will post incoming messages here.</div>
                 : threads.map(t => (
-                  <button key={t.id} onClick={() => setSelectedId(t.id)}
-                    className={clsx('w-full text-left px-3 py-2.5', selectedId === t.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : 'hover:bg-gray-50 dark:hover:bg-gray-800/60')}>
-                    <div className="flex items-center gap-2">
-                      {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">SAMPLE</span>}
-                      <span className="text-xs font-mono text-gray-700 dark:text-gray-300 truncate">{t.amazonOrderId ?? 'No order #'}</span>
-                      <span className={clsx('ml-auto text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
+                  <button key={t.id} type="button" onClick={() => openThread(t.id)}
+                    className={clsx('w-full text-left px-3 py-3 lg:py-2.5 min-h-[44px]', selectedId === t.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : 'hover:bg-gray-50 dark:hover:bg-gray-800/60')}>
+                    <div className="flex items-start gap-2 min-w-0">
+                      {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold shrink-0">SAMPLE</span>}
+                      <span className="text-xs font-mono text-gray-700 dark:text-gray-300 break-all min-w-0">{t.amazonOrderId ?? 'No order #'}</span>
+                      <span className={clsx('ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
                     </div>
-                    <div className="mt-0.5 text-[11px] text-gray-500 truncate">{t.buyerName || t.buyerAlias} · {t.messageCount} msg{t.messageCount === 1 ? '' : 's'}</div>
-                    <div className="text-[11px] text-gray-400 truncate">{t.summary || t.subject || 'Waiting for Maximus summary'}</div>
+                    <div className="mt-0.5 text-[11px] text-gray-500 break-words">{t.buyerName || t.buyerAlias} · {t.messageCount} msg{t.messageCount === 1 ? '' : 's'}</div>
+                    <div className="text-[11px] text-gray-400 break-words">{t.summary || t.subject || 'Waiting for Maximus summary'}</div>
                   </button>
                 ))}
             </div>
           </div>
 
-          <div className="flex-1 min-w-0 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+          <div className={clsx(
+            'flex-1 min-w-0 border-gray-200 dark:border-gray-700 overflow-hidden bg-white dark:bg-gray-900',
+            selectedId ? 'flex flex-col' : 'hidden lg:flex lg:flex-col',
+            'lg:border lg:rounded-lg min-h-0',
+            mobileDetail ? 'h-full border-0 rounded-none' : 'border rounded-lg',
+          )}>
             {selectedId
-              ? <ThreadDetail key={selectedId} id={selectedId} onChanged={loadList} />
-              : <div className="h-full flex items-center justify-center text-sm text-gray-400">Select a thread to review the buyer conversation.</div>}
+              ? <ThreadDetail key={selectedId} id={selectedId} onChanged={loadList} onBack={closeThread} />
+              : <div className="h-full flex items-center justify-center text-sm text-gray-400 px-4 text-center">Select a thread to review the buyer conversation.</div>}
           </div>
         </div>
       )}
@@ -290,16 +390,19 @@ export default function CsBetaManager() {
   )
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, desktopLabel, value }: { label: string; desktopLabel?: string; value: string }) {
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 bg-white dark:bg-gray-900">
-      <div className="text-[10px] uppercase tracking-wide text-gray-400">{label}</div>
-      <div className="text-lg font-semibold text-gray-900 dark:text-white">{value}</div>
+    <div className="border border-gray-200 dark:border-gray-700 rounded-lg px-1.5 py-1.5 lg:px-3 lg:py-2 bg-white dark:bg-gray-900 min-w-0">
+      <div className="text-[9px] lg:text-[10px] uppercase tracking-wide text-gray-400 truncate">
+        <span className="lg:hidden">{label}</span>
+        <span className="hidden lg:inline">{desktopLabel ?? label}</span>
+      </div>
+      <div className="text-sm lg:text-lg font-semibold text-gray-900 dark:text-white truncate">{value}</div>
     </div>
   )
 }
 
-function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
+function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => void; onBack: () => void }) {
   const [data, setData] = useState<{ thread: {
     id: string; amazonOrderId: string | null; buyerAlias: string; buyerName: string | null
     replyToAddress: string; subject: string | null; status: Status; summary: string | null
@@ -317,6 +420,7 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
   const [uploading, setUploading] = useState(false)
   const [uploadPct, setUploadPct] = useState(0)
   const [uploadError, setUploadError] = useState<string | null>(null)
+  const [orderOpen, setOrderOpen] = useState(false)
   // Internal order opened in an overlay modal (blue Order ID in the sidebar).
   const [orderModalId, setOrderModalId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -385,50 +489,87 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
   if (loading || !data) return <div className="h-full flex items-center justify-center text-gray-400"><Loader2 className="animate-spin" size={18} /></div>
   const t = data.thread
   const o = data.orderContext
+  const buyerLabel = t.buyerName || t.buyerAlias
 
   return (
-    <div className="h-full flex flex-col">
-      <div className="px-4 py-2.5 border-b border-gray-100 dark:border-gray-800 flex items-center gap-2">
-        {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">SAMPLE</span>}
+    <div className="h-full flex flex-col min-w-0">
+      <div className="lg:hidden sticky top-0 z-20 shrink-0 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-1.5 py-1.5">
+        <div className="flex items-center gap-1 min-w-0">
+          <button type="button" onClick={onBack} className="h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-md text-gray-700 dark:text-gray-200 active:bg-gray-100" aria-label="Back to threads">
+            <ChevronLeft size={22} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-sm font-semibold text-gray-900 dark:text-white truncate">{buyerLabel}</span>
+              <span className={clsx('shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
+            </div>
+            <div className="text-[11px] font-mono text-gray-500 break-all">{t.amazonOrderId ?? 'No order number'}</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="hidden lg:flex px-4 py-2.5 border-b border-gray-100 dark:border-gray-800 items-center gap-2 min-w-0">
+        {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold shrink-0">SAMPLE</span>}
         {t.amazonOrderId ? (
           <a
             href={`https://sellercentral.amazon.com/orders-v3/order/${t.amazonOrderId}`}
             target="_blank" rel="noopener noreferrer"
             title="Open this order on Amazon Seller Central"
-            className="group inline-flex items-center gap-1 text-sm font-bold font-mono text-gray-900 dark:text-white hover:text-amazon-orange"
+            className="group inline-flex items-center gap-1 text-sm font-bold font-mono text-gray-900 dark:text-white hover:text-amazon-orange min-w-0"
           >
-            {t.amazonOrderId}
-            <ExternalLink size={12} className="opacity-0 group-hover:opacity-100 text-gray-400" />
+            <span className="break-all">{t.amazonOrderId}</span>
+            <ExternalLink size={12} className="opacity-0 group-hover:opacity-100 text-gray-400 shrink-0" />
           </a>
         ) : (
           <span className="text-sm font-bold font-mono text-gray-900 dark:text-white">No order number</span>
         )}
-        <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
-        <span className="text-xs text-gray-500 truncate">{t.buyerName || t.buyerAlias}</span>
+        <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
+        <span className="text-xs text-gray-500 truncate min-w-0">{buyerLabel}</span>
       </div>
 
-      <div className="flex-1 min-h-0 flex">
-        <div className="flex-1 min-w-0 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+        <div className="flex-1 min-w-0 overflow-y-auto p-3 lg:p-4 space-y-3 lg:space-y-4">
           {t.isSample && (
-            <div className="text-xs rounded-md bg-purple-50 text-purple-800 px-3 py-2">
+            <div className="text-xs rounded-md bg-purple-50 text-purple-800 px-3 py-2 break-words">
               SAMPLE data for UI review. This is not a real buyer conversation and will never be emailed.
             </div>
           )}
+
+          <section className="lg:hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setOrderOpen(v => !v)}
+              className="w-full min-h-[44px] px-3 py-2.5 flex items-center gap-2 text-left"
+              aria-expanded={orderOpen}
+            >
+              <Package size={14} className="text-gray-500 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-gray-800 dark:text-gray-100">Order Context</div>
+                <div className="text-[11px] text-gray-500 break-words">{orderContextSummary(o)}</div>
+              </div>
+              <ChevronDown size={16} className={clsx('text-gray-400 shrink-0 transition-transform', orderOpen && 'rotate-180')} />
+            </button>
+            {orderOpen && (
+              <div className="px-3 pb-3">
+                <OrderContextBody o={o} onOpenOrder={setOrderModalId} />
+              </div>
+            )}
+          </section>
 
           <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/40 overflow-hidden">
             <h2 className="flex items-center gap-2 px-3.5 py-2.5 border-b border-gray-100 dark:border-gray-800 text-sm font-bold text-gray-800 dark:text-gray-100">
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-indigo-100 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-300"><MessageSquare size={14} /></span>
               Buyer Thread
             </h2>
-            <div className="space-y-2 p-3.5">
+            <div className="space-y-2 p-3 lg:p-3.5">
               {t.messages.map(m => (
-                <div key={m.id} className={clsx('flex', m.direction === 'OUTBOUND' ? 'justify-end' : 'justify-start')}>
-                  <div className={clsx('max-w-[85%] rounded-lg px-3 py-2', m.direction === 'OUTBOUND' ? 'bg-indigo-50 dark:bg-indigo-900/30' : 'bg-gray-100 dark:bg-gray-800')}>
-                    <div className="flex items-center gap-2 text-[10px] text-gray-500 mb-0.5">
-                      <span className="font-semibold text-gray-700 dark:text-gray-300">{m.direction === 'OUTBOUND' ? 'Seller reply' : m.sender}</span>
-                      <span>{fmtDT(m.receivedAt)}</span>
+                <div key={m.id} className={clsx('flex min-w-0', m.direction === 'OUTBOUND' ? 'justify-end' : 'justify-start')}>
+                  <div className={clsx('max-w-[92%] lg:max-w-[85%] min-w-0 rounded-lg px-3 py-2', m.direction === 'OUTBOUND' ? 'bg-indigo-50 dark:bg-indigo-900/30' : 'bg-gray-100 dark:bg-gray-800')}>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-gray-500 mb-0.5">
+                      <span className="font-semibold text-gray-700 dark:text-gray-300 break-all">{m.direction === 'OUTBOUND' ? 'Seller reply' : m.sender}</span>
+                      <span className="shrink-0">{fmtDT(m.receivedAt)}</span>
                     </div>
-                    <p className="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{m.bodyText}</p>
+                    <p className="text-sm lg:text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{m.bodyText}</p>
                     <Thumbs attachments={m.attachments} />
                   </div>
                 </div>
@@ -441,11 +582,11 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-sky-100 text-sky-600 dark:bg-sky-900/40 dark:text-sky-300"><FileText size={14} /></span>
               Inquiry Summary
             </h2>
-            <p className="px-3.5 py-3 text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{t.summary || 'Maximus has not posted a summary yet.'}</p>
+            <p className="px-3.5 py-3 text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{t.summary || 'Maximus has not posted a summary yet.'}</p>
           </section>
 
           <section className="rounded-xl border border-violet-200 dark:border-violet-800/60 bg-white dark:bg-gray-900/40 overflow-hidden ring-1 ring-violet-100 dark:ring-violet-900/30">
-            <h2 className="flex items-center gap-2 px-3.5 py-2.5 border-b border-violet-100 dark:border-violet-900/40 text-sm font-bold text-gray-800 dark:text-gray-100 bg-violet-50/60 dark:bg-violet-900/10">
+            <h2 className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 border-b border-violet-100 dark:border-violet-900/40 text-sm font-bold text-gray-800 dark:text-gray-100 bg-violet-50/60 dark:bg-violet-900/10">
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300"><Sparkles size={14} /></span>
               Maximus&rsquo; Proposed Response
               {t.confidence != null && (
@@ -455,44 +596,47 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
               )}
             </h2>
             <div className="px-3.5 py-3">
-              {t.confidenceReason && <p className="text-[11px] text-gray-500 mb-2">{t.confidenceReason}</p>}
-              <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{t.proposedResponse || 'No proposed response yet.'}</p>
+              {t.confidenceReason && <p className="text-[11px] text-gray-500 mb-2 break-words">{t.confidenceReason}</p>}
+              <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{t.proposedResponse || 'No proposed response yet.'}</p>
               {t.approvedResponse && t.approvedResponse !== t.proposedResponse && (
-                <div className="mt-2 text-xs text-gray-600"><span className="font-semibold">Approved text:</span> {t.approvedResponse}</div>
+                <div className="mt-2 text-xs text-gray-600 break-words"><span className="font-semibold">Approved text:</span> {t.approvedResponse}</div>
               )}
             </div>
           </section>
 
-          <section className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-gray-900/40 ring-1 ring-amber-100 dark:ring-amber-900/30 p-3.5 space-y-2.5">
+          <section className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-gray-900/40 ring-1 ring-amber-100 dark:ring-amber-900/30 p-3 lg:p-3.5 space-y-2.5">
             <h2 className="flex items-center gap-2 text-sm font-bold text-gray-800 dark:text-gray-100">
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-300"><Shield size={14} /></span>
               Administrator Feedback
             </h2>
-            <div className="flex flex-wrap gap-2 text-xs">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 text-sm lg:text-xs">
               {([
                 ['APPROVE_AS_IS', 'Good as-is', CheckCircle2],
                 ['EDIT_AND_APPROVE', 'Edit and approve', RefreshCcw],
                 ['REJECT', 'Reject', XCircle],
               ] as const).map(([value, label, Icon]) => (
-                <button key={value} onClick={() => setDecision(value)}
-                  className={clsx('inline-flex items-center gap-1 px-2.5 py-1 rounded-md border', decision === value ? 'border-amazon-blue bg-indigo-50 text-amazon-blue' : 'border-gray-300 text-gray-600')}>
-                  <Icon size={12} /> {label}
+                <button key={value} type="button" onClick={() => setDecision(value)}
+                  className={clsx(
+                    'inline-flex items-center justify-center gap-1.5 min-h-[44px] lg:min-h-0 px-3 lg:px-2.5 py-2 lg:py-1 rounded-md border w-full sm:w-auto',
+                    decision === value ? 'border-amazon-blue bg-indigo-50 text-amazon-blue' : 'border-gray-300 text-gray-600',
+                  )}>
+                  <Icon size={14} /> {label}
                 </button>
               ))}
             </div>
             {decision === 'EDIT_AND_APPROVE' && (
               <textarea value={edited} onChange={e => setEdited(e.target.value)} rows={5}
-                className="w-full rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2.5 py-1.5 text-xs" />
+                className={FIELD} />
             )}
             {t.status !== 'SENT' && decision !== 'REJECT' && (
-              <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-600 px-2.5 py-2 space-y-2">
-                <div className="flex items-center gap-2">
+              <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-600 px-2.5 py-2 space-y-2 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading || saving}
-                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
-                    {uploading ? <Loader2 size={13} className="animate-spin" /> : <Paperclip size={13} />}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] lg:h-8 lg:min-h-0 px-3 lg:px-2.5 rounded-md border border-gray-300 text-sm lg:text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                    {uploading ? <Loader2 size={14} className="animate-spin" /> : <Paperclip size={14} />}
                     Attach files
                   </button>
-                  <span className="text-[11px] text-gray-400">PDF, PNG, JPG, GIF, TXT, DOCX · 10 MB total</span>
+                  <span className="text-[11px] text-gray-400 break-words">PDF, PNG, JPG, GIF, TXT, DOCX · 10 MB total</span>
                 </div>
                 <input ref={fileRef} type="file" multiple hidden accept={OUTBOUND_ACCEPT} onChange={e => onPickFiles(e.target.files)} />
                 {uploading && (
@@ -506,35 +650,35 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
                 {queued.length > 0 && (
                   <ul className="space-y-1">
                     {queued.map((a, i) => (
-                      <li key={`${a.url ?? a.filename}-${i}`} className="flex items-center gap-2 text-[11px] text-gray-700 dark:text-gray-300">
-                        <Paperclip size={11} className="text-gray-400 shrink-0" />
-                        <span className="truncate">{a.filename}</span>
+                      <li key={`${a.url ?? a.filename}-${i}`} className="flex items-center gap-2 text-xs lg:text-[11px] text-gray-700 dark:text-gray-300 min-w-0">
+                        <Paperclip size={12} className="text-gray-400 shrink-0" />
+                        <span className="truncate min-w-0">{a.filename}</span>
                         <span className="text-gray-400 shrink-0">{fmtSize(a.size)}</span>
                         <button type="button" onClick={() => removeQueued(a)} disabled={uploading || saving}
-                          className="ml-auto text-gray-400 hover:text-red-500" title={`Remove ${a.filename}`}>
-                          <X size={12} />
+                          className="ml-auto h-11 w-11 lg:h-auto lg:w-auto shrink-0 inline-flex items-center justify-center text-gray-400 hover:text-red-500" title={`Remove ${a.filename}`} aria-label={`Remove ${a.filename}`}>
+                          <X size={14} />
                         </button>
                       </li>
                     ))}
                   </ul>
                 )}
-                {uploadError && <p className="text-xs text-red-600">{uploadError}</p>}
+                {uploadError && <p className="text-xs text-red-600 break-words">{uploadError}</p>}
               </div>
             )}
             <textarea value={reason} onChange={e => setReason(e.target.value)} rows={2} placeholder="Why is this the right call?"
-              className="w-full rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2.5 py-1.5 text-xs" />
-            {error && <p className="text-xs text-red-600">{error}</p>}
-            <button onClick={submit} disabled={saving || uploading} className="h-8 px-3 rounded-md bg-amazon-blue text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50">
+              className={FIELD} />
+            {error && <p className="text-xs text-red-600 break-words">{error}</p>}
+            <button type="button" onClick={submit} disabled={saving || uploading} className="w-full lg:w-auto min-h-[44px] lg:h-8 lg:min-h-0 px-3 rounded-md bg-amazon-blue text-white text-sm lg:text-xs font-medium hover:bg-blue-700 disabled:opacity-50">
               {saving ? <Loader2 size={13} className="animate-spin inline" /> : 'Save feedback'}
             </button>
-            <p className="text-[11px] text-gray-400">
+            <p className="text-[11px] text-gray-400 break-words">
               {t.isSample
                 ? 'Approving a SAMPLE thread records feedback and does not email anyone.'
                 : 'Approving sends the approved text to the buyer from the Maximus mailbox.'}
             </p>
             {(t.status === 'SEND_FAILED' || (t.status === 'APPROVED' && !t.isSample)) && (
               <div className={clsx(
-                'rounded-md px-2.5 py-2 text-xs space-y-1',
+                'rounded-md px-2.5 py-2 text-xs space-y-1 break-words',
                 t.status === 'SEND_FAILED' ? 'bg-red-50 text-red-800' : 'bg-blue-50 text-blue-900',
               )}>
                 <div className="font-semibold">{t.status === 'SEND_FAILED' ? 'Send failed' : 'Approved reply not sent yet'}</div>
@@ -544,10 +688,10 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
                     || 'The approved reply was not sent.'}
                 </div>
                 {queued.length > 0 && (
-                  <div className="text-[11px]">Queued attachments will be included on retry: {queued.map(a => a.filename).join(', ')}</div>
+                  <div className="text-[11px] break-words">Queued attachments will be included on retry: {queued.map(a => a.filename).join(', ')}</div>
                 )}
                 {!t.isSample && (
-                  <button onClick={async () => {
+                  <button type="button" onClick={async () => {
                     setSaving(true); setError(null)
                     try {
                       const res = await fetch(`/api/cs-beta/${id}/send`, { method: 'POST' })
@@ -556,7 +700,7 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
                       load(); onChanged()
                     } finally { setSaving(false) }
                   }} className={clsx(
-                    'h-7 px-2 rounded-md border text-xs font-medium',
+                    'w-full lg:w-auto min-h-[44px] lg:h-7 lg:min-h-0 px-3 lg:px-2 rounded-md border text-sm lg:text-xs font-medium',
                     t.status === 'SEND_FAILED' ? 'border-red-300' : 'border-blue-300',
                   )}>{t.status === 'SEND_FAILED' ? 'Retry send' : 'Send approved reply'}</button>
                 )}
@@ -566,7 +710,7 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
             {t.feedback.length > 0 && (
               <div className="pt-2 border-t border-gray-100 dark:border-gray-800 space-y-2">
                 {t.feedback.map(f => (
-                  <div key={f.id} className="text-xs">
+                  <div key={f.id} className="text-xs break-words">
                     <div className="font-medium text-gray-700 dark:text-gray-300">{f.decision.replaceAll('_', ' ')} · {f.reviewerName} · {fmtDT(f.createdAt)}</div>
                     <div className="text-gray-500">{f.reason}</div>
                   </div>
@@ -576,96 +720,105 @@ function ThreadDetail({ id, onChanged }: { id: string; onChanged: () => void }) 
           </section>
         </div>
 
-        <aside className="w-80 shrink-0 border-l border-gray-100 dark:border-gray-800 overflow-y-auto p-3 text-xs space-y-2 bg-gray-50/50 dark:bg-gray-900/40">
-          <div className="flex items-center gap-1.5 font-semibold text-gray-700 dark:text-gray-300"><Package size={13} /> Order data</div>
-          {!o.found ? (
-            <div className="rounded-md bg-amber-50 text-amber-900 px-2 py-2 flex gap-1.5">
-              <AlertCircle size={13} className="shrink-0 mt-0.5" />
-              <span>{o.message}</span>
-            </div>
-          ) : o.order && (
-            <>
-              <button
-                type="button"
-                onClick={() => o.order && setOrderModalId(o.order.id)}
-                title="Open the full order in a panel"
-                className="font-mono text-amazon-blue hover:underline text-left"
-              >
-                {o.order.amazonOrderId}{o.order.olmNumber != null ? ` · OLM-${o.order.olmNumber}` : ''}
-              </button>
-              <KV k="Order date" v={fmtD(o.order.purchaseDate)} />
-              <KV k="Amazon status" v={o.order.orderStatus} />
-              <KV k="Workflow" v={o.order.workflowStatus} />
-              <KV k="Customer" v={o.order.shipToName ?? '—'} />
-              <KV k="Ship to" v={[o.order.shipToCity, o.order.shipToState].filter(Boolean).join(', ') || '—'} />
-              <KV k="Total" v={money(o.order.orderTotal, o.order.currency)} />
-              {o.order.isBuyerRequestedCancel && <KV k="Cancel request" v={o.order.buyerCancelReason || 'Yes'} />}
-              {o.order.replacedOrderId && <KV k="Replaces" v={o.order.replacedOrderId} />}
-              {o.order.packages.map((p, i) => (
-                <KV key={i} k={i === 0 ? 'Tracking' : `Package ${i + 1}`} v={`${p.carrier ?? '—'} ${p.trackingNumber ?? ''}`.trim()} />
-              ))}
-              {o.order.internalNotes && (
-                <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
-                  <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Internal notes</div>
-                  <p className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{o.order.internalNotes}</p>
-                </div>
-              )}
-              <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
-                <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Items</div>
-                {o.order.items.map((it, i) => (
-                  <div key={i} className="mb-1">
-                    <div className="text-gray-700 dark:text-gray-300 leading-tight">{it.title ?? it.sku ?? '—'}</div>
-                    <div className="text-gray-400">{it.sku} · qty {it.quantity}{it.grade ? ` · ${it.grade}` : ''} · {money(it.itemPrice, o.order!.currency)}</div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {(o.returns?.mfn.length || o.returns?.fba.length) ? (
-            <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
-              <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Returns</div>
-              {o.returns?.mfn.map((r, i) => (
-                <div key={`m${i}`} className="mb-1 text-gray-700 dark:text-gray-300">
-                  MFN {r.returnStatus ?? '—'} · {r.returnReason ?? '—'}{r.resolution ? ` · ${r.resolution}` : ''}
-                  {r.buyerComment && <div className="text-gray-500">{r.buyerComment}</div>}
-                </div>
-              ))}
-              {o.returns?.fba.map((r, i) => (
-                <div key={`f${i}`} className="mb-1 text-gray-700 dark:text-gray-300">FBA {r.status ?? '—'} · {r.reason ?? r.sku}</div>
-              ))}
-            </div>
-          ) : null}
-
-          {(o.refunds && (o.refunds.finances.length + o.refunds.fba.length + o.refunds.issued.length) > 0) && (
-            <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
-              <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Refunds</div>
-              {o.refunds.finances.map((r, i) => <div key={`rf${i}`}>Finance {money(r.amount, 'USD')} · {fmtD(r.postedDate)}</div>)}
-              {o.refunds.fba.map((r, i) => <div key={`rfa${i}`}>FBA {money(r.refundAmount, 'USD')} · {fmtD(r.refundDate)}</div>)}
-              {o.refunds.issued.map((r, i) => <div key={`ri${i}`}>Issued {money(r.amount, 'USD')} · {r.reason}</div>)}
-            </div>
-          )}
-
-          {o.replacements && o.replacements.length > 0 && (
-            <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
-              <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Replacements</div>
-              {o.replacements.map((r, i) => <div key={i}>{r.replacementOrderId} · {r.title}</div>)}
-            </div>
-          )}
+        <aside className="hidden lg:block w-80 shrink-0 border-l border-gray-100 dark:border-gray-800 overflow-y-auto p-3 text-xs space-y-2 bg-gray-50/50 dark:bg-gray-900/40">
+          <OrderContextBody o={o} onOpenOrder={setOrderModalId} />
         </aside>
       </div>
 
       {orderModalId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4" onClick={() => setOrderModalId(null)}>
-          <div className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-gray-50 dark:bg-gray-900 rounded-xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
-            <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900">
-              <h2 className="text-sm font-semibold text-gray-900 dark:text-white font-mono">Order {o.order?.amazonOrderId}</h2>
-              <button onClick={() => setOrderModalId(null)} className="text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label="Close"><X size={18} /></button>
+        <div className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => setOrderModalId(null)}>
+          <div className="w-full max-w-5xl h-[100dvh] sm:h-auto sm:max-h-[92vh] flex flex-col bg-gray-50 dark:bg-gray-900 sm:rounded-xl shadow-2xl overflow-hidden min-w-0" onClick={e => e.stopPropagation()}>
+            <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 py-2 sm:py-3 border-b border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 min-w-0">
+              <h2 className="text-sm font-semibold text-gray-900 dark:text-white font-mono break-all min-w-0">Order {o.order?.amazonOrderId}</h2>
+              <button type="button" onClick={() => setOrderModalId(null)} className="h-11 w-11 sm:h-8 sm:w-8 shrink-0 inline-flex items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label="Close"><X size={18} /></button>
             </div>
-            <div className="flex-1 overflow-y-auto overscroll-contain">
-              <OrderDetailView orderId={orderModalId} />
+            <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain min-w-0">
+              <OrderDetailView orderId={orderModalId} embedded onBack={() => setOrderModalId(null)} />
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function OrderContextBody({ o, onOpenOrder }: { o: OrderContext; onOpenOrder: (id: string) => void }) {
+  return (
+    <div className="text-xs space-y-2 min-w-0">
+      <div className="hidden lg:flex items-center gap-1.5 font-semibold text-gray-700 dark:text-gray-300"><Package size={13} /> Order data</div>
+      {!o.found ? (
+        <div className="rounded-md bg-amber-50 text-amber-900 px-2 py-2 flex gap-1.5">
+          <AlertCircle size={13} className="shrink-0 mt-0.5" />
+          <span className="break-words min-w-0">{o.message}</span>
+        </div>
+      ) : o.order && (
+        <>
+          <button
+            type="button"
+            onClick={() => o.order && onOpenOrder(o.order.id)}
+            title="Open the full order in a panel"
+            className="font-mono text-amazon-blue hover:underline text-left break-all min-h-[44px] lg:min-h-0"
+          >
+            {o.order.amazonOrderId}{o.order.olmNumber != null ? ` · OLM-${o.order.olmNumber}` : ''}
+          </button>
+          <KV k="Order date" v={fmtD(o.order.purchaseDate)} />
+          <KV k="Amazon status" v={o.order.orderStatus} />
+          <KV k="Workflow" v={o.order.workflowStatus} />
+          <KV k="Customer" v={o.order.shipToName ?? '—'} />
+          <KV k="Ship to" v={[o.order.shipToCity, o.order.shipToState].filter(Boolean).join(', ') || '—'} />
+          <KV k="Total" v={money(o.order.orderTotal, o.order.currency)} />
+          {o.order.isBuyerRequestedCancel && <KV k="Cancel request" v={o.order.buyerCancelReason || 'Yes'} />}
+          {o.order.replacedOrderId && <KV k="Replaces" v={o.order.replacedOrderId} />}
+          {o.order.packages.map((p, i) => (
+            <KV key={i} k={i === 0 ? 'Tracking' : `Package ${i + 1}`} v={`${p.carrier ?? '—'} ${p.trackingNumber ?? ''}`.trim()} />
+          ))}
+          {o.order.internalNotes && (
+            <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
+              <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Internal notes</div>
+              <p className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words">{o.order.internalNotes}</p>
+            </div>
+          )}
+          <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
+            <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Items</div>
+            {o.order.items.map((it, i) => (
+              <div key={i} className="mb-1 min-w-0">
+                <div className="text-gray-700 dark:text-gray-300 leading-tight break-words">{it.title ?? it.sku ?? '—'}</div>
+                <div className="text-gray-400 break-all">{it.sku} · qty {it.quantity}{it.grade ? ` · ${it.grade}` : ''} · {money(it.itemPrice, o.order!.currency)}</div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {(o.returns?.mfn.length || o.returns?.fba.length) ? (
+        <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
+          <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Returns</div>
+          {o.returns?.mfn.map((r, i) => (
+            <div key={`m${i}`} className="mb-1 text-gray-700 dark:text-gray-300 break-words">
+              MFN {r.returnStatus ?? '—'} · {r.returnReason ?? '—'}{r.resolution ? ` · ${r.resolution}` : ''}
+              {r.buyerComment && <div className="text-gray-500 break-words">{r.buyerComment}</div>}
+              {r.trackingNumber && <div className="text-gray-500 break-all">{r.trackingNumber}</div>}
+            </div>
+          ))}
+          {o.returns?.fba.map((r, i) => (
+            <div key={`f${i}`} className="mb-1 text-gray-700 dark:text-gray-300 break-words">FBA {r.status ?? '—'} · {r.reason ?? r.sku}</div>
+          ))}
+        </div>
+      ) : null}
+
+      {(o.refunds && (o.refunds.finances.length + o.refunds.fba.length + o.refunds.issued.length) > 0) && (
+        <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
+          <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Refunds</div>
+          {o.refunds.finances.map((r, i) => <div key={`rf${i}`} className="break-words">Finance {money(r.amount, 'USD')} · {fmtD(r.postedDate)}</div>)}
+          {o.refunds.fba.map((r, i) => <div key={`rfa${i}`} className="break-words">FBA {money(r.refundAmount, 'USD')} · {fmtD(r.refundDate)}</div>)}
+          {o.refunds.issued.map((r, i) => <div key={`ri${i}`} className="break-words">Issued {money(r.amount, 'USD')} · {r.reason}</div>)}
+        </div>
+      )}
+
+      {o.replacements && o.replacements.length > 0 && (
+        <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
+          <div className="text-[10px] font-semibold text-gray-400 uppercase mb-1">Replacements</div>
+          {o.replacements.map((r, i) => <div key={i} className="break-words">{r.replacementOrderId} · {r.title}</div>)}
         </div>
       )}
     </div>
@@ -679,14 +832,14 @@ function Thumbs({ attachments }: { attachments: Attachment[] }) {
       {attachments.map((a, i) => (
         a.url ? (
           <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" title={a.filename}
-            className="block border border-gray-200 rounded-md overflow-hidden hover:border-indigo-400">
+            className="block border border-gray-200 rounded-md overflow-hidden hover:border-indigo-400 max-w-full">
             {a.contentType.startsWith('image/')
               ? <img src={a.url} alt={a.filename} className="w-20 h-20 object-cover" />
-              : <span className="flex items-center justify-center w-20 h-20 text-[10px] text-gray-500 px-1 text-center bg-gray-50">{a.filename}</span>}
+              : <span className="flex items-center justify-center w-20 h-20 text-[10px] text-gray-500 px-1 text-center bg-gray-50 break-all">{a.filename}</span>}
           </a>
         ) : (
-          <span key={i} className="inline-flex items-center gap-1 text-[10px] text-gray-500 border border-gray-200 rounded px-1.5 py-1">
-            <Paperclip size={10} /> {a.filename}
+          <span key={i} className="inline-flex items-center gap-1 text-[10px] text-gray-500 border border-gray-200 rounded px-1.5 py-1 max-w-full break-all">
+            <Paperclip size={10} className="shrink-0" /> {a.filename}
           </span>
         )
       ))}
@@ -695,7 +848,12 @@ function Thumbs({ attachments }: { attachments: Attachment[] }) {
 }
 
 function KV({ k, v }: { k: string; v: React.ReactNode }) {
-  return <div className="flex justify-between gap-2"><span className="text-gray-500">{k}</span><span className="text-gray-800 dark:text-gray-200 text-right">{v}</span></div>
+  return (
+    <div className="flex justify-between gap-2 min-w-0">
+      <span className="text-gray-500 shrink-0">{k}</span>
+      <span className="text-gray-800 dark:text-gray-200 text-right break-all min-w-0">{v}</span>
+    </div>
+  )
 }
 
 function GuidelinesPanel({ guidelines, onChanged }: { guidelines: Guideline[]; onChanged: () => void }) {
@@ -710,27 +868,27 @@ function GuidelinesPanel({ guidelines, onChanged }: { guidelines: Guideline[]; o
     onChanged()
   }
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-3">
-      <p className="text-sm text-gray-500">Approved guidelines are readable by Maximus. Proposed guidelines wait for an admin.</p>
-      <div className="flex gap-2">
+    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 lg:p-4 space-y-3 min-w-0 overflow-x-hidden">
+      <p className="text-sm text-gray-500 break-words">Approved guidelines are readable by Maximus. Proposed guidelines wait for an admin.</p>
+      <div className="flex flex-col sm:flex-row gap-2">
         <input value={body} onChange={e => setBody(e.target.value)} placeholder="Add an approved guideline"
-          className="flex-1 rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2.5 py-1.5 text-xs" />
-        <button onClick={add} className="h-8 px-3 rounded-md bg-amazon-blue text-white text-xs font-medium">Add</button>
+          className={clsx(FIELD, 'flex-1 min-w-0')} />
+        <button type="button" onClick={add} className="min-h-[44px] lg:h-8 lg:min-h-0 px-3 rounded-md bg-amazon-blue text-white text-sm lg:text-xs font-medium">Add</button>
       </div>
       <div className="space-y-2">
         {guidelines.map(g => (
-          <div key={g.id} className="border border-gray-100 dark:border-gray-800 rounded-md p-2 text-xs">
-            <div className="flex items-center gap-2 mb-1">
+          <div key={g.id} className="border border-gray-100 dark:border-gray-800 rounded-md p-2.5 lg:p-2 text-xs min-w-0">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="font-semibold">{g.status}</span>
-              <span className="text-gray-400">{g.proposedBy}</span>
+              <span className="text-gray-400 break-all min-w-0">{g.proposedBy}</span>
               {g.status === 'PROPOSED' && (
-                <span className="ml-auto flex gap-1">
-                  <button onClick={() => review(g.id, 'APPROVED')} className="px-2 py-0.5 rounded bg-green-600 text-white">Approve</button>
-                  <button onClick={() => review(g.id, 'REJECTED')} className="px-2 py-0.5 rounded border border-gray-300">Reject</button>
+                <span className="ml-auto flex gap-2 w-full sm:w-auto">
+                  <button type="button" onClick={() => review(g.id, 'APPROVED')} className="flex-1 sm:flex-none min-h-[44px] lg:min-h-0 px-3 lg:px-2 py-2 lg:py-0.5 rounded bg-green-600 text-white text-sm lg:text-xs">Approve</button>
+                  <button type="button" onClick={() => review(g.id, 'REJECTED')} className="flex-1 sm:flex-none min-h-[44px] lg:min-h-0 px-3 lg:px-2 py-2 lg:py-0.5 rounded border border-gray-300 text-sm lg:text-xs">Reject</button>
                 </span>
               )}
             </div>
-            <p className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{g.body}</p>
+            <p className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words">{g.body}</p>
           </div>
         ))}
       </div>

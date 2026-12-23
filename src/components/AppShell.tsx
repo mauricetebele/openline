@@ -30,9 +30,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   if (!loading && !allowHere && (user?.role === 'CLIENT' || user?.role === 'RESOLUTION_PROVIDER' || user?.role === 'MARKETPLACE_CS')) return null
 
   return (
-    <div className="flex flex-col min-h-screen">
+    <div className="flex flex-col min-h-screen min-w-0 overflow-x-hidden">
       <TopNav />
-      <main className="flex-1 overflow-auto">
+      <main className="flex-1 overflow-auto min-w-0 max-w-full">
         {children}
       </main>
     </div>
