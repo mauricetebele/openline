@@ -1,8 +1,9 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { cookies } from 'next/headers'
-import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine, BarChart2, Zap } from 'lucide-react'
+import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine, BarChart2, Zap, Sparkles } from 'lucide-react'
 import type { ElementType } from 'react'
+import { canAccessCsBeta, rolesFromCookieValues } from '@/lib/cs-beta/access'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,11 +18,13 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: 'Openline', statusBarStyle: 'black-translucent' },
 }
 
-type Tile = { href: string; label: string; icon: ElementType; tint: string; notEmployee?: boolean }
+type Tile = { href: string; label: string; icon: ElementType; tint: string; notEmployee?: boolean; csBeta?: boolean }
 
 // Quick links. Tiles with an /m/* href open phone-first pages; the rest open the
 // regular (desktop) pages. Reports pages are hidden from EMPLOYEE, mirroring the
 // desktop nav's `notEmployee` rule (middleware would bounce them anyway).
+// CS Beta is shown only to Admins and Marketplace CS agents (primary or secondary
+// role) — the same gate as /cs-beta.
 const TILES: Tile[] = [
   { href: '/m/scan',            label: 'SCAN',                   icon: ScanLine,      tint: 'bg-cyan-100 text-cyan-700' },
   { href: '/m/fulfillment',     label: 'Fulfillment',            icon: Package,       tint: 'bg-amazon-blue/10 text-amazon-blue' },
@@ -32,11 +35,18 @@ const TILES: Tile[] = [
   { href: '/m/marketplace-skus', label: 'Marketplace SKUs',       icon: Tags,          tint: 'bg-amber-100 text-amber-600' },
   { href: '/profitability',     label: 'Profitability',          icon: TrendingUp,    tint: 'bg-rose-100 text-rose-600', notEmployee: true },
   { href: '/m/sales-stats',     label: 'Sales Stats',            icon: BarChart2,     tint: 'bg-sky-100 text-sky-700', notEmployee: true },
+  { href: '/cs-beta',           label: 'CS Beta',                icon: Sparkles,      tint: 'bg-indigo-100 text-indigo-600', csBeta: true },
 ]
 
 export default function MobileHome() {
-  const role = cookies().get('__role')?.value
-  const tiles = TILES.filter(t => !(t.notEmployee && role === 'EMPLOYEE'))
+  const cookieStore = cookies()
+  const role = cookieStore.get('__role')?.value
+  const roles = rolesFromCookieValues(cookieStore.get('__roles')?.value, role)
+  const tiles = TILES.filter(t => {
+    if (t.notEmployee && role === 'EMPLOYEE') return false
+    if (t.csBeta && !canAccessCsBeta(roles)) return false
+    return true
+  })
 
   return (
     <div className="min-h-[100dvh] bg-gray-50 pb-[calc(env(safe-area-inset-bottom)+16px)]">
