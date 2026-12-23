@@ -57,6 +57,11 @@ interface TokenCache {
 
 let prodTokenCache: TokenCache | null = null
 let testTokenCache: TokenCache | null = null
+// De-dupe concurrent token fetches so a burst of label buys shares ONE request
+// to /oauth/token instead of hammering it (which FedEx transiently rejects).
+const tokenInflight: Record<'prod' | 'test', Promise<string> | null> = { prod: null, test: null }
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 const SANDBOX_BASE = 'https://apis-sandbox.fedex.com'
 const PROD_BASE = 'https://apis.fedex.com'
@@ -87,36 +92,60 @@ export async function loadFedExCredentials(testMode?: boolean): Promise<FedExCre
   }
 }
 
-async function getAccessToken(creds: FedExCredentials, testMode?: boolean): Promise<string> {
-  const cache = testMode ? testTokenCache : prodTokenCache
-  if (cache && Date.now() < cache.expiresAt) {
-    return cache.accessToken
-  }
-
+// Fetch a fresh token, retrying transient failures (429 / 5xx / sporadic 401 from
+// the OAuth endpoint under concurrent load) a few times before giving up.
+async function fetchFedExToken(creds: FedExCredentials, testMode?: boolean): Promise<TokenCache> {
   const base = getBaseUrl(testMode)
-  const res = await fetch(`${base}/oauth/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'client_credentials',
-      client_id: creds.clientId,
-      client_secret: creds.clientSecret,
-      ...(creds.accountNumber ? { account_number: creds.accountNumber } : {}),
-    }),
-  })
-
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`FedEx OAuth failed (${res.status}): ${text}`)
+  let last = ''
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(400 * attempt + Math.floor(Math.random() * 250))
+    let res: Response
+    try {
+      res = await fetch(`${base}/oauth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'client_credentials',
+          client_id: creds.clientId,
+          client_secret: creds.clientSecret,
+          ...(creds.accountNumber ? { account_number: creds.accountNumber } : {}),
+        }),
+      })
+    } catch (e) {
+      last = e instanceof Error ? e.message : String(e)
+      continue // network blip — retry
+    }
+    if (res.ok) {
+      const data = await res.json() as { access_token: string; expires_in: number }
+      return { accessToken: data.access_token, expiresAt: Date.now() + (data.expires_in - 60) * 1000 }
+    }
+    last = `${res.status}: ${await res.text()}`
+    // Only transient statuses are worth retrying; a real bad-credentials 400/403 is not.
+    if (![401, 408, 429, 500, 502, 503, 504].includes(res.status)) break
   }
+  throw new Error(`FedEx OAuth failed (${last})`)
+}
 
-  const data = await res.json() as { access_token: string; expires_in: number }
-  const newToken: TokenCache = {
-    accessToken: data.access_token,
-    expiresAt: Date.now() + (data.expires_in - 60) * 1000, // refresh 60s early
+async function getAccessToken(creds: FedExCredentials, testMode?: boolean, forceRefresh = false): Promise<string> {
+  const key = testMode ? 'test' : 'prod'
+  if (forceRefresh) { if (testMode) testTokenCache = null; else prodTokenCache = null }
+
+  const cache = testMode ? testTokenCache : prodTokenCache
+  if (cache && Date.now() < cache.expiresAt) return cache.accessToken
+
+  // Share a single in-flight fetch across concurrent callers.
+  if (!tokenInflight[key]) {
+    tokenInflight[key] = (async () => {
+      try {
+        const t = await fetchFedExToken(creds, testMode)
+        if (testMode) testTokenCache = t; else prodTokenCache = t
+        return t.accessToken
+      } finally {
+        tokenInflight[key] = null
+      }
+    })()
   }
-  if (testMode) testTokenCache = newToken; else prodTokenCache = newToken
-  return newToken.accessToken
+  return tokenInflight[key]!
 }
 
 async function fedexFetch(
@@ -126,9 +155,8 @@ async function fedexFetch(
   testMode?: boolean,
   method: 'POST' | 'PUT' = 'POST',
 ): Promise<unknown> {
-  const token = await getAccessToken(creds, testMode)
   const base = getBaseUrl(testMode)
-  const res = await fetch(`${base}${path}`, {
+  const call = (token: string) => fetch(`${base}${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
@@ -136,6 +164,12 @@ async function fedexFetch(
     },
     body: JSON.stringify(body),
   })
+
+  let res = await call(await getAccessToken(creds, testMode))
+  // A cached token FedEx revoked early returns 401 — refresh once and retry.
+  if (res.status === 401) {
+    res = await call(await getAccessToken(creds, testMode, true))
+  }
 
   if (!res.ok) {
     const text = await res.text()
