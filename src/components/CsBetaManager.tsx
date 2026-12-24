@@ -1,11 +1,11 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
   AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
+  RefreshCcw, Search, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
@@ -16,6 +16,7 @@ import {
   resolveCsBetaResponseLanguage,
   shouldOfferCsBetaEnglishTranslate,
 } from '@/lib/cs-beta/language'
+import { threadMatchesCsBetaSearch } from '@/lib/cs-beta/search'
 
 type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED'
 type Decision = 'APPROVE_AS_IS' | 'EDIT_AND_APPROVE' | 'REJECT'
@@ -95,6 +96,7 @@ const OUTBOUND_IMAGE_COMPRESS_OVER = 3.5 * 1024 * 1024
 const FILE_INPUT_HIDDEN = 'absolute w-px h-px p-0 -m-px overflow-hidden whitespace-nowrap border-0'
 const REWRITE_POLL_MS = 2000
 const REWRITE_POLL_TIMEOUT_MS = 90_000
+const SEARCH_DEBOUNCE_MS = 250
 
 const TOUCH_BTN = 'min-h-[44px] lg:min-h-0'
 const FIELD = 'w-full rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2.5 py-2 lg:py-1.5 text-base sm:text-sm'
@@ -210,7 +212,11 @@ export default function CsBetaManager({
   const resolvedAlertsHref = alertsHref === undefined ? (isAdmin ? '/cs-beta/alerts' : null) : alertsHref
   const [alertCount, setAlertCount] = useState(0)
   const [filter, setFilter] = useState<'ALL' | Status>('ALL')
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [threads, setThreads] = useState<ThreadRow[]>([])
+  const [unfilteredThreads, setUnfilteredThreads] = useState<ThreadRow[]>([])
+  const [searching, setSearching] = useState(false)
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [stats, setStats] = useState({ reviewed: 0, approvalAsIsRate: null as number | null, averageConfidence: null as number | null })
   const [mailbox, setMailbox] = useState<MailboxStatus | null>(null)
@@ -225,19 +231,68 @@ export default function CsBetaManager({
   const [sampleOpen, setSampleOpen] = useState(false)
   const ingestTimers = useRef<number[]>([])
   const sampleMenuRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const listRequestId = useRef(0)
+  const loadedOnce = useRef(false)
+  const loadedFilter = useRef(filter)
+  const unfilteredFilter = useRef<'ALL' | Status | null>(null)
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => setDebouncedSearch(search.trim()), SEARCH_DEBOUNCE_MS)
+    return () => window.clearTimeout(handle)
+  }, [search])
 
   const loadList = useCallback((opts?: { silent?: boolean }) => {
+    const requestId = ++listRequestId.current
+    const q = debouncedSearch
     if (!opts?.silent) setLoading(true)
-    const q = filter === 'ALL' ? '' : `?status=${filter}`
-    return fetch(`/api/cs-beta${q}`).then(r => r.json()).then(d => {
-      setThreads(d.threads ?? [])
+    else if (q) setSearching(true)
+    const params = new URLSearchParams()
+    if (filter !== 'ALL') params.set('status', filter)
+    if (q) params.set('q', q)
+    const qs = params.toString()
+    const unfilteredParams = new URLSearchParams()
+    if (filter !== 'ALL') unfilteredParams.set('status', filter)
+    const unfilteredQs = unfilteredParams.toString()
+    const needsUnfilteredCache = !!q && (unfilteredFilter.current !== filter || !!opts?.silent)
+    const unfilteredFetch = needsUnfilteredCache
+      ? fetch(`/api/cs-beta${unfilteredQs ? `?${unfilteredQs}` : ''}`).then(r => r.json()).catch(() => null)
+      : Promise.resolve(null)
+    return Promise.all([
+      fetch(`/api/cs-beta${qs ? `?${qs}` : ''}`).then(r => r.json()),
+      unfilteredFetch,
+    ]).then(([d, unfiltered]) => {
+      if (requestId !== listRequestId.current) return
+      const rows = (d.threads ?? []) as ThreadRow[]
+      setThreads(rows)
+      if (!q) {
+        setUnfilteredThreads(rows)
+        unfilteredFilter.current = filter
+      } else if (unfiltered?.threads) {
+        setUnfilteredThreads(unfiltered.threads as ThreadRow[])
+        unfilteredFilter.current = filter
+      }
       setCounts(d.counts ?? {})
       setStats(d.stats ?? { reviewed: 0, approvalAsIsRate: null, averageConfidence: null })
       setMailbox(d.mailbox ?? null)
-    }).catch(() => {}).finally(() => { if (!opts?.silent) setLoading(false) })
-  }, [filter])
+      loadedOnce.current = true
+      loadedFilter.current = filter
+    }).catch(() => {}).finally(() => {
+      if (requestId !== listRequestId.current) return
+      if (!opts?.silent) setLoading(false)
+      setSearching(false)
+    })
+  }, [filter, debouncedSearch])
   const loadListRef = useRef(loadList)
   loadListRef.current = loadList
+
+  const visibleThreads = useMemo(() => {
+    const q = search.trim()
+    if (!q) return debouncedSearch ? unfilteredThreads : threads
+    if (q === debouncedSearch) return threads
+    const local = unfilteredThreads.length ? unfilteredThreads : threads
+    return local.filter(t => threadMatchesCsBetaSearch(t, q))
+  }, [search, debouncedSearch, threads, unfilteredThreads])
 
   const loadGuidelines = useCallback(() => {
     return fetch('/api/cs-beta/guidelines').then(r => r.json()).then(d => setGuidelines(d.guidelines ?? [])).catch(() => {})
@@ -263,7 +318,10 @@ export default function CsBetaManager({
     else writeThreadParam(null, 'replace')
   }, [writeThreadParam])
 
-  useEffect(() => { loadList() }, [loadList])
+  useEffect(() => {
+    const filterChanged = loadedFilter.current !== filter
+    loadList({ silent: loadedOnce.current && !filterChanged })
+  }, [loadList, filter])
   useEffect(() => { loadGuidelines() }, [loadGuidelines])
   useEffect(() => {
     if (!resolvedAlertsHref) {
@@ -472,9 +530,48 @@ export default function CsBetaManager({
             selectedId ? 'hidden lg:flex' : 'flex',
             'min-h-[50vh] lg:min-h-0 lg:h-full',
           )}>
+            <div className="p-2 border-b border-gray-100 dark:border-gray-800">
+              <label className="sr-only" htmlFor="cs-beta-thread-search">Search threads</label>
+              <div className="relative">
+                <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input
+                  id="cs-beta-thread-search"
+                  ref={searchInputRef}
+                  type="search"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Escape' && search) {
+                      e.preventDefault()
+                      setSearch('')
+                    }
+                  }}
+                  placeholder="Search name, order #, subject…"
+                  enterKeyHint="search"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  autoComplete="off"
+                  className="w-full h-11 lg:h-8 rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 pl-8 pr-10 text-base lg:text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-amazon-blue/40 [&::-webkit-search-cancel-button]:hidden"
+                />
+                {(searching || (search.trim() && search.trim() !== debouncedSearch)) && (
+                  <Loader2 size={14} className="absolute right-9 top-1/2 -translate-y-1/2 animate-spin text-gray-400" />
+                )}
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => { setSearch(''); searchInputRef.current?.focus() }}
+                    aria-label="Clear search"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 h-9 w-9 lg:h-7 lg:w-7 inline-flex items-center justify-center rounded-md text-gray-400 hover:text-gray-600"
+                  >
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="flex gap-1.5 p-2 border-b border-gray-100 dark:border-gray-800 overflow-x-auto no-scrollbar lg:flex-wrap">
               {(['ALL', 'NEEDS_REVIEW', 'APPROVED', 'SENT', 'REJECTED', 'SEND_FAILED'] as const).map(s => (
-                <button key={s} type="button" onClick={() => { setFilter(s); setSelectedId(null); writeThreadParam(null, 'replace') }}
+                <button key={s} type="button" onClick={() => { setFilter(s); setUnfilteredThreads([]); unfilteredFilter.current = null; setSelectedId(null); writeThreadParam(null, 'replace') }}
                   className={clsx(
                     'shrink-0 whitespace-nowrap min-h-[44px] lg:min-h-0 px-3 lg:px-2 py-2 lg:py-0.5 rounded-md lg:rounded text-xs lg:text-[11px] font-medium',
                     filter === s ? 'bg-amazon-blue text-white' : 'text-gray-500 hover:text-gray-700 bg-gray-50 lg:bg-transparent',
@@ -485,8 +582,12 @@ export default function CsBetaManager({
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
               {loading ? <div className="p-6 text-center text-gray-400"><Loader2 className="animate-spin inline" size={16} /></div>
-                : threads.length === 0 ? <div className="p-6 text-center text-sm text-gray-400">No buyer threads yet. Maximus will post incoming messages here.</div>
-                : threads.map(t => (
+                : visibleThreads.length === 0 && search.trim() && (searching || search.trim() !== debouncedSearch)
+                  ? <div className="p-6 text-center text-sm text-gray-400">Searching threads…</div>
+                : visibleThreads.length === 0 && search.trim()
+                  ? <div className="p-6 text-center text-sm text-gray-400">No threads match your search.</div>
+                : visibleThreads.length === 0 ? <div className="p-6 text-center text-sm text-gray-400">No buyer threads yet. Maximus will post incoming messages here.</div>
+                : visibleThreads.map(t => (
                   <button key={t.id} type="button" onClick={() => openThread(t.id)}
                     className={clsx('w-full text-left px-3 py-3 lg:py-2.5 min-h-[44px]', selectedId === t.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : 'hover:bg-gray-50 dark:hover:bg-gray-800/60')}>
                     <div className="flex items-start gap-2 min-w-0">
