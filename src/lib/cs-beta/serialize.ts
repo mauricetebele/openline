@@ -24,6 +24,7 @@ export function serializeThreadListItem(t: {
   confidence: number | null
   isSample: boolean
   lastMessageAt: Date
+  rewriteStatus?: string | null
   _count?: { messages: number }
 }) {
   return {
@@ -37,6 +38,7 @@ export function serializeThreadListItem(t: {
     confidence: t.confidence,
     isSample: t.isSample,
     lastMessageAt: t.lastMessageAt,
+    rewriteStatus: t.rewriteStatus ?? null,
     messageCount: t._count?.messages ?? 0,
   }
 }

@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   const needsDraft = req.nextUrl.searchParams.get('needsDraft') === '1'
   const where = {
     ...(status ? { status: status as 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED' } : {}),
-    ...(needsDraft ? { OR: [{ proposedResponse: null }, { status: 'NEEDS_REVIEW' as const }] } : {}),
+    ...(needsDraft ? { OR: [{ proposedResponse: null }, { status: 'NEEDS_REVIEW' as const }, { rewriteStatus: 'PENDING' }] } : {}),
   }
 
   const rows = await prisma.csBetaThread.findMany({
