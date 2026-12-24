@@ -51,11 +51,10 @@ export async function GET() {
 
     let progressCurrent = latest?.progressCurrent ?? null
     let progressTotal = latest?.progressTotal ?? null
-    // Order-sync crons: borrow the live job's counts if the CronRun has none.
-    if (running && progressTotal == null && liveJob && (def.name === 'sync-orders' || def.name === 'sync-fba-orders')) {
-      const matchesSource =
-        (def.name === 'sync-fba-orders') ||
-        (def.name === 'sync-orders' && (liveJob.trigger === 'cron' || liveJob.trigger === 'cron-full'))
+    // MFN order-sync cron: borrow the live job's counts if the CronRun has none.
+    // (sync-fba-orders no longer uses OrderSyncJob — it reports via its cursor.)
+    if (running && progressTotal == null && liveJob && def.name === 'sync-orders') {
+      const matchesSource = liveJob.trigger === 'cron' || liveJob.trigger === 'cron-full'
       if (matchesSource && liveJob.totalFound > 0) {
         progressCurrent = liveJob.totalSynced
         progressTotal = liveJob.totalFound

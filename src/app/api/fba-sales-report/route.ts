@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { Prisma } from '@prisma/client'
+import { loadFbaFreshness } from '@/lib/amazon/afn-sync-watchdog'
 
 export async function GET(req: NextRequest) {
   const user = await getAuthUser()
@@ -33,6 +34,9 @@ export async function GET(req: NextRequest) {
 
   const dateFrom = new Date(startDate + 'T00:00:00Z')
   const dateTo = new Date(endDate + 'T23:59:59.999Z')
+
+  // "Data current through" for the page banner (committed FBA sync cursor).
+  const freshnessPromise = loadFbaFreshness(prisma, Date.now()).catch(() => null)
 
   // ── Fallback COGS lookup: latest unit cost per product+grade ──────────
   const [cogsRows, costCodeRows, fifoShipmentRows, fifoManualRows] = await Promise.all([
@@ -412,6 +416,7 @@ export async function GET(req: NextRequest) {
       page,
       pageSize,
       view,
+      freshness: await freshnessPromise,
       summary: {
         totalRevenue: Math.round(totalRevenue * 100) / 100,
         totalCogs: Math.round(totalCogs * 100) / 100,
@@ -457,6 +462,7 @@ export async function GET(req: NextRequest) {
     page,
     pageSize,
     view,
+    freshness: await freshnessPromise,
     summary: {
       totalRevenue: Math.round(totalRevenue * 100) / 100,
       totalCogs: Math.round(totalCogs * 100) / 100,

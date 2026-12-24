@@ -264,6 +264,10 @@ export class ShipStationClient {
   private auth: string
   private apiKey: string   // V1 key (used for ssapi.shipstation.com Basic auth)
   private v2ApiKey: string  // ShipEngine/V2 key (used for api.shipstation.com API-Key header)
+  // Optional absolute epoch-ms deadline (opt-in via setDeadline). When set, a
+  // request is aborted at the deadline and a 429 back-off that would cross it
+  // throws instead of sleeping. Unset (the default) = previous behaviour.
+  private deadlineMs?: number
 
   constructor(apiKey: string, apiSecret: string, v2ApiKey?: string | null) {
     this.apiKey   = apiKey
@@ -271,7 +275,16 @@ export class ShipStationClient {
     this.auth     = 'Basic ' + Buffer.from(`${apiKey}:${apiSecret}`).toString('base64')
   }
 
+  /** Bound every later request (and 429 wait) by an absolute deadline; undefined clears it. */
+  setDeadline(deadlineMs?: number): this {
+    this.deadlineMs = deadlineMs
+    return this
+  }
+
   private async request<T>(method: string, path: string, body?: unknown, retries = 5): Promise<T> {
+    if (this.deadlineMs !== undefined && Date.now() >= this.deadlineMs) {
+      throw new Error('ShipStation request skipped: deadline reached')
+    }
     const res = await fetch(`${BASE}${path}`, {
       method,
       headers: {
@@ -280,11 +293,15 @@ export class ShipStationClient {
         Accept: 'application/json',
       },
       body: body ? JSON.stringify(body) : undefined,
+      ...(this.deadlineMs !== undefined ? { signal: AbortSignal.timeout(Math.max(1_000, this.deadlineMs - Date.now())) } : {}),
     })
     if (res.status === 429 && retries > 0) {
       // ShipStation rate limit resets every 40-60s; Retry-After header gives seconds to wait
       const retryAfterRaw = res.headers.get('Retry-After')
       const retryAfter = retryAfterRaw ? Math.max(parseInt(retryAfterRaw, 10), 5) : 30
+      if (this.deadlineMs !== undefined && Date.now() + retryAfter * 1000 >= this.deadlineMs) {
+        throw new Error(`ShipStation rate limited (429); waiting ${retryAfter}s would pass the deadline`)
+      }
       console.log(`[ShipStation] 429 rate limited — waiting ${retryAfter}s (retries left: ${retries - 1})`)
       await new Promise(r => setTimeout(r, retryAfter * 1000))
       return this.request(method, path, body, retries - 1)
@@ -362,13 +379,18 @@ export class ShipStationClient {
    * Returns all orders matching the given date filter.
    * ShipStation V1 allows 40 req/min — pageSize 500 minimizes calls.
    */
-  async listOrders(opts?: { modifyDateStart?: string; pageSize?: number }): Promise<SSOrder[]> {
+  async listOrders(opts?: { modifyDateStart?: string; pageSize?: number; stopBeforeMs?: number }): Promise<SSOrder[]> {
     const allOrders: SSOrder[] = []
     const pageSize = opts?.pageSize ?? 500
     let page = 1
 
     // eslint-disable-next-line no-constant-condition
     while (true) {
+      // stopBeforeMs: return what we have instead of starting a page we can't finish.
+      if (opts?.stopBeforeMs !== undefined && page > 1 && Date.now() >= opts.stopBeforeMs) {
+        console.log(`[ShipStation] listOrders stopped at page ${page} (time budget); returning ${allOrders.length} orders`)
+        break
+      }
       let path = `/orders?page=${page}&pageSize=${pageSize}&sortBy=ModifyDate&sortDir=DESC`
       if (opts?.modifyDateStart) path += `&modifyDateStart=${encodeURIComponent(opts.modifyDateStart)}`
 

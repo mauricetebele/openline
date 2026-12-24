@@ -1,60 +1,52 @@
 /**
- * GET /api/cron/sync-fba-orders — Vercel Cron (every 12 hours)
- * Syncs AFN/FBA shipped orders for profitability reporting.
- * Separated from the main sync-orders cron (MFN only, every 10 min)
- * to avoid slowing down the fulfillment page.
+ * GET /api/cron/sync-fba-orders — Vercel Cron (every 15 minutes, :07/:22/:37/:52)
+ *
+ * Incremental FBA (AFN) order sync via the Reports API. Each invocation does a
+ * few small, bounded steps per (account, stream) cursor and persists progress
+ * (see src/lib/amazon/afn-report-sync.ts). The backfill from 2026-12-02 is done
+ * by this same cron: it walks 7-day report windows until it catches up.
+ *
+ * Any stream failure fails the cron run (cron_runs = FAILED) after all other
+ * cursors have had their turn, so one broken stream never blocks the others.
  */
 import { prisma } from '@/lib/prisma'
-import { syncUnshippedOrders } from '@/lib/amazon/sync-orders'
 import { cronGet } from '@/lib/cron-handler'
+import { runAfnReportSync } from '@/lib/amazon/afn-report-sync'
+import { createPrismaAfnStore, createSpApiReportsApi } from '@/lib/amazon/afn-report-store'
 
 export const maxDuration = 300
 
-const STALE_MINUTES = 10
+/** Stop starting new steps ~70s before Vercel's 300s kill (the longest step needs ≤60s). */
+const WORK_BUDGET_MS = 230_000
 
-export const GET = cronGet('sync-fba-orders', async () => {
-  // Clean up stale FBA sync jobs
-  const staleThreshold = new Date(Date.now() - STALE_MINUTES * 60 * 1000)
+export const GET = cronGet('sync-fba-orders', async (_req, run) => {
+  const startedAt = Date.now()
+  const deadlineMs = startedAt + WORK_BUDGET_MS
+
+  // Legacy GetOrders-based FBA jobs (trigger 'cron-fba') are no longer created.
+  // Close any left RUNNING/PENDING by the old code so they can't block or
+  // confuse the MFN sync's "already running" checks.
   await prisma.orderSyncJob.updateMany({
-    where: {
-      status: { in: ['PENDING', 'RUNNING'] },
-      trigger: 'cron-fba',
-      startedAt: { lt: staleThreshold },
-    },
-    data: { status: 'FAILED', errorMessage: 'Stale FBA job cleaned up by cron', completedAt: new Date() },
+    where: { trigger: 'cron-fba', status: { in: ['PENDING', 'RUNNING'] } },
+    data: { status: 'FAILED', errorMessage: 'Superseded: FBA orders now sync via the Reports API cursor', completedAt: new Date() },
   })
 
-  const accounts = await prisma.amazonAccount.findMany({
-    where: { isActive: true },
-    select: { id: true, sellerId: true },
+  const result = await runAfnReportSync({
+    store: createPrismaAfnStore(),
+    apiFor: account => createSpApiReportsApi(account.id, deadlineMs),
+    now: () => Date.now(),
+    deadlineMs,
   })
 
-  const results: { accountId: string; sellerId: string; jobId?: string; skipped?: boolean; error?: string }[] = []
+  await run.setDetail(result.cursors
+    .map(c => `${c.stream}@${c.sellerId}: ${c.phase} thru ${c.dataCurrentThrough}${c.totalGroups ? ` (${c.rowOffset}/${c.totalGroups})` : ''}`)
+    .join(' | ')
+    .slice(0, 500))
 
-  for (const account of accounts) {
-    // Skip if there's already an active FBA sync
-    const activeJob = await prisma.orderSyncJob.findFirst({
-      where: { accountId: account.id, trigger: 'cron-fba', status: { in: ['PENDING', 'RUNNING'] } },
-    })
-    if (activeJob) {
-      results.push({ accountId: account.id, sellerId: account.sellerId, skipped: true })
-      continue
-    }
-
-    try {
-      const job = await prisma.orderSyncJob.create({
-        data: { accountId: account.id, status: 'PENDING', trigger: 'cron-fba' },
-      })
-      // Soft deadline well under maxDuration (300s) so the run always finishes and
-      // marks the job COMPLETED instead of being killed mid-write and left stale.
-      await syncUnshippedOrders(account.id, job.id, 'afn-only', false, 240_000)
-      results.push({ accountId: account.id, sellerId: account.sellerId, jobId: job.id })
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      console.error(`[cron/sync-fba-orders] Error syncing account ${account.sellerId}:`, message)
-      results.push({ accountId: account.id, sellerId: account.sellerId, error: message })
-    }
+  if (result.failures.length > 0) {
+    // Throwing marks the cron run FAILED; the per-cursor detail is in the message.
+    throw new Error(`FBA sync: ${result.failures.length} stream(s) failed — ` +
+      result.failures.map(f => `${f.stream}@${f.accountId}: ${f.error}`).join(' || '))
   }
-
-  return { synced: results.length, results }
-})
+  return result
+}, { maxDurationSec: maxDuration })

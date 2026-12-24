@@ -17,19 +17,47 @@ export interface CronRunHandle {
   setDetail: (detail: string) => Promise<void>
 }
 
+/** Vercel function limit used when a route doesn't say otherwise (all our crons use 300s). */
+export const DEFAULT_MAX_DURATION_SEC = 300
+/** Grace after maxDuration before a RUNNING row is presumed killed. */
+const STALE_GRACE_MS = 60_000
+export const KILLED_MESSAGE = 'Killed or timed out: still RUNNING after maxDuration + 60s (the function was most likely killed by the platform)'
+
+/**
+ * Mark RUNNING cron_runs older than maxDuration + 60s as FAILED. A function that
+ * Vercel kills never reaches its catch block, so without this sweep its row
+ * stays RUNNING forever and the run never shows as failed.
+ * `name` limits the sweep to one cron; omit it to sweep all of them.
+ */
+export async function sweepStaleCronRuns(opts: { name?: string; maxDurationSec?: number; now?: Date } = {}): Promise<number> {
+  const now = opts.now ?? new Date()
+  const cutoff = new Date(now.getTime() - (opts.maxDurationSec ?? DEFAULT_MAX_DURATION_SEC) * 1000 - STALE_GRACE_MS)
+  const r = await prisma.cronRun.updateMany({
+    where: { status: 'RUNNING', startedAt: { lt: cutoff }, ...(opts.name ? { name: opts.name } : {}) },
+    data: { status: 'FAILED', completedAt: now, error: KILLED_MESSAGE },
+  })
+  return r.count
+}
+
 export async function runCron<T>(
   name: string,
   fn: (run: CronRunHandle) => Promise<T>,
-  opts?: { trigger?: string; summarize?: (result: T) => string },
+  opts?: { trigger?: string; summarize?: (result: T) => string; maxDurationSec?: number },
 ): Promise<T> {
+  // Close out this cron's own killed runs first, so its history is truthful even
+  // if the watchdog isn't running.
+  await sweepStaleCronRuns({ name, maxDurationSec: opts?.maxDurationSec }).catch(() => {})
   const run = await prisma.cronRun.create({
     data: { name, status: 'RUNNING', trigger: opts?.trigger ?? 'cron' },
   })
+  // Every write below is conditional on the row still being RUNNING: once a
+  // row has been swept to FAILED (presumed killed), a late finish must not flip
+  // it back to COMPLETED or overwrite the sweep's error.
   const handle: CronRunHandle = {
     id: run.id,
     progress: async (current, total, detail) => {
-      await prisma.cronRun.update({
-        where: { id: run.id },
+      await prisma.cronRun.updateMany({
+        where: { id: run.id, status: 'RUNNING' },
         data: {
           progressCurrent: current,
           ...(total != null ? { progressTotal: total } : {}),
@@ -38,14 +66,14 @@ export async function runCron<T>(
       }).catch(() => {})
     },
     setDetail: async (detail) => {
-      await prisma.cronRun.update({ where: { id: run.id }, data: { detail } }).catch(() => {})
+      await prisma.cronRun.updateMany({ where: { id: run.id, status: 'RUNNING' }, data: { detail } }).catch(() => {})
     },
   }
   const start = Date.now()
   try {
     const result = await fn(handle)
-    await prisma.cronRun.update({
-      where: { id: run.id },
+    await prisma.cronRun.updateMany({
+      where: { id: run.id, status: 'RUNNING' },
       data: {
         status: 'COMPLETED',
         completedAt: new Date(),
@@ -55,8 +83,8 @@ export async function runCron<T>(
     }).catch(() => {})
     return result
   } catch (err) {
-    await prisma.cronRun.update({
-      where: { id: run.id },
+    await prisma.cronRun.updateMany({
+      where: { id: run.id, status: 'RUNNING' },
       data: {
         status: 'FAILED',
         completedAt: new Date(),
@@ -81,6 +109,8 @@ export interface CronDef { name: string; schedule: string; description: string }
 
 export const CRON_REGISTRY: CronDef[] = [
   { name: 'sync-orders',              schedule: '*/10 * * * *',  description: 'Sync Amazon MFN + BackMarket orders' },
+  { name: 'enrich-shipstation',       schedule: '5,15,25,35,45,55 * * * *', description: 'Fill MFN ssOrderId/address from ShipStation (capped, rotating)' },
+  { name: 'sync-watchdog',            schedule: '13,43 * * * *', description: 'Alert by email when FBA sync data is stale or failing' },
   { name: 'push-qty',                 schedule: '*/10 * * * *',  description: 'Push available quantity to marketplaces' },
   { name: 'refresh-pricing',          schedule: '*/30 * * * *',  description: 'Refresh live price + Buy Box / BackBox' },
   { name: 'backup-db',                schedule: '0 0 * * *',     description: 'Nightly database backup' },
@@ -91,7 +121,7 @@ export const CRON_REGISTRY: CronDef[] = [
   { name: 'reconcile-qty',            schedule: '0 0 * * *',     description: 'Reconcile inventory quantities' },
   { name: 'sync-fba-inventory',       schedule: '20 */6 * * *',  description: 'Sync FBA inventory levels' },
   { name: 'sync-replacements',        schedule: '30 */6 * * *',  description: 'Sync free-replacement orders' },
-  { name: 'sync-fba-orders',          schedule: '0 */4 * * *',   description: 'Sync FBA (AFN) shipped orders' },
+  { name: 'sync-fba-orders',          schedule: '7,22,37,52 * * * *', description: 'Sync FBA (AFN) orders + ship dates via Reports API (bounded steps)' },
   { name: 'sync-mfn-returns',         schedule: '0 6 * * *',     description: 'Sync MFN returns' },
   { name: 'sync-transactions',        schedule: '50 */6 * * *',  description: 'Sync financial transactions' },
   { name: 'review-amazon-refunds',    schedule: '0 5 * * *',     description: 'Auto-review Amazon refunds' },
