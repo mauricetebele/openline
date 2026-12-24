@@ -18,6 +18,7 @@ import {
 import {
   Btn, Chip, Field, HeaderButton, HeaderSearch, MobileHeader, MSheet, Pager, Switch, inputCls, selectCls,
 } from '@/components/mobile/MobileKit'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 
 const SOURCE_BADGE: Record<ManifestRow['source'], { label: string; cls: string; ref: string }> = {
   marketplace: { label: 'MKT', cls: 'bg-blue-100 text-blue-700 border-blue-200', ref: 'text-gray-900' },
@@ -125,6 +126,7 @@ function ShipmentCard({ row, info, loading }: { row: ManifestRow; info: Tracking
 
 export default function MobileShippingManifest() {
   const h = useShippingManifest()
+  useRegisterMobileRefresh(h.fetchOrders)
   const [showFilters, setShowFilters] = useState(false)
 
   const activeFilters =

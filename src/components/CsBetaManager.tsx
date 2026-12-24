@@ -7,6 +7,7 @@ import {
   RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 
 type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED'
 type Decision = 'APPROVE_AS_IS' | 'EDIT_AND_APPROVE' | 'REJECT'
@@ -209,7 +210,7 @@ export default function CsBetaManager() {
   const loadList = useCallback((opts?: { silent?: boolean }) => {
     if (!opts?.silent) setLoading(true)
     const q = filter === 'ALL' ? '' : `?status=${filter}`
-    fetch(`/api/cs-beta${q}`).then(r => r.json()).then(d => {
+    return fetch(`/api/cs-beta${q}`).then(r => r.json()).then(d => {
       setThreads(d.threads ?? [])
       setCounts(d.counts ?? {})
       setStats(d.stats ?? { reviewed: 0, approvalAsIsRate: null, averageConfidence: null })
@@ -220,7 +221,7 @@ export default function CsBetaManager() {
   loadListRef.current = loadList
 
   const loadGuidelines = useCallback(() => {
-    fetch('/api/cs-beta/guidelines').then(r => r.json()).then(d => setGuidelines(d.guidelines ?? [])).catch(() => {})
+    return fetch('/api/cs-beta/guidelines').then(r => r.json()).then(d => setGuidelines(d.guidelines ?? [])).catch(() => {})
   }, [])
 
   const writeThreadParam = useCallback((id: string | null, mode: 'push' | 'replace') => {
@@ -245,6 +246,9 @@ export default function CsBetaManager() {
 
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { loadGuidelines() }, [loadGuidelines])
+  useRegisterMobileRefresh(async () => {
+    await Promise.all([loadList({ silent: true }), loadGuidelines()])
+  })
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get('thread')
     if (id) setSelectedId(id)
@@ -520,11 +524,12 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
 
   const load = useCallback((opts?: { silent?: boolean; syncEditor?: boolean }) => {
     if (!opts?.silent) setLoading(true)
-    fetch(`/api/cs-beta/${id}`).then(r => r.json()).then(d => {
+    return fetch(`/api/cs-beta/${id}`).then(r => r.json()).then(d => {
       if (!d.error) applyThread(d, { syncEditor: opts?.syncEditor })
     }).catch(() => {}).finally(() => { if (!opts?.silent) setLoading(false) })
   }, [id, applyThread])
   useEffect(() => { load() }, [load])
+  useRegisterMobileRefresh(() => load({ silent: true, syncEditor: false }))
 
   const rewritePending = data?.thread.rewriteStatus === 'PENDING'
 

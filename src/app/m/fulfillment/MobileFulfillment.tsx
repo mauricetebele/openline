@@ -39,6 +39,7 @@ import {
   Btn, Chip, ErrorNote, Field, HeaderButton, HeaderSearch, MSheet, MobileHeader,
   Pager, SuccessNote, TapCheck, WarnNote, inputCls, selectCls,
 } from '@/components/mobile/MobileKit'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 import MarketplaceWatermark from './MarketplaceWatermark'
 import './phone-frame.css'
 
@@ -305,6 +306,7 @@ export default function MobileFulfillment() {
   const bmPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const syncBarTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const refresh = useCallback(() => setFetchKey(k => k + 1), [])
+  useRegisterMobileRefresh(refresh)
 
   useEffect(() => { const t = setTimeout(() => { setSearch(searchInput); setPage(1) }, 300); return () => clearTimeout(t) }, [searchInput])
 

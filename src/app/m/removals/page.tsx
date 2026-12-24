@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { Search, Loader2, ChevronRight, Camera, ImageIcon } from 'lucide-react'
 import LpnLabel from './LpnLabel'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 
 interface CaseImage { url: string; filename: string; contentType: string; size: number }
 interface RemovalCase {
@@ -53,6 +54,7 @@ export default function MobileRemovalsList() {
   }, [])
 
   useEffect(() => { const t = setTimeout(() => load(search), 250); return () => clearTimeout(t) }, [search, load])
+  useRegisterMobileRefresh(() => load(search))
 
   return (
     <div className="flex flex-col min-h-[100dvh]">

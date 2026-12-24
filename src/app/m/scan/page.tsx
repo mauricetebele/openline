@@ -10,6 +10,7 @@ import { normalizeScan } from '@/lib/normalize-scan'
 import SerialHistoryPanel, {
   type LookupSerial, type PartialMatch,
 } from './SerialHistoryPanel'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 
 type Mode = 'history' | 'list'
 
@@ -197,6 +198,10 @@ export default function MobileScanPage() {
       setBusy(false)
     }
   }, [])
+
+  useRegisterMobileRefresh(async () => {
+    if (mode === 'history' && lastHistoryScan) await applyHistory(lastHistoryScan)
+  })
 
   const applyList = useCallback(async (code: string) => {
     const already = listRef.current.some(item => item.scanned.toLowerCase() === code.toLowerCase()

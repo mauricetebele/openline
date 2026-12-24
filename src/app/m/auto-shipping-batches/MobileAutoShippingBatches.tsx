@@ -18,6 +18,7 @@ import {
 import { AutoProcessBatchSummary, AutoProcessRunCard, AutoProcessedBadge } from '@/components/AutoProcessBatchSummary'
 import type { AutoProcessFeedBatch, AutoProcessFeedEntry, LabelBatchStatusValue } from '@/lib/auto-process/run-types'
 import { HeaderButton, MobileHeader, Segmented } from '@/components/mobile/MobileKit'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 import { AutoProcessActivityStatus } from '@/components/AutoProcessActivity'
 import type { AutoProcessActivity } from '@/lib/auto-process/activity'
 
@@ -191,6 +192,7 @@ export default function MobileAutoShippingBatches() {
       setLoading(false)
     }
   }, [limit])
+  useRegisterMobileRefresh(load)
 
   // The robot's live activity also counts — catches a cycle before its run row appears.
   const anyActive = entries.some(isEntryActive) || !!activity?.active
