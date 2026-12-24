@@ -33,6 +33,7 @@ interface Refund {
   channel: 'FBA' | 'MFN' | null
   sellerRefundTotal: number | null
   merchReturn: { received: number; sold: number } | null
+  amazonReimbursement: number | null
 }
 interface Counts { notReviewed: number; flagged: number; validated: number }
 
@@ -290,6 +291,7 @@ export default function AmazonRefundsManager() {
                 <th className="px-3 py-2.5 text-right font-semibold text-gray-100 whitespace-nowrap" title="What the buyer got back (product + sales tax + shipping − promos). Matches Amazon's refund notification email.">Refunded to Buyer</th>
                 <th className="px-3 py-2.5 text-left font-semibold text-gray-100 whitespace-nowrap" title="Return reason from Amazon's MFN / FBA returns reports, or the reason chosen when the refund was issued from OpenLine">Refund Reason</th>
                 <th className="px-3 py-2.5 text-right font-semibold text-gray-100 whitespace-nowrap" title="Total seller-initiated Amazon refunds issued on this order (MFN only)">Seller Refund</th>
+                <th className="px-3 py-2.5 text-right font-semibold text-gray-100 whitespace-nowrap" title="Amazon Reimbursement — total cash Amazon reimbursed us on this FBA order">Amazon RMS</th>
                 <th className="px-3 py-2.5 text-left font-semibold text-gray-100 whitespace-nowrap" title="Units received back on a return vs units sold (MFN only)">Merch Return</th>
                 <th className="px-3 py-2.5 text-left font-semibold text-gray-100 whitespace-nowrap">Type</th>
                 <th className="px-3 py-2.5 text-left font-semibold text-gray-100 whitespace-nowrap">Description</th>
@@ -363,6 +365,11 @@ export default function AmazonRefundsManager() {
                   <td className="px-3 py-2 text-right font-mono whitespace-nowrap">
                     {r.sellerRefundTotal != null && r.sellerRefundTotal > 0
                       ? <span className="text-gray-700 dark:text-gray-200">{money(r.sellerRefundTotal, r.currency)}</span>
+                      : <span className="text-gray-300 dark:text-gray-600">—</span>}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono whitespace-nowrap">
+                    {r.amazonReimbursement != null && r.amazonReimbursement !== 0
+                      ? <span className="font-semibold text-emerald-700 dark:text-emerald-400" title="Amazon reimbursed this amount on this FBA order">{money(r.amazonReimbursement, r.currency)}</span>
                       : <span className="text-gray-300 dark:text-gray-600">—</span>}
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">

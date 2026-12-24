@@ -79,6 +79,21 @@ export async function GET(req: NextRequest) {
     : []
   const sellerRefundByOrder = new Map(issued.map(i => [i.amazonOrderId, Number(i._sum.amount ?? 0)]))
 
+  // Amazon FBA reimbursements (cash) received on these orders, summed per order —
+  // shown in the "Amazon RMS" column so you can see when Amazon paid us back.
+  const reimbursements = orderIds.length > 0
+    ? await prisma.fbaReimbursement.groupBy({
+        by: ['orderId'],
+        where: { orderId: { in: orderIds } },
+        _sum: { amountTotal: true },
+      })
+    : []
+  const reimbursementByOrder = new Map(
+    reimbursements
+      .filter(x => x.orderId)
+      .map(x => [x.orderId as string, Number(x._sum.amountTotal ?? 0)]),
+  )
+
   // Refund reason, most specific source first: Amazon MFN returns report →
   // FBA customer returns report → reason chosen when we issued the refund ourselves.
   // Newest record per order wins (rows are ordered newest first; first set sticks).
@@ -139,6 +154,8 @@ export async function GET(req: NextRequest) {
         merchReturn: isMfn && stat && stat.unitsSold > 0
           ? { received: stat.unitsReceived, sold: stat.unitsSold }
           : null,
+        // Amazon reimbursement total on this order (FBA only; null otherwise).
+        amazonReimbursement: channel === 'FBA' ? (reimbursementByOrder.get(r.orderId ?? '') ?? null) : null,
       }
     }),
     counts: { notReviewed: countMap.NOT_REVIEWED, flagged: countMap.FLAGGED, validated: countMap.VALIDATED },
