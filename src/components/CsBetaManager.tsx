@@ -5,9 +5,10 @@ import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
   AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Search, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
+  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
+import CsBetaBuyerMessage from './CsBetaBuyerMessage'
 import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 import { useAuth } from '@/context/AuthContext'
 import { parseEscalationNote } from '@/lib/cs-beta/escalation'
@@ -31,7 +32,7 @@ interface ThreadRow {
 }
 interface Message {
   id: string; direction: 'INBOUND' | 'OUTBOUND'; sender: string; bodyText: string
-  receivedAt: string; attachments: Attachment[]
+  receivedAt: string; attachments: Attachment[]; kind?: string | null
 }
 interface Feedback {
   id: string; decision: Decision; editedResponse: string | null; reason: string
@@ -105,10 +106,12 @@ function uploadCsBetaFiles(
   threadId: string,
   files: File[],
   onProgress: (pct: number) => void,
+  path: 'attachments' | 'follow-up-attachments' = 'attachments',
+  existing: Attachment[] = [],
 ): Promise<{ attachments: Attachment[] }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `/api/cs-beta/${threadId}/attachments`)
+    xhr.open('POST', `/api/cs-beta/${threadId}/${path}`)
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100))
     }
@@ -124,6 +127,7 @@ function uploadCsBetaFiles(
     xhr.onerror = () => reject(new Error('Upload failed'))
     const fd = new FormData()
     files.forEach(f => fd.append('file', f))
+    if (path === 'follow-up-attachments') fd.append('existing', JSON.stringify(existing))
     xhr.send(fd)
   })
 }
@@ -473,6 +477,13 @@ export default function CsBetaManager({
             <button type="button" onClick={clearSample} disabled={sampleBusy} className="hidden lg:inline-flex h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50 items-center">
               Clear SAMPLE data
             </button>
+            <Link
+              href={phoneShell ? '/m/cs-beta/holdover' : '/cs-beta/holdover'}
+              className={clsx('h-11 lg:h-8 px-3 lg:px-2.5 rounded-md border border-gray-300 text-sm lg:text-xs font-medium text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-1.5', TOUCH_BTN)}
+            >
+              <Settings size={14} />
+              Holdover
+            </Link>
             {resolvedAlertsHref && (
               <Link
                 href={resolvedAlertsHref}
@@ -679,6 +690,14 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const [englishFor, setEnglishFor] = useState<string | null>(null)
   const [translateBusy, setTranslateBusy] = useState(false)
   const [translateError, setTranslateError] = useState<string | null>(null)
+  const [followUpOpen, setFollowUpOpen] = useState(false)
+  const [followUpBody, setFollowUpBody] = useState('')
+  const [followUpQueued, setFollowUpQueued] = useState<Attachment[]>([])
+  const [followUpBusy, setFollowUpBusy] = useState(false)
+  const [followUpError, setFollowUpError] = useState<string | null>(null)
+  const [followUpUploading, setFollowUpUploading] = useState(false)
+  const followUpFileRef = useRef<HTMLInputElement>(null)
+  const followUpPhotoRef = useRef<HTMLInputElement>(null)
 
   const applyThread = useCallback((d: NonNullable<typeof data>, opts?: { syncEditor?: boolean }) => {
     setData(d)
@@ -892,6 +911,51 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     } finally { setSaving(false) }
   }
 
+  async function onPickFollowUpFiles(list: FileList | null, source: 'files' | 'photos') {
+    const picked = Array.from(list ?? [])
+    if (!picked.length) return
+    setFollowUpUploading(true); setFollowUpError(null)
+    try {
+      const files = await prepareOutboundFiles(picked)
+      const nextTotal = followUpQueued.reduce((s, a) => s + a.size, 0) + files.reduce((s, f) => s + f.size, 0)
+      if (nextTotal > OUTBOUND_MAX_TOTAL) {
+        setFollowUpError('Attachments exceed the 10 MB total limit for Gmail and Amazon buyer messages.')
+        return
+      }
+      const d = await uploadCsBetaFiles(id, files, () => {}, 'follow-up-attachments', followUpQueued)
+      setFollowUpQueued(d.attachments)
+    } catch (e) {
+      setFollowUpError(e instanceof Error ? e.message : 'Upload failed')
+    } finally {
+      setFollowUpUploading(false)
+      if (source === 'photos' && followUpPhotoRef.current) followUpPhotoRef.current.value = ''
+      if (source === 'files' && followUpFileRef.current) followUpFileRef.current.value = ''
+    }
+  }
+
+  async function sendFollowUp() {
+    if (!followUpBody.trim()) { setFollowUpError('Write a message before sending.'); return }
+    if (followUpUploading) { setFollowUpError('Wait for attachments to finish uploading.'); return }
+    setFollowUpBusy(true); setFollowUpError(null)
+    try {
+      const res = await fetch(`/api/cs-beta/${id}/send-message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: followUpBody.trim(), attachments: followUpQueued }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) { setFollowUpError(d.error || 'Could not send this message'); return }
+      setFollowUpOpen(false)
+      setFollowUpBody('')
+      setFollowUpQueued([])
+      if (d.thread) applyThread(d, { syncEditor: false })
+      else load({ silent: true, syncEditor: false })
+      onChanged()
+    } finally {
+      setFollowUpBusy(false)
+    }
+  }
+
   async function submitEscalation() {
     const parsed = parseEscalationNote(escalateNote)
     if (!parsed.ok) {
@@ -961,11 +1025,18 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
         )}
         <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
         <span className="text-xs text-gray-500 truncate min-w-0">{buyerLabel}</span>
+        <button
+          type="button"
+          onClick={() => { setFollowUpOpen(true); setFollowUpError(null) }}
+          className="ml-auto shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-amazon-blue text-amazon-blue text-xs font-medium hover:bg-indigo-50"
+        >
+          <Send size={13} /> Send a Message
+        </button>
         {!t.activeEscalation && (
           <button
             type="button"
             onClick={() => { setEscalateOpen(true); setEscalateError(null) }}
-            className="ml-auto shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50"
+            className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50"
           >
             <AlertTriangle size={13} /> Escalate to Admin
           </button>
@@ -992,8 +1063,15 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
             </div>
           )}
 
-          {!t.activeEscalation && (
-            <div className="lg:hidden">
+          <div className="lg:hidden space-y-2">
+            <button
+              type="button"
+              onClick={() => { setFollowUpOpen(true); setFollowUpError(null) }}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-amazon-blue text-amazon-blue text-sm font-medium"
+            >
+              <Send size={14} /> Send a Message
+            </button>
+            {!t.activeEscalation && (
               <button
                 type="button"
                 onClick={() => { setEscalateOpen(true); setEscalateError(null) }}
@@ -1001,8 +1079,8 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
               >
                 <AlertTriangle size={14} /> Escalate to Admin
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
           <section className="lg:hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 overflow-hidden">
             <button
@@ -1036,9 +1114,17 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                   <div className={clsx('max-w-[92%] lg:max-w-[85%] min-w-0 rounded-lg px-3 py-2', m.direction === 'OUTBOUND' ? 'bg-indigo-50 dark:bg-indigo-900/30' : 'bg-gray-100 dark:bg-gray-800')}>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-gray-500 mb-0.5">
                       <span className="font-semibold text-gray-700 dark:text-gray-300 break-all">{m.direction === 'OUTBOUND' ? 'Seller reply' : m.sender}</span>
+                      {m.kind === 'HOLDOVER' && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">Auto holdover reply</span>
+                      )}
+                      {m.kind === 'FOLLOW_UP' && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold">Follow-up</span>
+                      )}
                       <span className="shrink-0">{fmtDT(m.receivedAt)}</span>
                     </div>
-                    <p className="text-sm lg:text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{m.bodyText}</p>
+                    {m.direction === 'INBOUND'
+                      ? <CsBetaBuyerMessage bodyText={m.bodyText} />
+                      : <p className="text-sm lg:text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{m.bodyText}</p>}
                     <Thumbs attachments={m.attachments} />
                   </div>
                 </div>
@@ -1298,6 +1384,66 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
           <OrderContextBody o={o} onOpenOrder={setOrderModalId} />
         </aside>
       </div>
+
+      {followUpOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => !followUpBusy && setFollowUpOpen(false)}>
+          <div className="w-full max-w-lg bg-white dark:bg-gray-900 sm:rounded-xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-200 dark:border-white/10">
+              <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Send a Message</h2>
+              <button type="button" onClick={() => setFollowUpOpen(false)} disabled={followUpBusy} className="h-11 w-11 sm:h-8 sm:w-8 inline-flex items-center justify-center text-gray-400 hover:text-gray-700" aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <p className="text-sm text-gray-600 dark:text-gray-300">Send another message to the buyer on this existing thread. Pending drafts stay as they are.</p>
+              <textarea
+                value={followUpBody}
+                onChange={e => setFollowUpBody(e.target.value)}
+                rows={6}
+                placeholder="Write a follow-up to the buyer"
+                className={FIELD}
+                autoFocus
+              />
+              <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
+                <button type="button" onClick={() => followUpPhotoRef.current?.click()} disabled={followUpUploading || followUpBusy}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-md border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                  {followUpUploading ? <Loader2 size={14} className="animate-spin" /> : <ImageIcon size={14} />}
+                  Add photos
+                </button>
+                <button type="button" onClick={() => followUpFileRef.current?.click()} disabled={followUpUploading || followUpBusy}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-md border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                  {followUpUploading ? <Loader2 size={14} className="animate-spin" /> : <Paperclip size={14} />}
+                  Attach files
+                </button>
+              </div>
+              <input ref={followUpPhotoRef} type="file" multiple accept={OUTBOUND_PHOTO_ACCEPT} className={FILE_INPUT_HIDDEN} onChange={e => onPickFollowUpFiles(e.target.files, 'photos')} />
+              <input ref={followUpFileRef} type="file" multiple accept={OUTBOUND_ACCEPT} className={FILE_INPUT_HIDDEN} onChange={e => onPickFollowUpFiles(e.target.files, 'files')} />
+              {followUpQueued.length > 0 && (
+                <ul className="space-y-1">
+                  {followUpQueued.map((a, i) => (
+                    <li key={`${a.url ?? a.filename}-${i}`} className="flex items-center gap-2 text-xs text-gray-700 min-w-0">
+                      <Paperclip size={12} className="text-gray-400 shrink-0" />
+                      <span className="truncate min-w-0">{a.filename}</span>
+                      <button type="button" onClick={() => setFollowUpQueued(q => q.filter((_, idx) => idx !== i))} className="ml-auto text-gray-400 hover:text-red-500" aria-label={`Remove ${a.filename}`}>
+                        <X size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {followUpError && <p className="text-xs text-red-600 break-words">{followUpError}</p>}
+              <button
+                type="button"
+                onClick={sendFollowUp}
+                disabled={followUpBusy || followUpUploading}
+                className="w-full min-h-[44px] px-3 rounded-md bg-amazon-blue text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
+              >
+                {followUpBusy ? <Loader2 size={14} className="animate-spin inline" /> : 'Send message'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {escalateOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => !escalateBusy && setEscalateOpen(false)}>

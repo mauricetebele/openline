@@ -14,6 +14,7 @@ import { storeCsBetaAttachments } from '@/lib/cs-beta/attachments'
 import {
   buyerDisplayName, csBetaThreadKey, normalizeBuyerAlias, parseAmazonOrderId,
 } from '@/lib/cs-beta/parse'
+import { maybeSendCsBetaHoldover } from '@/lib/cs-beta/holdover-send'
 
 export const dynamic = 'force-dynamic'
 
@@ -122,6 +123,17 @@ export async function POST(req: NextRequest) {
     }).catch(err => console.error('[cs-beta ingest] notify failed:', err))
   }
 
+  const holdover = await maybeSendCsBetaHoldover({
+    threadId: thread.id,
+    isSample: thread.isSample,
+    buyerName: thread.buyerName,
+    replyToAddress,
+    subject: b.subject ?? thread.subject,
+    gmailThreadId: b.gmailThreadId ?? thread.gmailThreadId,
+    rfcMessageId: b.rfcMessageId ?? null,
+    receivedAt,
+  })
+
   return NextResponse.json({
     ok: true,
     duplicate: false,
@@ -129,6 +141,7 @@ export async function POST(req: NextRequest) {
     messageId: message.id,
     amazonOrderId,
     threadKey,
+    holdover,
   })
 }
 
