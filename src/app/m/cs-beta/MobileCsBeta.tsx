@@ -59,7 +59,7 @@ export default function MobileCsBeta({ isAdmin }: { isAdmin: boolean }) {
           )}
         </div>
       </header>
-      <CsBetaManager alertsHref={isAdmin ? '/m/cs-beta/alerts' : null} />
+      <CsBetaManager phoneShell alertsHref={isAdmin ? '/m/cs-beta/alerts' : null} />
     </div>
     </AuthProvider>
   )

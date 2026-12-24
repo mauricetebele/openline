@@ -4,13 +4,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
-  AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Loader2, MessageSquare, Package, Paperclip,
+  AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
   RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 import { useAuth } from '@/context/AuthContext'
 import { parseEscalationNote } from '@/lib/cs-beta/escalation'
+import {
+  englishViewCaption,
+  resolveCsBetaResponseLanguage,
+  shouldOfferCsBetaEnglishTranslate,
+} from '@/lib/cs-beta/language'
 
 type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED'
 type Decision = 'APPROVE_AS_IS' | 'EDIT_AND_APPROVE' | 'REJECT'
@@ -195,8 +200,10 @@ function orderContextSummary(o: OrderContext): string {
 
 export default function CsBetaManager({
   alertsHref,
+  phoneShell = false,
 }: {
   alertsHref?: string | null
+  phoneShell?: boolean
 } = {}) {
   const { user } = useAuth()
   const isAdmin = user?.role === 'ADMIN' || (user?.secondaryRoles ?? []).includes('ADMIN')
@@ -458,7 +465,7 @@ export default function CsBetaManager({
       ) : (
         <div className={clsx(
           'flex flex-col lg:flex-row min-w-0 min-h-0 lg:h-[calc(100vh-16rem)] lg:gap-4 lg:px-4 lg:pb-4',
-          mobileDetail ? 'h-[calc(100dvh-3rem)]' : 'px-3 sm:px-4 pb-4',
+          mobileDetail ? (phoneShell ? 'h-[calc(100dvh-3.75rem)]' : 'h-[calc(100dvh-3rem)]') : 'px-3 sm:px-4 pb-4',
         )}>
           <div className={clsx(
             'w-full lg:w-96 shrink-0 flex-col border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-white dark:bg-gray-900 min-w-0',
@@ -530,7 +537,8 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const [data, setData] = useState<{ thread: {
     id: string; amazonOrderId: string | null; buyerAlias: string; buyerName: string | null
     replyToAddress: string; subject: string | null; status: Status; summary: string | null
-    proposedResponse: string | null; confidence: number | null; confidenceReason: string | null
+    proposedResponse: string | null; proposedResponseLanguage: string | null; proposedResponseEnglish: string | null
+    confidence: number | null; confidenceReason: string | null
     approvedResponse: string | null; isSample: boolean; messages: Message[]; feedback: Feedback[]
     sendAttempts: SendAttempt[]; outboundAttachments: Attachment[]
     rewriteStatus: string | null; rewriteInstructions: string | null
@@ -565,12 +573,23 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const rewritePollRef = useRef<number | null>(null)
   const rewriteStartedAt = useRef<number>(0)
   const lastDraftId = useRef<string | null>(null)
+  const [showEnglish, setShowEnglish] = useState(false)
+  const [englishText, setEnglishText] = useState<string | null>(null)
+  const [englishFor, setEnglishFor] = useState<string | null>(null)
+  const [translateBusy, setTranslateBusy] = useState(false)
+  const [translateError, setTranslateError] = useState<string | null>(null)
 
   const applyThread = useCallback((d: NonNullable<typeof data>, opts?: { syncEditor?: boolean }) => {
     setData(d)
     if (opts?.syncEditor !== false) setEdited(d.thread.proposedResponse ?? '')
     setQueued(d.thread.outboundAttachments ?? [])
     lastDraftId.current = d.thread.drafts?.[0]?.id ?? lastDraftId.current
+    if (opts?.syncEditor !== false) {
+      setShowEnglish(false)
+      setEnglishText(d.thread.proposedResponseEnglish ?? null)
+      setEnglishFor(d.thread.proposedResponse ?? null)
+      setTranslateError(null)
+    }
   }, [])
 
   const load = useCallback((opts?: { silent?: boolean; syncEditor?: boolean }) => {
@@ -695,6 +714,62 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     } catch {
       setRewriteError('Could not ask Maximus to rewrite this response.')
       setRewriteBusy(false)
+    }
+  }
+
+  function translationSource(): string {
+    if (decision === 'EDIT_AND_APPROVE' && edited.trim()) return edited.trim()
+    return (data?.thread.proposedResponse ?? '').trim()
+  }
+
+  async function toggleEnglishView() {
+    if (showEnglish) { setShowEnglish(false); return }
+    const source = translationSource()
+    if (!source) return
+    if (englishText && englishFor === source) {
+      setShowEnglish(true)
+      setTranslateError(null)
+      return
+    }
+    const savedEnglish = data?.thread.proposedResponseEnglish?.trim()
+    if (savedEnglish && source === (data?.thread.proposedResponse ?? '').trim()) {
+      setEnglishText(savedEnglish)
+      setEnglishFor(source)
+      setShowEnglish(true)
+      setTranslateError(null)
+      return
+    }
+    setTranslateBusy(true); setTranslateError(null)
+    try {
+      const res = await fetch(`/api/cs-beta/threads/${id}/translate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(source === (data?.thread.proposedResponse ?? '').trim() ? {} : { text: source }),
+      })
+      const d = await res.json().catch(() => ({})) as {
+        ok?: boolean; error?: string; english?: string
+        proposedResponseEnglish?: string | null; proposedResponseLanguage?: string | null
+      }
+      if (!res.ok || !d.english) {
+        setTranslateError(d.error || 'Could not translate this response.')
+        return
+      }
+      setEnglishText(d.english)
+      setEnglishFor(source)
+      setShowEnglish(true)
+      if (d.proposedResponseEnglish && data) {
+        setData({
+          ...data,
+          thread: {
+            ...data.thread,
+            proposedResponseEnglish: d.proposedResponseEnglish,
+            proposedResponseLanguage: d.proposedResponseLanguage ?? data.thread.proposedResponseLanguage,
+          },
+        })
+      }
+    } catch {
+      setTranslateError('Could not translate this response.')
+    } finally {
+      setTranslateBusy(false)
     }
   }
 
@@ -902,7 +977,42 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                   <span className="min-w-0">{rewriteNotice}</span>
                 </div>
               )}
-              <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{t.proposedResponse || 'No proposed response yet.'}</p>
+              {(() => {
+                const offerTranslate = shouldOfferCsBetaEnglishTranslate({
+                  proposedResponse: translationSource() || t.proposedResponse,
+                  proposedResponseLanguage: t.proposedResponseLanguage,
+                  proposedResponseEnglish: t.proposedResponseEnglish,
+                })
+                const languageName = resolveCsBetaResponseLanguage({
+                  proposedResponse: t.proposedResponse,
+                  proposedResponseLanguage: t.proposedResponseLanguage,
+                }).name
+                const preview = showEnglish && englishText ? englishText : (t.proposedResponse || 'No proposed response yet.')
+                return (
+                  <div className="space-y-2 min-w-0">
+                    {offerTranslate && (
+                      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={toggleEnglishView}
+                          disabled={translateBusy || rewritePending}
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[44px] lg:h-8 lg:min-h-0 px-3 lg:px-2.5 rounded-md border border-sky-300 text-sm lg:text-xs font-medium text-sky-800 hover:bg-sky-50 disabled:opacity-50"
+                        >
+                          {translateBusy ? <Loader2 size={14} className="animate-spin" /> : <Languages size={14} />}
+                          {showEnglish ? 'Show original' : 'Translate to English'}
+                        </button>
+                        {showEnglish && (
+                          <span className="text-[11px] text-sky-800 bg-sky-50 border border-sky-100 rounded-md px-2 py-1 break-words">
+                            {englishViewCaption(languageName)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {translateError && <p className="text-xs text-red-600 break-words">{translateError}</p>}
+                    <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{preview}</p>
+                  </div>
+                )
+              })()}
               {t.approvedResponse && t.approvedResponse !== t.proposedResponse && (
                 <div className="text-xs text-gray-600 break-words"><span className="font-semibold">Approved text:</span> {t.approvedResponse}</div>
               )}
@@ -1037,6 +1147,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
               {t.isSample
                 ? 'Approving a SAMPLE thread records feedback and does not email anyone.'
                 : 'Approving sends the approved text to the buyer from the Maximus mailbox.'}
+              {showEnglish ? ' The English view is only a preview; the buyer still receives the original-language reply.' : ''}
             </p>
             {(t.status === 'SEND_FAILED' || (t.status === 'APPROVED' && !t.isSample)) && (
               <div className={clsx(

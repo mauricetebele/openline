@@ -25,6 +25,14 @@ import {
   signCsBetaRewriteBody,
   triggerCsBetaRewriteWebhook,
 } from '../lib/cs-beta/rewrite'
+import {
+  detectCsBetaLanguage,
+  englishViewCaption,
+  isEnglishLanguageLabel,
+  languageDisplayName,
+  resolveCsBetaResponseLanguage,
+  shouldOfferCsBetaEnglishTranslate,
+} from '../lib/cs-beta/language'
 
 describe('cs beta parse', () => {
   it('extracts an Amazon order id from subject or body', () => {
@@ -383,5 +391,35 @@ describe('cs beta rewrite request', () => {
       rewriteStatus: 'PENDING',
       rewriteRequestedAt: requestedAt,
     }, requestedAt.getTime() + CS_BETA_REWRITE_STALE_MS)).toBe(false)
+  })
+})
+
+describe('cs beta proposed-response language', () => {
+  it('detects Spanish proposed responses and leaves English drafts alone', () => {
+    expect(detectCsBetaLanguage('Hola, vemos que su pedido se envió por UPS y la devolución ya está autorizada.').name).toBe('Spanish')
+    expect(detectCsBetaLanguage('Hi, we see your order shipped UPS and a return is authorized.').isEnglish).toBe(true)
+    expect(isEnglishLanguageLabel('en')).toBe(true)
+    expect(isEnglishLanguageLabel('Spanish')).toBe(false)
+    expect(languageDisplayName('es')).toBe('Spanish')
+    expect(resolveCsBetaResponseLanguage({ proposedResponseLanguage: 'es' }).name).toBe('Spanish')
+  })
+
+  it('offers an English preview for saved translations, labeled languages, or detected non-English text', () => {
+    expect(shouldOfferCsBetaEnglishTranslate({
+      proposedResponse: 'Hola, su pedido ya fue enviado.',
+    })).toBe(true)
+    expect(shouldOfferCsBetaEnglishTranslate({
+      proposedResponse: 'Hi, your order has shipped.',
+      proposedResponseLanguage: 'Spanish',
+    })).toBe(true)
+    expect(shouldOfferCsBetaEnglishTranslate({
+      proposedResponse: 'Hola, su pedido ya fue enviado.',
+      proposedResponseEnglish: 'Hi, your order has shipped.',
+    })).toBe(true)
+    expect(shouldOfferCsBetaEnglishTranslate({
+      proposedResponse: 'Hi, your order has shipped.',
+      proposedResponseLanguage: 'English',
+    })).toBe(false)
+    expect(englishViewCaption('Spanish')).toBe('English view — message will still send in Spanish')
   })
 })

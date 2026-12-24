@@ -3807,6 +3807,8 @@ model CsBetaThread {
   status             CsBetaThreadStatus @default(NEEDS_REVIEW)
   summary            String?            @db.Text
   proposedResponse   String?            @db.Text
+  proposedResponseLanguage String?
+  proposedResponseEnglish  String?      @db.Text
   confidence         Int?
   confidenceReason   String?            @db.Text
   approvedResponse   String?            @db.Text
