@@ -142,13 +142,25 @@ export function MobileRefreshShell({ children }: { children: React.ReactNode }) 
     pullRef.current = PTR_HOLD_PX
     const started = Date.now()
     try {
-      router.refresh()
       const handlers = Array.from(handlersRef.current)
       if (handlers.length > 0) {
-        await Promise.all(handlers.map(h => Promise.resolve().then(() => h())))
+        // Reload client-fetched page data first so a later RSC refresh cannot
+        // abort those in-flight requests and leave the spinner hanging.
+        let timer = 0
+        try {
+          await Promise.race([
+            Promise.all(handlers.map(h => Promise.resolve().then(() => h()))),
+            new Promise((_, reject) => {
+              timer = window.setTimeout(() => reject(new Error('refresh timeout')), 12_000)
+            }),
+          ])
+        } finally {
+          window.clearTimeout(timer)
+        }
       } else {
         setEpoch(n => n + 1)
       }
+      router.refresh()
     } catch {
       // Page-level loaders already surface their own errors.
     } finally {
