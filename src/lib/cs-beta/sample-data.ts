@@ -196,6 +196,25 @@ export async function loadCsBetaSampleData() {
         },
       ],
     },
+    {
+      amazonOrderId: ORDER_A as string | null,
+      buyerAlias: 'sample-buyer-e@marketplace.amazon.com',
+      buyerName: 'Sample Buyer E',
+      subject: 'SAMPLE: Pregunta sobre el pedido 111-0000001-0000001',
+      summary: 'SAMPLE inquiry: Spanish-speaking buyer asks about a scratch and return status.',
+      proposedResponse: 'SAMPLE DRAFT: Hola, vemos que su pedido se envió por UPS 1ZSAMPLE0000000001 y la devolución ya está autorizada. Use la etiqueta prepagada en Sus pedidos. Revisaremos el dispositivo cuando llegue.',
+      proposedResponseLanguage: 'Spanish',
+      proposedResponseEnglish: 'SAMPLE DRAFT: Hi, we see your order shipped UPS 1ZSAMPLE0000000001 and a return is already authorized. Please use the prepaid label in Your Orders. We will inspect the device when it arrives.',
+      confidence: 70,
+      confidenceReason: 'SAMPLE: Spanish proposed response for English-preview review.',
+      messages: [
+        {
+          gmailMessageId: 'sample-cs-beta-msg-e1',
+          body: 'SAMPLE MESSAGE — not a real buyer email.\n\nHola, el teléfono llegó con un rasguño en la pantalla. Ya inicié una devolución. ¿Pueden confirmar que recibieron la solicitud?',
+          receivedAt: new Date('2026-12-22T10:15:00Z'),
+        },
+      ],
+    },
   ]
 
   const created: string[] = []
@@ -211,6 +230,8 @@ export async function loadCsBetaSampleData() {
       update: {
         summary: t.summary,
         proposedResponse: t.proposedResponse,
+        proposedResponseLanguage: 'proposedResponseLanguage' in t ? t.proposedResponseLanguage : 'English',
+        proposedResponseEnglish: 'proposedResponseEnglish' in t ? t.proposedResponseEnglish : null,
         confidence: t.confidence,
         confidenceReason: t.confidenceReason,
         isSample: true,
@@ -229,6 +250,8 @@ export async function loadCsBetaSampleData() {
         status: 'NEEDS_REVIEW',
         summary: t.summary,
         proposedResponse: t.proposedResponse,
+        proposedResponseLanguage: 'proposedResponseLanguage' in t ? t.proposedResponseLanguage : 'English',
+        proposedResponseEnglish: 'proposedResponseEnglish' in t ? t.proposedResponseEnglish : null,
         confidence: t.confidence,
         confidenceReason: t.confidenceReason,
         isSample: true,

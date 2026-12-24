@@ -35,7 +35,7 @@ const TILES: Tile[] = [
   { href: '/m/marketplace-skus', label: 'Marketplace SKUs',       icon: Tags,          tint: 'bg-amber-100 text-amber-600' },
   { href: '/profitability',     label: 'Profitability',          icon: TrendingUp,    tint: 'bg-rose-100 text-rose-600', notEmployee: true },
   { href: '/m/sales-stats',     label: 'Sales Stats',            icon: BarChart2,     tint: 'bg-sky-100 text-sky-700', notEmployee: true },
-  { href: '/cs-beta',           label: 'CS Beta',                icon: Sparkles,      tint: 'bg-indigo-100 text-indigo-600', csBeta: true },
+  { href: '/m/cs-beta',         label: 'CS Beta',                icon: Sparkles,      tint: 'bg-indigo-100 text-indigo-600', csBeta: true },
 ]
 
 export default function MobileHome() {
