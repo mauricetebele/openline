@@ -682,6 +682,9 @@ model Order {
   @@index([accountId, orderSource])
   @@index([purchaseDate])
   @@index([amazonOrderId])
+  // FBA report sync / FBA Sales report (see prisma/manual-migrations/20261222_fba_report_sync.sql)
+  @@index([accountId, fulfillmentChannel, lastUpdateDate(sort: Desc)], map: "orders_acct_channel_lastupd")
+  @@index([fulfillmentChannel, workflowStatus, shippedAt], map: "orders_channel_status_shipped")
   @@map("orders")
 }
 
@@ -865,6 +868,72 @@ enum OrderSyncJobStatus {
   RUNNING
   COMPLETED
   FAILED
+}
+
+// ─── Amazon report-based sync (FBA / AFN) ────────────────────────────────────
+// See src/lib/amazon/afn-report-sync.ts. Created by
+// prisma/manual-migrations/20261222_fba_report_sync.sql (applied by hand).
+
+// One row per (Amazon account, stream). `windowStart` is the committed
+// "data current through" mark; it only moves after a window's rows are fully
+// written. The lease columns stop two overlapping invocations working one cursor.
+model AmazonSyncCursor {
+  id                  String    @id @default(cuid())
+  accountId           String
+  stream              String // 'afn-orders' | 'afn-shipments'
+  windowStart         DateTime // committed low-water mark ("data current through")
+  windowEnd           DateTime? // end of the in-flight report window
+  requestStart        DateTime? // dataStartTime sent to Amazon (windowStart minus overlap)
+  phase               String    @default("IDLE") // IDLE | REQUESTED | DONE | INGESTING
+  reportId            String?
+  reportDocumentId    String?
+  reportRequestedAt   DateTime?
+  requestAttempts     Int       @default(0) // CANCELLED attempts for the current windowStart
+  rowOffset           Int       @default(0) // next staged group (order) to ingest
+  totalGroups         Int?
+  leaseOwner          String?
+  leaseUntil          DateTime?
+  lastAttemptAt       DateTime?
+  lastAdvancedAt      DateTime?
+  lastSuccessAt       DateTime?
+  consecutiveFailures Int       @default(0)
+  lastError           String?   @db.Text
+  lastFailureAt       DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([accountId, stream])
+  @@map("amazon_sync_cursors")
+}
+
+// Staged rows of a downloaded report. Rows are sorted by order and numbered so
+// every order's rows share one `groupNum`; ingestion works on whole groups.
+model AfnReportRow {
+  reportId  String
+  rowNum    Int
+  groupNum  Int
+  orderId   String
+  payload   Json
+  createdAt DateTime @default(now())
+
+  @@id([reportId, rowNum])
+  @@index([reportId, groupNum])
+  @@index([createdAt])
+  @@map("afn_report_rows")
+}
+
+// Earliest real shipment date per FBA order, from
+// GET_AMAZON_FULFILLED_SHIPMENTS_DATA_GENERAL. Kept separately from orders so a
+// shipment can arrive before its order; presence here = orders.shippedAt is
+// authoritative (absence = provisional purchaseDate, or null).
+model AfnShipmentDate {
+  accountId     String
+  amazonOrderId String
+  shipmentDate  DateTime
+  updatedAt     DateTime @updatedAt
+
+  @@id([accountId, amazonOrderId])
+  @@map("afn_shipment_dates")
 }
 
 // ─── ShipStation ──────────────────────────────────────────────────────────────

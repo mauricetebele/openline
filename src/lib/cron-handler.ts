@@ -13,6 +13,7 @@ import { runCron, type CronRunHandle } from '@/lib/cron-run'
 export function cronGet(
   name: string,
   work: (req: NextRequest, run: CronRunHandle) => Promise<unknown>,
+  opts?: { maxDurationSec?: number },
 ) {
   return async function GET(req: NextRequest) {
     const authHeader = req.headers.get('authorization')
@@ -21,7 +22,7 @@ export function cronGet(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
     try {
-      const result = await runCron(name, (run) => work(req, run))
+      const result = await runCron(name, (run) => work(req, run), { maxDurationSec: opts?.maxDurationSec })
       return NextResponse.json((result ?? { ok: true }) as Record<string, unknown>)
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : 'cron failed' }, { status: 500 })

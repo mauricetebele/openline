@@ -1,7 +1,11 @@
 /**
- * Orders sync — fetches MFN (Pending/Unshipped/PartiallyShipped) and
- * AFN/FBA (Pending/Unshipped/Shipped) orders from SP-API and upserts them
- * (with line items) into the DB. AFN orders are created as SHIPPED.
+ * Orders sync — fetches MFN (Pending/Unshipped/PartiallyShipped) orders from
+ * SP-API and upserts them (with line items) into the DB.
+ *
+ * FBA/AFN orders are NOT synced here any more: the GetOrders-based AFN path
+ * could never finish a large window inside 300s (see the 2026-12-22 audit).
+ * They are synced by the Reports-API cursor in ./afn-report-sync.ts
+ * (cron: /api/cron/sync-fba-orders).
  *
  * Orders API:      GET /orders/v0/orders              — burst 20, then 0.0167 req/s
  * Order detail:    GET /orders/v0/orders/{id}         — burst 30, then 1 req/s
@@ -34,28 +38,6 @@ const ITEMS_BURST        = 30   // free burst calls for GetOrderItems
 const PAGE_SLEEP_MS      = 65_000  // after burst: 0.0167 req/s
 const DETAIL_SLEEP_MS    = 1_100   // after burst: ~1 req/s
 const ITEMS_DELAY_MS     = 2_100   // after burst: 0.5 req/s
-
-// FBA/AFN sync resilience: the AFN order list is paged and rate-limited, and each
-// new order needs a ~1.1s detail call — so a multi-day window can far exceed a
-// serverless function's wall-clock limit and get killed mid-run (leaving the job
-// PENDING → marked stale/failed, so the watermark never advances and it loops
-// forever). To stay bounded we (1) anchor the AFN window on the newest AFN order
-// already in the DB (a self-correcting data watermark, resumable with no data
-// loss), (2) cap how much time each run covers, and (3) stop processing before
-// the deadline, deferring the rest to the next run.
-// Window span per run: keep one run's page fetch INSIDE the 20-call GetOrders
-// burst (no 65s page-sleeps) so it finishes well under the serverless limit and
-// the data watermark advances EVERY run instead of timing out and going stale.
-// The window is time-bounded (not page-capped) so it always fully drains — the
-// watermark can safely jump to the newest order with no skip risk.
-// 2 days: at this account's steady-state AFN update rate (~80/day ≈ 2 pages/2d,
-// and still < the 20-page burst even at ~10× that), a window fully drains without
-// sleeps. A multi-day backlog is walked forward 2 days per run (the old 3h cap
-// advanced only ~1h/run — a 14-day gap would have taken ~8 weeks to recover).
-// If a dense period ever exceeds the budget, the deadline-aware SP-API retry
-// makes the run fail cleanly (recorded on the job) instead of hanging silently.
-const AFN_WINDOW_CAP_MS = 2 * 24 * 60 * 60 * 1000   // max span of order-updates one run ingests
-const AFN_OVERLAP_MS    = 2 * 60 * 60 * 1000        // re-scan the last 2h to avoid boundary gaps
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)) }
 
@@ -246,16 +228,17 @@ async function autoProcessPendingOrders(accountId: string): Promise<string[]> {
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
-export type SyncMode = 'mfn-only' | 'afn-only' | 'all'
+/** Only MFN remains; FBA/AFN orders are synced by afn-report-sync.ts. */
+export type SyncMode = 'mfn-only'
 
 export async function syncUnshippedOrders(
   accountId: string,
   jobId: string,
-  mode: SyncMode = 'all',
+  mode: SyncMode = 'mfn-only',
   forceFull = false,
   // When set, stop processing new orders once this many ms have elapsed since the
-  // function started, mark the job COMPLETED, and leave the rest for the next run.
-  // The AFN data watermark makes that safe (next run resumes where this left off).
+  // function started. The job is then marked FAILED ("partial"), never COMPLETED,
+  // so the next incremental run re-reads from the last COMPLETED job's time.
   softDeadlineMs?: number,
 ): Promise<void> {
   const fnStart = Date.now()
@@ -277,8 +260,10 @@ export async function syncUnshippedOrders(
     // ── Incremental sync: use LastUpdatedAfter from last successful sync ──
     // This drastically reduces pages on re-syncs (only recently changed orders).
     // Fall back to 60-day CreatedAfter window if no prior sync exists.
+    // Only Amazon MFN jobs define the MFN watermark (not BackMarket jobs, which
+    // share the accountId, nor legacy 'cron-fba' jobs).
     const lastSuccessfulSync = await prisma.orderSyncJob.findFirst({
-      where: { accountId, status: 'COMPLETED' },
+      where: { accountId, status: 'COMPLETED', source: 'amazon', trigger: { not: 'cron-fba' } },
       orderBy: { completedAt: 'desc' },
       select: { completedAt: true },
     })
@@ -291,8 +276,7 @@ export async function syncUnshippedOrders(
     const allOrders: AmazonOrder[] = []
     let nextToken: string | undefined
     let pagesFetched = 0
-    const syncMfn = mode === 'mfn-only' || mode === 'all'
-    const syncAfn = mode === 'afn-only' || mode === 'all'
+    const syncMfn = mode === 'mfn-only'
 
     // ── MFN orders (Pending/Unshipped/PartiallyShipped) ─────────────────────
     if (syncMfn) {
@@ -351,93 +335,21 @@ export async function syncUnshippedOrders(
       }
     }
 
-    // ── AFN (FBA) orders — separate fetch since they need 'Shipped' status ──
-    let afnNextToken: string | undefined
-    let afnPagesFetched = 0
-
-    if (syncAfn) {
-      if (isIncremental) {
-        // Anchor the AFN window on the newest AFN order already in the DB (a
-        // self-correcting data watermark) rather than a sync-job timestamp — the
-        // latter is dominated by the 10-minute MFN cron, which made the window
-        // either far too short (dropping FBA orders) or, with a flat multi-day
-        // floor, far too long (27 pages → 65s page-sleeps → timeout). Re-scan the
-        // last 2h for safety, and cap the span this run ingests so a backlog is
-        // walked forward in bounded chunks instead of blowing the timeout.
-        const newestAfn = await prisma.order.findFirst({
-          where: { accountId, fulfillmentChannel: 'AFN' },
-          orderBy: { lastUpdateDate: 'desc' },
-          select: { lastUpdateDate: true },
-        })
-        const watermark = newestAfn?.lastUpdateDate
-          ? newestAfn.lastUpdateDate.getTime() - AFN_OVERLAP_MS
-          : Date.now() - 60 * 24 * 60 * 60 * 1000 // no AFN data yet → 60-day seed
-        const windowEnd = Math.min(Date.now(), watermark + AFN_WINDOW_CAP_MS)
-        const lastUpdatedAfter = new Date(watermark).toISOString()
-        const lastUpdatedBefore = new Date(windowEnd).toISOString()
-        console.log(`[SyncOrders] Incremental AFN sync — LastUpdatedAfter=${lastUpdatedAfter} LastUpdatedBefore=${lastUpdatedBefore}`)
-        do {
-          const params: Record<string, string> = {
-            MarketplaceIds:      account.marketplaceId,
-            OrderStatuses:       'Pending,Unshipped,Shipped',
-            FulfillmentChannels: 'AFN',
-            LastUpdatedAfter:    lastUpdatedAfter,
-            LastUpdatedBefore:   lastUpdatedBefore,
-            MaxResultsPerPage:   '100',
-          }
-          if (afnNextToken) params.NextToken = afnNextToken
-          console.log(`[SyncOrders] Calling SP-API /orders/v0/orders (AFN incremental page ${afnPagesFetched + 1})`)
-          const resp = await client.get<GetOrdersResponse>('/orders/v0/orders', params)
-          afnPagesFetched++
-          if (resp?.errors?.length) {
-            const errMsg = resp.errors.map(e => `${e.code}: ${e.message}`).join('; ')
-            throw new Error(`SP-API AFN returned errors: ${errMsg}`)
-          }
-          const ordersOnPage = resp?.payload?.Orders ?? []
-          console.log(`[SyncOrders] AFN incremental page ${afnPagesFetched} returned ${ordersOnPage.length} orders`)
-          allOrders.push(...ordersOnPage)
-          afnNextToken = resp?.payload?.NextToken
-          if (afnNextToken && (pagesFetched + afnPagesFetched) >= ORDERS_PAGE_BURST) await sleep(PAGE_SLEEP_MS)
-        } while (afnNextToken)
-      } else {
-        const createdAfter = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString()
-        do {
-          const params: Record<string, string> = {
-            MarketplaceIds:      account.marketplaceId,
-            OrderStatuses:       'Pending,Unshipped,Shipped',
-            FulfillmentChannels: 'AFN',
-            CreatedAfter:        createdAfter,
-            MaxResultsPerPage:   '100',
-          }
-          if (afnNextToken) params.NextToken = afnNextToken
-          console.log(`[SyncOrders] Calling SP-API /orders/v0/orders (AFN page ${afnPagesFetched + 1})`)
-          const resp = await client.get<GetOrdersResponse>('/orders/v0/orders', params)
-          afnPagesFetched++
-          if (resp?.errors?.length) {
-            const errMsg = resp.errors.map(e => `${e.code}: ${e.message}`).join('; ')
-            throw new Error(`SP-API AFN returned errors: ${errMsg}`)
-          }
-          const ordersOnPage = resp?.payload?.Orders ?? []
-          console.log(`[SyncOrders] AFN page ${afnPagesFetched} returned ${ordersOnPage.length} orders`)
-          allOrders.push(...ordersOnPage)
-          afnNextToken = resp?.payload?.NextToken
-          if (afnNextToken && (pagesFetched + afnPagesFetched) >= ORDERS_PAGE_BURST) await sleep(PAGE_SLEEP_MS)
-        } while (afnNextToken)
-      }
-    }
-
-    console.log(`[SyncOrders] Total orders fetched: ${allOrders.length} (${isIncremental ? 'incremental' : 'full'} sync, mode=${mode}, ${pagesFetched} MFN + ${afnPagesFetched} AFN pages)`)
+    console.log(`[SyncOrders] Total orders fetched: ${allOrders.length} (${isIncremental ? 'incremental' : 'full'} sync, mode=${mode}, ${pagesFetched} MFN pages)`)
     await prisma.orderSyncJob.update({ where: { id: jobId }, data: { totalFound: allOrders.length } })
 
     // ── Pre-load existing orders to avoid per-order DB lookups and skip ──────
-    // unnecessary SP-API calls for orders we already know about.
-    const existingRows = await prisma.order.findMany({
-      where: { accountId },
+    // unnecessary SP-API calls for orders we already know about. Only the
+    // orders this run fetched are loaded (not the whole table).
+    const fetchedIds = Array.from(new Set(allOrders.map(o => o.AmazonOrderId).filter((id): id is string => !!id)))
+    const existingRows = fetchedIds.length === 0 ? [] : await prisma.order.findMany({
+      where: { accountId, orderSource: 'amazon', amazonOrderId: { in: fetchedIds } },
       select: {
         amazonOrderId:  true,
         olmNumber:      true,
         orderStatus:    true,
         workflowStatus: true,
+        shippedAt:      true,
         _count: { select: { items: true } },
       },
     })
@@ -451,8 +363,8 @@ export async function syncUnshippedOrders(
       console.log(`[SyncOrders] ${newAmazonIds.length} new orders detected`)
     }
 
-    // When a soft deadline is active, process oldest-first so the AFN data
-    // watermark advances monotonically — a mid-run stop then resumes cleanly.
+    // When a soft deadline is active, process oldest-first so a mid-run stop
+    // leaves the newest changes for the next run.
     if (softDeadlineMs) {
       allOrders.sort((a, b) =>
         new Date(a.LastUpdateDate ?? a.PurchaseDate ?? 0).getTime() -
@@ -468,9 +380,9 @@ export async function syncUnshippedOrders(
       const o = allOrders[i]
 
       // Soft-deadline guard: stop before the serverless limit kills us mid-write.
-      // Remaining orders aren't in the DB yet (or are cheap existing-order updates),
-      // so the next run picks them up from the advanced watermark. Only trips for
-      // orders that still need the expensive new-order path.
+      // The job is then marked FAILED (partial), so the watermark (last COMPLETED
+      // job) does not move and the next run re-fetches the deferred orders.
+      // Only trips for orders that still need the expensive new-order path.
       if (softDeadlineMs && Date.now() - fnStart > softDeadlineMs && o.AmazonOrderId && !existingMap.has(o.AmazonOrderId)) {
         deferred = allOrders.length - i
         console.log(`[SyncOrders] Soft deadline (${softDeadlineMs}ms) reached — synced ${synced}, deferring ~${deferred} order(s) to next run`)
@@ -508,6 +420,12 @@ export async function syncUnshippedOrders(
       const addr = fullOrder.ShippingAddress
       const isAfn = fullOrder.FulfillmentChannel === 'AFN'
       const isAfnShipped = isAfn && fullOrder.OrderStatus === 'Shipped'
+      // shippedAt is set on FIRST ship only and never overwritten. Provisional
+      // value = purchase date (NOT LastUpdateDate, which moves with every later
+      // Amazon change). The FBA report sync replaces it with the real shipment date.
+      const firstShipAt = isAfnShipped && !existing?.shippedAt
+        ? new Date(fullOrder.PurchaseDate ?? Date.now())
+        : undefined
 
       const orderRecord = await (async () => {
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -520,7 +438,7 @@ export async function syncUnshippedOrders(
                 olmNumber: isNew ? await nextOlmNumber() : undefined,
                 orderStatus:             fullOrder.OrderStatus ?? 'Unknown',
                 workflowStatus:          isAfnShipped ? 'SHIPPED' : 'PENDING',
-                ...(isAfnShipped ? { shippedAt: new Date(fullOrder.LastUpdateDate ?? fullOrder.PurchaseDate ?? Date.now()) } : {}),
+                ...(firstShipAt ? { shippedAt: firstShipAt } : {}),
                 purchaseDate:            new Date(fullOrder.PurchaseDate ?? Date.now()),
                 lastUpdateDate:          new Date(fullOrder.LastUpdateDate ?? Date.now()),
                 orderTotal:              fullOrder.OrderTotal?.Amount ? parseFloat(fullOrder.OrderTotal.Amount) : null,
@@ -557,11 +475,10 @@ export async function syncUnshippedOrders(
                 latestShipDate:          fullOrder.LatestShipDate ? new Date(fullOrder.LatestShipDate) : null,
                 latestDeliveryDate:      fullOrder.LatestDeliveryDate ? new Date(fullOrder.LatestDeliveryDate) : null,
                 lastSyncedAt:            new Date(),
-                // AFN orders shipped by Amazon: advance workflow to SHIPPED
-                ...(isAfnShipped ? {
-                  workflowStatus: 'SHIPPED',
-                  shippedAt: new Date(fullOrder.LastUpdateDate ?? Date.now()),
-                } : {}),
+                // AFN orders shipped by Amazon: advance workflow to SHIPPED. shippedAt
+                // only if not already set (never move an existing ship date).
+                ...(isAfnShipped ? { workflowStatus: 'SHIPPED' as const } : {}),
+                ...(firstShipAt ? { shippedAt: firstShipAt } : {}),
                 // Only overwrite address fields when Amazon provides non-null values.
                 // Amazon masks PII on unshipped MFN orders (name, address, postal
                 // come back null) — we must not clobber previously-good data.
@@ -680,6 +597,12 @@ export async function syncUnshippedOrders(
 
     console.log(`[SyncOrders] SP-API calls made — detail: ${detailCallCount}, items: ${itemsCallCount} (of ${allOrders.length} total orders)`)
 
+    if (deferred > 0) {
+      // Work was left for the next run: never report that as COMPLETED, and skip
+      // auto-process / cleanup on a partial run (the next full run does them).
+      throw new Error(`Partial sync: soft deadline reached, ${synced} orders synced, ${deferred} deferred to the next run`)
+    }
+
     // Auto-process and cleanup only apply to MFN orders
     if (syncMfn) {
       // Auto-process orders that can be fulfilled from finished-goods inventory
@@ -727,5 +650,7 @@ export async function syncUnshippedOrders(
     } catch (dbErr) {
       console.error('[SyncOrders] Could not mark job as FAILED:', dbErr)
     }
+    // Rethrow so callers (cron → cron_runs) record the failure truthfully.
+    throw err
   }
 }

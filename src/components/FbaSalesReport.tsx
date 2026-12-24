@@ -59,6 +59,46 @@ interface Summary {
 }
 
 type ViewMode = 'sku' | 'order'
+
+interface Freshness {
+  ordersCurrentThrough: string | null
+  shipmentsCurrentThrough: string | null
+  stale: boolean
+}
+
+const FRESHNESS_STALE_MS = 6 * 60 * 60 * 1000
+
+function formatEt(iso: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }).format(new Date(iso))
+}
+
+/** "Data current through …" — from the FBA sync cursor; red when more than 6h behind. */
+function FreshnessIndicator({ f }: { f: Freshness | null }) {
+  if (!f) return null
+  const shipsBehind = !!f.shipmentsCurrentThrough && !!f.ordersCurrentThrough &&
+    Date.now() - new Date(f.shipmentsCurrentThrough).getTime() > FRESHNESS_STALE_MS
+  return (
+    <div
+      className={clsx(
+        'ml-auto text-xs px-2 py-1 rounded border',
+        f.stale
+          ? 'text-red-700 bg-red-50 border-red-200 dark:text-red-300 dark:bg-red-900/30 dark:border-red-800'
+          : 'text-gray-600 bg-gray-50 border-gray-200 dark:text-gray-300 dark:bg-gray-800 dark:border-gray-700',
+      )}
+      title={f.stale ? 'FBA order data is more than 6 hours behind; recent sales are incomplete.' : 'FBA order data sync status'}
+    >
+      Data current through {f.ordersCurrentThrough ? formatEt(f.ordersCurrentThrough) : '— (FBA sync has not run yet)'}
+      {shipsBehind && f.shipmentsCurrentThrough && (
+        <span className="ml-2 text-amber-700 dark:text-amber-300">
+          · ship dates through {formatEt(f.shipmentsCurrentThrough)}
+        </span>
+      )}
+    </div>
+  )
+}
 type SortDir = 'asc' | 'desc'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -111,6 +151,7 @@ export default function FbaSalesReport() {
   const [totalCount, setTotalCount] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
+  const [freshness, setFreshness] = useState<Freshness | null>(null)
   const [sortKey, setSortKey] = useState<string>('totalProfit')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [pageSize, setPageSize] = useState(100)
@@ -154,6 +195,7 @@ export default function FbaSalesReport() {
       setRows(data.rows ?? [])
       setSummary(data.summary ?? { totalRevenue: 0, totalCogs: 0, totalCommissions: 0, totalFbaFees: 0, totalCostCodes: 0, totalProfit: 0, profitMargin: 0 })
       setTotalCount(data.totalCount ?? 0)
+      setFreshness(data.freshness ?? null)
     } catch {
       setRows([])
     } finally {
@@ -333,6 +375,7 @@ export default function FbaSalesReport() {
         </div>
 
         {loading && <span className="text-xs text-gray-400 animate-pulse">Loading...</span>}
+        <FreshnessIndicator f={freshness} />
       </div>
 
       {/* ── Net Margin ────────────────────────────────────────────────────── */}
