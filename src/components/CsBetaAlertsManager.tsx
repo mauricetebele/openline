@@ -97,7 +97,7 @@ export default function CsBetaAlertsManager({
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
         <div className="min-w-0">
           <h1 className="text-lg sm:text-xl font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-            <Bell size={18} className="text-amazon-blue shrink-0" /> CS Beta Alerts
+            <Bell size={18} className="text-amazon-blue shrink-0" /> Maximus Alerts
             {unarchivedCount > 0 && (
               <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold">
                 {unarchivedCount > 99 ? '99+' : unarchivedCount}
@@ -112,7 +112,7 @@ export default function CsBetaAlertsManager({
           href={inboxHref}
           className="lg:ml-auto inline-flex items-center justify-center gap-1.5 min-h-[44px] lg:h-8 lg:min-h-0 px-3 rounded-md border border-gray-300 text-sm lg:text-xs font-medium text-gray-700 hover:bg-gray-50"
         >
-          <Sparkles size={14} /> Back to CS Beta
+          <Sparkles size={14} /> Back to Maximus
         </Link>
       </div>
 

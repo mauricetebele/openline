@@ -1424,8 +1424,8 @@ export default function MobileFulfillment() {
         <PhoneModal>
           <OrderDetailModal order={detailOrder} onClose={() => setDetailOrder(null)}
             onOpenLabels={() => setUploadLabelsOrder(detailOrder)}
-            onSkuChanged={(itemId, newSku, newTitle) => setOrders(prev => prev.map(o => o.id !== detailOrder.id ? o : {
-              ...o, items: o.items.map(i => i.id === itemId ? { ...i, sellerSku: newSku, ...(newTitle != null ? { title: newTitle } : {}) } : i),
+            onSkuChanged={(itemId, patch) => setOrders(prev => prev.map(o => o.id !== detailOrder.id ? o : {
+              ...o, items: o.items.map(i => i.id === itemId ? { ...i, sellerSku: patch.sellerSku, ...(patch.title != null ? { title: patch.title } : {}) } : i),
             }))} />
         </PhoneModal>
       )}

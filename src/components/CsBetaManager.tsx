@@ -419,7 +419,7 @@ export default function CsBetaManager({
         <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-start">
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-              <Sparkles size={18} className="text-amazon-blue shrink-0" /> Customer Service BETA
+              <Sparkles size={18} className="text-amazon-blue shrink-0" /> Maximus
             </h1>
             <p className="text-sm text-gray-500 mt-0.5 break-words">
               Maximus drafts Amazon buyer replies. Admins review them here. Approving a real thread sends the reply from the Maximus mailbox.

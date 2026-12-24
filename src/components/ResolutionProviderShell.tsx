@@ -31,8 +31,8 @@ function ResolutionProviderHeader() {
         {/* Cross-link to the Customer Service area for multi-role users who also
             hold the Marketplace CS agent role. */}
         {(user?.secondaryRoles ?? []).includes('MARKETPLACE_CS') && (
-          <a href="/customer-service" className="ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors">
-            <Headset size={13} /> Customer Service
+          <a href="/cs-beta" className="ml-2 flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white transition-colors">
+            <Headset size={13} /> Maximus
           </a>
         )}
 

@@ -23,7 +23,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     } else if (user?.role === 'RESOLUTION_PROVIDER') {
       router.replace('/cases')
     } else if (user?.role === 'MARKETPLACE_CS') {
-      router.replace('/customer-service')
+      router.replace('/cs-beta')
     }
   }, [user, loading, router, allowHere])
 

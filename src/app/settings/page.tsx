@@ -2739,7 +2739,7 @@ function UsersSection() {
                 <button
                   onClick={() => toggleCsBetaNotify(u)}
                   disabled={togglingId === u.id}
-                  title={u.csBetaEmailNotify ? 'Email notifications ON for new CS Beta messages — click to turn off' : 'Email me when a new CS Beta message is received'}
+                  title={u.csBetaEmailNotify ? 'Email notifications ON for new Maximus messages — click to turn off' : 'Email me when a new Maximus message is received'}
                   className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium transition-colors border whitespace-nowrap',
                     u.csBetaEmailNotify ? 'bg-sky-100 text-sky-700 border-sky-300' : 'bg-white text-gray-400 border-gray-200 hover:border-sky-300 hover:text-sky-600')}>
                   {u.csBetaEmailNotify ? '✓ CS Emails' : '+ CS Emails'}

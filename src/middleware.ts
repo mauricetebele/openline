@@ -63,7 +63,7 @@ export function middleware(req: NextRequest) {
   }
 
   // No session → redirect to login, preserving the full path + query so deep
-  // links (e.g. /customer-service?case=<id>) survive authentication.
+  // links (e.g. /cs-beta?thread=<id>) survive authentication.
   if (!session) {
     const loginUrl = new URL('/login', req.url)
     loginUrl.searchParams.set('from', pathname + req.nextUrl.search)
@@ -88,10 +88,9 @@ export function middleware(req: NextRequest) {
       allow: p => p.startsWith('/cases') || p === '/api/cases' || p.startsWith('/api/cases/') || p.startsWith('/api/auth/'),
     },
     MARKETPLACE_CS: {
-      home: '/customer-service',
-      allow: p => p.startsWith('/customer-service') || p.startsWith('/api/cs-cases') || p === '/api/cases/upload'
-        || p.startsWith('/api/auth/') || p.startsWith('/cs-beta') || p.startsWith('/api/cs-beta')
-        || p.startsWith('/m/cs-beta'),
+      home: '/cs-beta',
+      allow: p => p === '/api/cases/upload' || p.startsWith('/api/auth/')
+        || p.startsWith('/cs-beta') || p.startsWith('/api/cs-beta') || p.startsWith('/m/cs-beta'),
     },
     REVIEWER: {
       home: '/removal-cases',

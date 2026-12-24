@@ -174,11 +174,10 @@ const NAV_ITEMS: NavTopItem[] = [
   },
   { href: '/oli',              label: 'OLI',               icon: Brain, requires: 'oli' },
   { href: '/cases',            label: 'Resolution Center', icon: FolderOpen },
-  { href: '/customer-service', label: 'Customer Service',  icon: MessageSquare, requires: 'admin' },
   {
     group: true,
     id: 'group:cs-beta',
-    label: 'CS Beta',
+    label: 'Maximus',
     icon: Sparkles,
     requires: 'admin',
     children: [

@@ -95,10 +95,10 @@ describe('nav layout', () => {
   it('pulls a previously top-level CS Beta link into the new CS Beta group', () => {
     const layout: NavLayout = {
       version: 1,
-      knownIds: ['/cs-beta', '/customer-service'],
+      knownIds: ['/cs-beta', '/cases'],
       rows: [
         [],
-        [{ type: 'link', id: '/customer-service' }, { type: 'link', id: '/cs-beta' }],
+        [{ type: 'link', id: '/cases' }, { type: 'link', id: '/cs-beta' }],
       ],
     }
     const out = resolveNavLayout(layout)

@@ -32,7 +32,7 @@ export default function LoginPage() {
     const roleDest = data.role === 'VENDOR' ? '/vendor/inventory'
       : data.role === 'CLIENT' ? '/client/inventory'
       : data.role === 'RESOLUTION_PROVIDER' ? '/cases'
-      : data.role === 'MARKETPLACE_CS' ? '/customer-service'
+      : data.role === 'MARKETPLACE_CS' ? '/cs-beta'
       : '/unshipped-orders'
     // Honor a deep link preserved through login (e.g. a case notification link),
     // falling back to the role's home. Middleware still guards role access.

@@ -168,7 +168,7 @@ async function notifyCsAgents(opts: { customerName: string; amazonOrderId: strin
       ${opts.amazonOrderId ? `<tr><td style="color:#888;padding:2px 10px 2px 0">Order</td><td><strong>${esc(opts.amazonOrderId)}</strong></td></tr>` : ''}
     </table>
     <div style="margin:12px 0;padding:10px 12px;background:#f5f5f5;border-radius:6px;font-size:13px;white-space:pre-wrap">${esc(snippet)}</div>
-    <a href="${appUrl}/cs-beta" style="display:inline-block;background:#146eb4;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:8px 16px;border-radius:6px">Open CS Beta</a>
+    <a href="${appUrl}/cs-beta" style="display:inline-block;background:#146eb4;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:8px 16px;border-radius:6px">Open Maximus</a>
   </div>`
 
   // Resend: one send per recipient keeps addresses private.

@@ -203,7 +203,6 @@ export default function TopNav() {
   const [storeLogo, setStoreLogo] = useState<string | null>(null)
   const [dueToday, setDueToday] = useState(0)
   const [unreadAlerts, setUnreadAlerts] = useState(0)
-  const [csUnread, setCsUnread] = useState(0)
   const [unreviewedRefunds, setUnreviewedRefunds] = useState(0)
   const [csBetaAlerts, setCsBetaAlerts] = useState(0)
   const navLayout = useNavLayout()
@@ -258,19 +257,6 @@ export default function TopNav() {
     }
     fetchUnread()
     const interval = setInterval(fetchUnread, 60_000)
-    return () => clearInterval(interval)
-  }, [])
-
-  // Fetch unread Customer Service case count for the nav badge
-  useEffect(() => {
-    function fetchCs() {
-      fetch('/api/cs-cases/unread-count')
-        .then(r => r.ok ? r.json() : null)
-        .then(d => { if (d?.count !== undefined) setCsUnread(d.count) })
-        .catch(() => {})
-    }
-    fetchCs()
-    const interval = setInterval(fetchCs, 60_000)
     return () => clearInterval(interval)
   }, [])
 
@@ -346,11 +332,6 @@ export default function TopNav() {
       >
         <item.icon size={14} />
         {item.label}
-        {item.href === '/customer-service' && csUnread > 0 && (
-          <span className="ml-1 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
-            {csUnread > 99 ? '99+' : csUnread}
-          </span>
-        )}
         {(item.href === '/cs-beta' || item.href === '/cs-beta/alerts') && csBetaAlerts > 0 && (
           <span className="ml-1 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
             {csBetaAlerts > 99 ? '99+' : csBetaAlerts}
