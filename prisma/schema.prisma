@@ -2843,6 +2843,37 @@ model ChatConversation {
   @@map("chat_conversations")
 }
 
+// Pairing token for the Open Line desktop tray app. The user generates one in
+// Settings and pastes it into the installed app; the app polls for nudges with it
+// (Authorization: Bearer <token>). lastSeenAt doubles as a presence heartbeat.
+model DesktopToken {
+  id         String    @id @default(cuid())
+  token      String    @unique
+  userId     String
+  label      String? // optional computer label
+  lastSeenAt DateTime? // updated on each poll — keeps the user "online" while the app runs
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@map("desktop_tokens")
+}
+
+// Web Push subscriptions (PWA) for mobile alerts when a user is away from their
+// computer — e.g. a chat NUDGE to an offline teammate. Relation-less (indexed
+// userId) so it carries no FK overhead; pruned on 404/410 from the push service.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
 model ChatMessage {
   id             String           @id @default(cuid())
   conversationId String

@@ -1,0 +1,299 @@
+'use client'
+/**
+ * Mobile Team Chat (/m/chat) — a phone-first port of the desktop ChatWidget.
+ * Full-screen roster → conversation flow, file sending, searchable history,
+ * jump-to-date, "Request Immediate Attention" (send + receive), and Web Push
+ * enrollment so nudges still arrive when the app is backgrounded. Reuses the
+ * same /api/chat/* endpoints; auth is the session cookie.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { clsx } from 'clsx'
+import {
+  MessageSquare, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, ArrowLeft,
+} from 'lucide-react'
+import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
+
+interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
+interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string }
+
+const fmtTime = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
+
+function beep() {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    const ctx = new Ctx()
+    for (let i = 0; i < 3; i++) {
+      const osc = ctx.createOscillator(); const gain = ctx.createGain()
+      osc.connect(gain); gain.connect(ctx.destination)
+      osc.type = 'square'; osc.frequency.value = 880
+      const t = ctx.currentTime + i * 0.35
+      gain.gain.setValueAtTime(0.0001, t); gain.gain.exponentialRampToValueAtTime(0.25, t + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28)
+      osc.start(t); osc.stop(t + 0.3)
+    }
+    setTimeout(() => ctx.close().catch(() => {}), 1500)
+  } catch { /* */ }
+}
+
+export default function MobileChat() {
+  const [roster, setRoster] = useState<RosterUser[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<ChatMsg[]>([])
+  const [loadingMsgs, setLoadingMsgs] = useState(false)
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [search, setSearch] = useState('')
+  const [viewMode, setViewMode] = useState<'latest' | 'search' | 'date'>('latest')
+  const [alertQueue, setAlertQueue] = useState<{ fromId: string; fromName: string; at: string }[]>([])
+  const [nudgeSent, setNudgeSent] = useState(false)
+  const [pushState, setPushState] = useState<PushState | 'unknown'>('unknown')
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const alertedNudges = useRef<Map<string, string>>(new Map())
+  const activeIdRef = useRef<string | null>(null); activeIdRef.current = activeId
+  const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode
+  const meIdRef = useRef<string | null>(null)
+
+  const alert = alertQueue[0] ?? null
+  const activeUser = roster.find(u => u.id === activeId) ?? null
+  const totalUnread = roster.reduce((s, u) => s + u.unread, 0)
+
+  const maybeAlert = useCallback((fromId: string, fromName: string, at: string) => {
+    if (fromId === meIdRef.current) return
+    if (alertedNudges.current.get(fromId) === at) return
+    alertedNudges.current.set(fromId, at)
+    setAlertQueue(q => (q.some(a => a.fromId === fromId && a.at === at) ? q : [...q, { fromId, fromName, at }]))
+    beep()
+    try { navigator.vibrate?.([200, 100, 200, 100, 400]) } catch { /* */ }
+  }, [])
+
+  const pollRoster = useCallback(async () => {
+    try {
+      const r = await fetch('/api/chat/users', { cache: 'no-store' })
+      if (!r.ok) return
+      const d = await r.json() as { users: RosterUser[]; me?: { id: string }; nudges?: { fromId: string; fromName: string; at: string }[]; nudge: { fromId: string; fromName: string; at: string } | null }
+      if (d.me?.id) meIdRef.current = d.me.id
+      setRoster(d.users)
+      const nudges = d.nudges ?? (d.nudge ? [d.nudge] : [])
+      for (const n of nudges) maybeAlert(n.fromId, n.fromName, n.at)
+    } catch { /* */ }
+  }, [maybeAlert])
+
+  useEffect(() => {
+    pollRoster()
+    const id = window.setInterval(pollRoster, 4000)
+    const onVisible = () => { if (document.visibilityState === 'visible') pollRoster() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
+  }, [pollRoster])
+
+  useEffect(() => {
+    const s = currentPushState()
+    setPushState(s)
+    if (s === 'enabled') enablePush().then(setPushState).catch(() => {})
+  }, [])
+
+  const loadConversation = useCallback(async (userId: string, opts?: { around?: string; q?: string; silent?: boolean }) => {
+    if (!opts?.silent) setLoadingMsgs(true)
+    try {
+      const p = new URLSearchParams({ withUserId: userId })
+      if (opts?.q) p.set('q', opts.q)
+      if (opts?.around) p.set('around', opts.around)
+      const r = await fetch(`/api/chat/messages?${p}`, { cache: 'no-store' })
+      if (r.ok) {
+        const d = await r.json() as { messages: ChatMsg[] }
+        setMessages(d.messages)
+        if (!opts?.q && !opts?.around) {
+          const peerNudge = [...d.messages].reverse().find(m => m.kind === 'NUDGE' && !m.mine && m.readAt === null)
+          if (peerNudge) maybeAlert(peerNudge.senderId, peerNudge.senderName, peerNudge.createdAt)
+          fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withUserId: userId }) }).then(() => pollRoster()).catch(() => {})
+        }
+      }
+    } finally { if (!opts?.silent) setLoadingMsgs(false) }
+  }, [pollRoster, maybeAlert])
+
+  function openConversation(userId: string) {
+    setActiveId(userId); setSearch(''); setViewMode('latest'); setMessages([])
+    loadConversation(userId)
+    setAlertQueue(q => q.filter(a => a.fromId !== userId))
+  }
+
+  useEffect(() => {
+    if (!activeId) return
+    const id = window.setInterval(() => { if (viewModeRef.current === 'latest') loadConversation(activeId, { silent: true }) }, 3000)
+    return () => clearInterval(id)
+  }, [activeId, loadConversation])
+
+  useEffect(() => {
+    if (viewMode === 'latest' && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+  }, [messages, viewMode])
+
+  async function send() {
+    if (!activeId || (!text.trim() && !fileRef.current?.files?.length) || sending) return
+    setSending(true)
+    try {
+      const file = fileRef.current?.files?.[0]
+      let filePayload: { name: string; contentType: string; dataBase64: string; size: number } | undefined
+      if (file) {
+        const buf = await file.arrayBuffer()
+        let bin = ''; const bytes = new Uint8Array(buf)
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+        filePayload = { name: file.name, contentType: file.type || 'application/octet-stream', dataBase64: btoa(bin), size: file.size }
+      }
+      const r = await fetch('/api/chat/messages', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toUserId: activeId, body: text.trim() || undefined, file: filePayload }),
+      })
+      if (r.ok) {
+        const m = await r.json() as ChatMsg
+        setMessages(prev => [...prev, m])
+        setText(''); if (fileRef.current) fileRef.current.value = ''
+        setViewMode('latest')
+      }
+    } finally { setSending(false) }
+  }
+
+  async function sendNudge() {
+    if (!activeId) return
+    const to = activeId
+    const r = await fetch('/api/chat/nudge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toUserId: to }) }).catch(() => null)
+    if (r && r.ok) {
+      setNudgeSent(true)
+      window.setTimeout(() => setNudgeSent(false), 2600)
+      loadConversation(to, { silent: true })
+    }
+  }
+
+  function runSearch() {
+    if (!activeId) return
+    if (!search.trim()) { setViewMode('latest'); loadConversation(activeId); return }
+    setViewMode('search'); loadConversation(activeId, { q: search.trim() })
+  }
+  function jumpToDate(d: string) {
+    if (!activeId || !d) return
+    setViewMode('date'); loadConversation(activeId, { around: new Date(d).toISOString() })
+  }
+  function dismissAlert(openIt: boolean) {
+    const a = alert
+    setAlertQueue(q => q.slice(1))
+    if (!a) return
+    if (openIt) openConversation(a.fromId)
+    else fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withUserId: a.fromId }) }).then(() => pollRoster()).catch(() => {})
+  }
+
+  return (
+    <div className="flex flex-col h-[100dvh] bg-gray-50">
+      <style>{`@keyframes mchatStrobe{0%,100%{background:rgba(220,38,38,.95)}50%{background:rgba(250,204,21,.95)}}@keyframes mchatShake{0%,100%{transform:translate(0,0)}25%{transform:translate(-6px,3px)}50%{transform:translate(6px,-3px)}75%{transform:translate(-4px,3px)}}`}</style>
+
+      {/* ALERT MODE */}
+      {alert && (
+        <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center text-white px-6 text-center" style={{ animation: 'mchatStrobe 0.4s steps(1) infinite' }}>
+          <div style={{ animation: 'mchatShake 0.5s linear infinite' }} className="flex flex-col items-center gap-4">
+            <Zap size={64} className="fill-white" />
+            <div className="text-3xl font-black drop-shadow">{alert.fromName}</div>
+            <div className="text-xl font-bold">needs your immediate attention</div>
+            <div className="flex flex-col gap-2 mt-4 w-full max-w-[260px]">
+              <button onClick={() => dismissAlert(true)} className="px-6 py-3 rounded-xl bg-white text-red-700 font-bold text-lg shadow-lg">Open chat</button>
+              <button onClick={() => dismissAlert(false)} className="px-6 py-3 rounded-xl bg-black/40 text-white font-semibold text-lg border border-white/50">Dismiss</button>
+            </div>
+            {alertQueue.length > 1 && <div className="mt-2 font-semibold">+{alertQueue.length - 1} more waiting</div>}
+          </div>
+        </div>
+      )}
+
+      {/* HEADER */}
+      <header className="bg-amazon-blue text-white px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 flex items-center gap-2 shrink-0">
+        {activeId ? (
+          <button onClick={() => { setActiveId(null); setMessages([]) }} className="p-1 -ml-1 active:bg-white/15 rounded"><ChevronLeft size={22} /></button>
+        ) : (
+          <Link href="/m" className="p-1 -ml-1 active:bg-white/15 rounded"><ArrowLeft size={20} /></Link>
+        )}
+        <div className="flex-1 min-w-0">
+          <div className="text-base font-bold truncate flex items-center gap-2">
+            {activeUser ? activeUser.name : <>Team Chat {totalUnread > 0 && <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold">{totalUnread > 99 ? '99+' : totalUnread}</span>}</>}
+          </div>
+          {activeUser && <div className="text-[11px] text-white/70 flex items-center gap-1"><Circle size={7} className={activeUser.online ? 'fill-emerald-400 text-emerald-400' : 'fill-gray-400 text-gray-400'} />{activeUser.online ? 'Active now' : activeUser.lastSeenAt ? `Last seen ${fmtTime(activeUser.lastSeenAt)}` : 'Offline'}</div>}
+        </div>
+        {!activeId && <MessageSquare size={20} />}
+      </header>
+
+      {!activeId ? (
+        /* ROSTER */
+        <div className="flex-1 overflow-y-auto">
+          {pushState === 'prompt' && (
+            <button onClick={async () => setPushState(await enablePush())} className="w-full flex items-center gap-2 px-4 py-3 text-left text-[13px] font-medium text-amazon-blue bg-blue-50 border-b border-blue-100 active:bg-blue-100">
+              <BellRing size={16} className="shrink-0" />
+              <span>Get nudges on this phone even when the app is closed — <span className="underline">enable alerts</span></span>
+            </button>
+          )}
+          {roster.length === 0 ? <div className="p-8 text-center text-sm text-gray-400">No other team members.</div> : roster.map(u => (
+            <button key={u.id} onClick={() => openConversation(u.id)} className="w-full flex items-center gap-3 px-4 py-3.5 active:bg-gray-100 border-b border-gray-100 text-left">
+              <span className="relative shrink-0">
+                <span className="w-11 h-11 rounded-full bg-gradient-to-br from-amazon-blue to-blue-700 flex items-center justify-center text-white text-base font-bold uppercase">{u.name[0] ?? '?'}</span>
+                <Circle size={12} className={clsx('absolute -bottom-0.5 -right-0.5', u.online ? 'fill-emerald-500 text-white' : 'fill-gray-300 text-white')} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold text-gray-900 truncate">{u.name}</span>
+                <span className="block text-xs text-gray-400 truncate">{u.online ? 'Active now' : u.lastSeenAt ? `Last seen ${fmtTime(u.lastSeenAt)}` : 'Offline'}</span>
+              </span>
+              {u.nudgeAt ? <Zap size={18} className="fill-red-400 text-red-600 shrink-0 animate-pulse" /> : u.unread > 0 ? <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold shrink-0">{u.unread}</span> : null}
+            </button>
+          ))}
+        </div>
+      ) : (
+        /* CONVERSATION */
+        <>
+          <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-100 bg-white shrink-0">
+            <div className="flex items-center gap-1.5 flex-1 rounded-lg bg-gray-100 px-2.5">
+              <Search size={14} className="text-gray-400" />
+              <input value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') runSearch() }} placeholder="Search history…" className="flex-1 bg-transparent text-sm py-2 outline-none" />
+            </div>
+            <label className="flex items-center rounded-lg bg-gray-100 px-2.5 py-2">
+              <CalendarDays size={16} className="text-gray-400" />
+              <input type="date" onChange={e => jumpToDate(e.target.value)} className="bg-transparent text-xs outline-none w-[20px]" />
+            </label>
+          </div>
+          {viewMode !== 'latest' && (
+            <button onClick={() => { setSearch(''); setViewMode('latest'); if (activeId) loadConversation(activeId) }} className="text-xs text-amazon-blue py-1.5 bg-white border-b border-gray-100 shrink-0">← Back to latest messages</button>
+          )}
+
+          <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
+            {loadingMsgs ? <div className="flex justify-center py-8"><Loader2 size={18} className="animate-spin text-gray-400" /></div>
+              : messages.length === 0 ? <div className="text-center text-sm text-gray-400 py-8">{viewMode === 'search' ? 'No matches.' : 'No messages yet. Say hi 👋'}</div>
+              : messages.map(m => m.kind === 'NUDGE' ? (
+                <div key={m.id} className="flex justify-center"><span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-full px-2.5 py-1"><Zap size={11} className="fill-red-400 text-red-600" /> {m.mine ? 'You requested immediate attention' : 'Requested your immediate attention'}</span></div>
+              ) : (
+                <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
+                  <div className={clsx('max-w-[80%] rounded-2xl px-3.5 py-2 text-[15px]', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}>
+                    {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
+                    {m.fileUrl && (
+                      <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-sm underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
+                        <Paperclip size={13} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
+                      </a>
+                    )}
+                    <div className={clsx('text-[10px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}</div>
+                  </div>
+                </div>
+              ))}
+          </div>
+
+          {/* Composer */}
+          <div className="border-t border-gray-100 bg-white p-2 pb-[calc(env(safe-area-inset-bottom)+8px)] shrink-0">
+            <div className="flex items-end gap-1.5">
+              <button onClick={() => fileRef.current?.click()} className="shrink-0 p-2.5 rounded-lg text-gray-400 active:bg-gray-100"><Paperclip size={20} /></button>
+              <input ref={fileRef} type="file" className="hidden" onChange={() => { if (fileRef.current?.files?.length) send() }} />
+              <textarea value={text} onChange={e => setText(e.target.value)} rows={1} placeholder="Message…" className="flex-1 resize-none max-h-28 text-[15px] rounded-2xl border border-gray-300 bg-white px-3.5 py-2 outline-none focus:ring-1 focus:ring-amazon-blue" />
+              <button onClick={send} disabled={sending || !text.trim()} className="shrink-0 p-2.5 rounded-full bg-amazon-blue text-white active:bg-blue-700 disabled:opacity-40">{sending ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}</button>
+            </div>
+            <button onClick={sendNudge} disabled={nudgeSent} className={clsx('mt-2 w-full flex items-center justify-center gap-1.5 text-sm font-bold border rounded-xl py-2.5', nudgeSent ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-red-600 bg-red-50 border-red-200 active:bg-red-100')}>
+              <Zap size={15} className={nudgeSent ? 'fill-emerald-400 text-emerald-600' : 'fill-red-400 text-red-600'} /> {nudgeSent ? 'Attention requested ✓' : 'Request Immediate Attention'}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

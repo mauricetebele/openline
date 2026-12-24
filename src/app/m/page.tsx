@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { cookies } from 'next/headers'
-import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine, BarChart2, Zap, Sparkles } from 'lucide-react'
+import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine, BarChart2, Zap, Sparkles, MessageSquare } from 'lucide-react'
 import type { ElementType } from 'react'
 import { canAccessCsBeta, canAccessCsBetaAlerts, rolesFromCookieValues } from '@/lib/cs-beta/access'
 import { prisma } from '@/lib/prisma'
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: 'Openline', statusBarStyle: 'black-translucent' },
 }
 
-type Tile = { href: string; label: string; icon: ElementType; tint: string; notEmployee?: boolean; csBeta?: boolean }
+type Tile = { href: string; label: string; icon: ElementType; tint: string; notEmployee?: boolean; csBeta?: boolean; chat?: boolean }
 
 // Quick links. Tiles with an /m/* href open phone-first pages; the rest open the
 // regular (desktop) pages. Reports pages are hidden from EMPLOYEE, mirroring the
@@ -28,6 +28,7 @@ type Tile = { href: string; label: string; icon: ElementType; tint: string; notE
 // role) — the same gate as /cs-beta.
 const TILES: Tile[] = [
   { href: '/m/scan',            label: 'SCAN',                   icon: ScanLine,      tint: 'bg-cyan-100 text-cyan-700' },
+  { href: '/m/chat',            label: 'Team Chat',              icon: MessageSquare, tint: 'bg-blue-100 text-blue-600', chat: true },
   { href: '/m/fulfillment',     label: 'Fulfillment',            icon: Package,       tint: 'bg-amazon-blue/10 text-amazon-blue' },
   { href: '/m/shipping-manifest', label: 'Live Shipping Manifest', icon: ClipboardList, tint: 'bg-violet-100 text-violet-600', notEmployee: true },
   // Same access as the desktop Shipping Batches tab (any internal user).
@@ -46,6 +47,7 @@ export default async function MobileHome() {
   const tiles = TILES.filter(t => {
     if (t.notEmployee && role === 'EMPLOYEE') return false
     if (t.csBeta && !canAccessCsBeta(roles)) return false
+    if (t.chat && !roles.some(r => r === 'ADMIN' || r === 'EMPLOYEE')) return false
     return true
   })
   const csBetaAlertCount = canAccessCsBetaAlerts(roles)

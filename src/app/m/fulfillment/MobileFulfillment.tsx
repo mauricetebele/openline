@@ -638,6 +638,9 @@ export default function MobileFulfillment() {
     if (bmPollRef.current) { clearInterval(bmPollRef.current); bmPollRef.current = null }
     setSyncing(true); setSyncStatus(null); setBmSyncStatus(null); setSyncError(null)
     setShowSyncBar(true); setSsEnrichResult(null)
+    // Parity with the desktop grid: Sync also kicks a ShipStation store refresh
+    // (fire-and-forget) so SS picks up new orders alongside the marketplace sync.
+    if (ssAccount) refreshShipStation()
     try {
       const { jobId, bmJobId } = await apiPost<{ jobId?: string; bmJobId?: string }>('/api/orders/sync', { accountId, source: syncSource })
       let amazonDone = !jobId

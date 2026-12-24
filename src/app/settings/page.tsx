@@ -7,7 +7,7 @@ import {
   ExternalLink, Warehouse, Truck, Settings,
   ChevronRight, Trash2, RotateCcw, Plus, X, KeyRound, Copy,
   Store, Upload, ImageIcon, Users, Shield, Printer, Package, Smartphone, Tag, Wrench,
-  Lock, Pencil, Navigation,
+  Lock, Pencil, Navigation, Monitor, Download,
 } from 'lucide-react'
 import AppShell from '@/components/AppShell'
 import { useAuth } from '@/context/AuthContext'
@@ -90,7 +90,7 @@ interface AmazonAccount {
   createdAt: string
 }
 
-type Section = 'amazon' | 'shipstation' | 'warehouses' | 'ups' | 'ups-buy-shipping' | 'fedex' | 'veeqo' | 'backmarket' | 'rma-settings' | 'store-settings' | 'users' | 'printer' | 'sickw' | 'grades' | 'cost-codes' | 'security' | 'top-nav'
+type Section = 'amazon' | 'shipstation' | 'warehouses' | 'ups' | 'ups-buy-shipping' | 'fedex' | 'veeqo' | 'backmarket' | 'rma-settings' | 'store-settings' | 'users' | 'printer' | 'sickw' | 'grades' | 'cost-codes' | 'security' | 'top-nav' | 'desktop-app'
 
 // ─── Amazon Accounts Section ──────────────────────────────────────────────────
 
@@ -3354,6 +3354,14 @@ const HUB_GROUPS: HubGroup[] = [
         title: 'Printer',
         description: 'Label format settings for thermal printer output.',
       },
+      {
+        id: 'desktop-app',
+        icon: Monitor,
+        iconBg: 'bg-blue-50',
+        iconColor: 'text-blue-600',
+        title: 'Desktop App',
+        description: 'Download the Windows tray app and pair this computer to receive Request Immediate Attention alerts even when you’re not on the site.',
+      },
     ],
   },
   {
@@ -3486,9 +3494,79 @@ function SettingsContent() {
             {activeSection === 'users'          && <UsersSection />}
             {activeSection === 'security'       && <TwoFactorSection />}
             {activeSection === 'printer'        && <PrinterSettingsSection />}
+            {activeSection === 'desktop-app'    && <DesktopAppSection />}
           </div>
         )}
 
+      </div>
+    </div>
+  )
+}
+
+// ─── Desktop App Section ──────────────────────────────────────────────────────
+function DesktopAppSection() {
+  const [token, setToken] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  async function generate() {
+    setLoading(true); setErr(null); setCopied(false)
+    try {
+      const res = await fetch('/api/desktop/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) })
+      const d = await res.json()
+      if (!res.ok) throw new Error(d.error ?? 'Failed to generate code')
+      setToken(d.token)
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Failed to generate code') }
+    finally { setLoading(false) }
+  }
+
+  function copy() {
+    if (!token) return
+    navigator.clipboard.writeText(token).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) }).catch(() => {})
+  }
+
+  return (
+    <div className="max-w-xl space-y-5">
+      <div>
+        <h2 className="text-lg font-semibold text-gray-900">Desktop App for Windows</h2>
+        <p className="text-sm text-gray-500 mt-0.5">
+          Installs a small tray app that pops a loud, impossible-to-miss alert whenever a teammate clicks
+          <span className="font-medium text-gray-700"> Request Immediate Attention</span> — even when you’re not on the site.
+        </p>
+      </div>
+
+      {/* Step 1 — download */}
+      <div className="rounded-lg border border-gray-200 p-4">
+        <div className="text-sm font-semibold text-gray-900 mb-1">1. Install the app</div>
+        <p className="text-xs text-gray-500 mb-3">Download, run the installer, and the app will appear in your system tray.</p>
+        <a href="/api/desktop/download" target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg bg-amazon-blue text-white text-sm font-semibold px-4 py-2 hover:bg-blue-700">
+          <Download size={15} /> Download for Windows
+        </a>
+        <p className="text-[11px] text-gray-400 mt-2">If the download isn’t available yet, the latest installer is still being built — check back shortly.</p>
+      </div>
+
+      {/* Step 2 — pair */}
+      <div className="rounded-lg border border-gray-200 p-4">
+        <div className="text-sm font-semibold text-gray-900 mb-1">2. Pair this computer</div>
+        <p className="text-xs text-gray-500 mb-3">Generate a one-time pairing code and paste it into the app’s Connect screen.</p>
+        <button onClick={generate} disabled={loading}
+          className="inline-flex items-center gap-2 rounded-lg border border-amazon-blue text-amazon-blue text-sm font-semibold px-4 py-2 hover:bg-blue-50 disabled:opacity-50">
+          <KeyRound size={15} /> {loading ? 'Generating…' : token ? 'Generate a new code' : 'Generate pairing code'}
+        </button>
+        {err && <p className="text-xs text-red-600 mt-2">{err}</p>}
+        {token && (
+          <div className="mt-3">
+            <div className="flex items-center gap-2">
+              <input readOnly value={token} className="flex-1 font-mono text-xs rounded-md border border-gray-300 bg-gray-50 px-2.5 py-2 text-gray-700" />
+              <button onClick={copy} className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-2.5 py-2 text-xs font-medium text-gray-600 hover:bg-gray-50">
+                <Copy size={13} /> {copied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <p className="text-[11px] text-gray-400 mt-1.5">Keep this code private — anyone with it can receive your nudges on their computer.</p>
+          </div>
+        )}
       </div>
     </div>
   )

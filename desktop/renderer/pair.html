@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; padding: 28px; background: #0b1220; color: #e5e7eb; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    p { font-size: 13px; color: #94a3b8; margin: 0 0 18px; line-height: 1.5; }
+    label { display: block; font-size: 12px; font-weight: 600; margin: 14px 0 6px; color: #cbd5e1; }
+    input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #111827; color: #fff; font-size: 14px; }
+    input:focus { outline: none; border-color: #146eb4; }
+    button { margin-top: 18px; width: 100%; padding: 11px; border: 0; border-radius: 8px; background: #146eb4; color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; }
+    button:hover { background: #1177c7; }
+    button:disabled { opacity: .6; cursor: default; }
+    .err { color: #f87171; font-size: 12px; margin-top: 10px; min-height: 16px; }
+    .ok { color: #34d399; }
+    .steps { font-size: 12px; color: #94a3b8; background: #111827; border: 1px solid #1e293b; border-radius: 8px; padding: 12px 14px; }
+    .steps b { color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <h1>Connect this computer</h1>
+  <p>Get <b style="color:#e5e7eb">Request Immediate Attention</b> alerts even when you're not on the website.</p>
+  <div class="steps">
+    <b>How to get your pairing code:</b><br />
+    1. Open Open Line in your browser and sign in.<br />
+    2. Go to <b>Settings → Desktop App</b>.<br />
+    3. Click <b>Generate pairing code</b> and copy it here.
+  </div>
+
+  <label>Pairing code</label>
+  <input id="token" placeholder="olm_..." autofocus />
+  <label>Open Line address</label>
+  <input id="url" placeholder="https://app.openline.us" />
+  <button id="go">Connect</button>
+  <div class="err" id="err"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id)
+    window.olm.getDefaultUrl().then(u => { $('url').value = u || 'https://app.openline.us' })
+    async function connect() {
+      const token = $('token').value.trim()
+      const url = $('url').value.trim()
+      $('err').className = 'err'; $('err').textContent = ''
+      if (!token) { $('err').textContent = 'Paste your pairing code.'; return }
+      $('go').disabled = true; $('go').textContent = 'Connecting…'
+      const res = await window.olm.pair(token, url)
+      if (res && res.ok) { $('err').className = 'err ok'; $('err').textContent = 'Connected! You can close this window.' }
+      else { $('err').textContent = (res && res.error) || 'Could not connect.'; $('go').disabled = false; $('go').textContent = 'Connect' }
+    }
+    $('go').addEventListener('click', connect)
+    $('token').addEventListener('keydown', e => { if (e.key === 'Enter') connect() })
+  </script>
+</body>
+</html>

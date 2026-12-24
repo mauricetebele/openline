@@ -59,11 +59,17 @@ export async function GET() {
   roster.sort((a, b) => (a.online === b.online ? a.name.localeCompare(b.name) : a.online ? -1 : 1))
 
   const totalUnread = roster.reduce((s, u) => s + u.unread, 0)
-  const nudge = roster.find(u => u.nudgeAt)
+  // ALL pending nudges (one per sender, newest first) — not just the first, so
+  // simultaneous nudgers can't drop each other. `nudge` kept for back-compat.
+  const nudges = roster
+    .filter(u => u.nudgeAt)
+    .map(u => ({ fromId: u.id, fromName: u.name, at: u.nudgeAt as string }))
+    .sort((a, b) => (a.at < b.at ? 1 : -1))
   return NextResponse.json({
     users: roster,
     totalUnread,
-    nudge: nudge ? { fromId: nudge.id, fromName: nudge.name, at: nudge.nudgeAt } : null,
+    nudges,
+    nudge: nudges[0] ?? null,
     me: { id: me.dbId, name: me.name },
   })
 }

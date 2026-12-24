@@ -12,8 +12,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import { useAuth } from '@/context/AuthContext'
 import {
-  MessageSquare, X, Minus, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2,
+  MessageSquare, X, Minus, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing,
 } from 'lucide-react'
+import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
 interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string }
@@ -58,15 +59,37 @@ export default function ChatWidget() {
   const [sending, setSending] = useState(false)
   const [search, setSearch] = useState('')
   const [viewMode, setViewMode] = useState<'latest' | 'search' | 'date'>('latest')
-  const [alert, setAlert] = useState<{ fromId: string; fromName: string } | null>(null)
+  // Queue of pending nudge alerts (head is shown full-screen). Queued so two people
+  // nudging at once both get through — the second shows when the first is dismissed.
+  const [alertQueue, setAlertQueue] = useState<{ fromId: string; fromName: string; at: string }[]>([])
+  const [nudgeSent, setNudgeSent] = useState(false)
+  const [pushState, setPushState] = useState<PushState | 'unknown'>('unknown')
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const dragRef = useRef<{ dx: number; dy: number } | null>(null)
-  const lastNudgeSeen = useRef<string | null>(null)
+  // Per-sender newest nudge timestamp we've already alerted on. Dedupes across the
+  // roster poll and the open-thread poll (either may see a nudge first) and makes a
+  // repeat click (always a newer timestamp) fire again. Survives read-state races.
+  const alertedNudges = useRef<Map<string, string>>(new Map())
   const activeIdRef = useRef<string | null>(null)
   activeIdRef.current = activeId
   const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode
+  const meIdRef = useRef<string | null>(null)
+
+  const alert = alertQueue[0] ?? null
+
+  // Fire a nudge alert exactly once per (sender, timestamp). Called from both the
+  // roster poll (pending unread nudges) and the thread poll (a NUDGE message that
+  // arrives while that thread is open) so an open thread's auto-read can't swallow it.
+  const maybeAlert = useCallback((fromId: string, fromName: string, at: string) => {
+    if (fromId === meIdRef.current) return
+    if (alertedNudges.current.get(fromId) === at) return
+    alertedNudges.current.set(fromId, at)
+    setAlertQueue(q => (q.some(a => a.fromId === fromId && a.at === at) ? q : [...q, { fromId, fromName, at }]))
+    beep()
+    try { navigator.vibrate?.([200, 100, 200, 100, 400]) } catch { /* */ }
+  }, [])
 
   const activeUser = roster.find(u => u.id === activeId) ?? null
 
@@ -104,27 +127,39 @@ export default function ChatWidget() {
 
   const toggleOpen = (v: boolean) => { setOpen(v); try { localStorage.setItem(OPEN_KEY, v ? '1' : '0') } catch { /* */ } }
 
+  // ── Web Push: so nudges still reach me with the tab closed / phone asleep ──
+  useEffect(() => {
+    if (!isInternal) return
+    const s = currentPushState()
+    setPushState(s)
+    // Already granted → re-register silently (keeps the server subscription fresh).
+    if (s === 'enabled') enablePush().then(setPushState).catch(() => {})
+  }, [isInternal])
+
   // ── Roster / unread / nudge poll (always, every 4s) ───────────────────────
   const pollRoster = useCallback(async () => {
     try {
       const r = await fetch('/api/chat/users', { cache: 'no-store' })
       if (!r.ok) return
-      const d = await r.json() as { users: RosterUser[]; totalUnread: number; nudge: { fromId: string; fromName: string; at: string } | null }
+      const d = await r.json() as { users: RosterUser[]; totalUnread: number; me?: { id: string }; nudges?: { fromId: string; fromName: string; at: string }[]; nudge: { fromId: string; fromName: string; at: string } | null }
+      if (d.me?.id) meIdRef.current = d.me.id
       setRoster(d.users); setTotalUnread(d.totalUnread)
-      // New nudge for me (and not already looking at that person) → alert mode.
-      if (d.nudge && d.nudge.at !== lastNudgeSeen.current && d.nudge.fromId !== activeIdRef.current) {
-        lastNudgeSeen.current = d.nudge.at
-        setAlert({ fromId: d.nudge.fromId, fromName: d.nudge.fromName })
-        beep()
-      }
-      if (!d.nudge) lastNudgeSeen.current = null
+      // Every pending nudge for me fires (deduped by maybeAlert). A deliberate
+      // "immediate attention" always alerts — even if I'm viewing that thread.
+      const nudges = d.nudges ?? (d.nudge ? [d.nudge] : [])
+      for (const n of nudges) maybeAlert(n.fromId, n.fromName, n.at)
     } catch { /* */ }
-  }, [])
+  }, [maybeAlert])
   useEffect(() => {
     if (!isInternal) return
     pollRoster()
     const id = window.setInterval(pollRoster, 4000)
-    return () => clearInterval(id)
+    // Background tabs throttle setInterval to ~1/min, so a nudge can sit undelivered.
+    // Poll immediately whenever the tab/window regains focus to catch up fast.
+    const onVisible = () => { if (document.visibilityState === 'visible') pollRoster() }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible) }
   }, [isInternal, pollRoster])
 
   // ── Conversation load + mark read ─────────────────────────────────────────
@@ -139,18 +174,22 @@ export default function ChatWidget() {
         const d = await r.json() as { messages: ChatMsg[] }
         setMessages(d.messages)
         if (!opts?.q && !opts?.around) {
+          // A NUDGE that lands while this thread is open still fires its alert —
+          // detect it here before the mark-read below clears its unread state.
+          const peerNudge = [...d.messages].reverse().find(m => m.kind === 'NUDGE' && !m.mine && m.readAt === null)
+          if (peerNudge) maybeAlert(peerNudge.senderId, peerNudge.senderName, peerNudge.createdAt)
           // mark read + clear badge
           fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withUserId: userId }) }).then(() => pollRoster()).catch(() => {})
         }
       }
     } finally { if (!opts?.silent) setLoadingMsgs(false) }
-  }, [pollRoster])
+  }, [pollRoster, maybeAlert])
 
   function openConversation(userId: string) {
     setActiveId(userId); setSearch(''); setViewMode('latest'); setMessages([])
     toggleOpen(true)
     loadConversation(userId)
-    if (alert?.fromId === userId) setAlert(null)
+    setAlertQueue(q => q.filter(a => a.fromId !== userId))
   }
 
   // Poll the open thread (latest view only) every 3s.
@@ -194,7 +233,13 @@ export default function ChatWidget() {
 
   async function sendNudge() {
     if (!activeId) return
-    await fetch('/api/chat/nudge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toUserId: activeId }) }).catch(() => {})
+    const to = activeId
+    const r = await fetch('/api/chat/nudge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toUserId: to }) }).catch(() => null)
+    if (r && r.ok) {
+      setNudgeSent(true)
+      window.setTimeout(() => setNudgeSent(false), 2600)
+      loadConversation(to, { silent: true }) // surface the nudge chip in our own thread
+    }
   }
 
   function runSearch() {
@@ -207,7 +252,8 @@ export default function ChatWidget() {
     setViewMode('date'); loadConversation(activeId, { around: new Date(d).toISOString() })
   }
   async function dismissAlert(openIt: boolean) {
-    const a = alert; setAlert(null)
+    const a = alert
+    setAlertQueue(q => q.slice(1))
     if (!a) return
     if (openIt) openConversation(a.fromId)
     else fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withUserId: a.fromId }) }).then(() => pollRoster()).catch(() => {})
@@ -230,6 +276,7 @@ export default function ChatWidget() {
               <button onClick={() => dismissAlert(true)} className="px-6 py-3 rounded-xl bg-white text-red-700 font-bold text-lg shadow-lg hover:bg-gray-100">Open chat</button>
               <button onClick={() => dismissAlert(false)} className="px-6 py-3 rounded-xl bg-black/40 text-white font-semibold text-lg border border-white/50 hover:bg-black/60">Dismiss</button>
             </div>
+            {alertQueue.length > 1 && <div className="mt-3 text-base font-semibold drop-shadow">+{alertQueue.length - 1} more waiting</div>}
           </div>
         </div>
       )}
@@ -261,6 +308,14 @@ export default function ChatWidget() {
             {!activeId ? (
               /* ROSTER */
               <div className="flex-1 overflow-y-auto">
+                {pushState === 'prompt' && (
+                  <button
+                    onClick={async () => setPushState(await enablePush())}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left text-[11px] font-medium text-amazon-blue bg-blue-50 dark:bg-blue-900/20 border-b border-blue-100 dark:border-blue-900 hover:bg-blue-100 dark:hover:bg-blue-900/40">
+                    <BellRing size={14} className="shrink-0" />
+                    <span>Get nudges on your phone &amp; when this tab is closed — <span className="underline">enable alerts</span></span>
+                  </button>
+                )}
                 {roster.length === 0 ? <div className="p-6 text-center text-xs text-gray-400">No other team members.</div> : roster.map(u => (
                   <button key={u.id} onClick={() => openConversation(u.id)} className="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-800 border-b border-gray-100 dark:border-gray-800 text-left">
                     <span className="relative shrink-0">
@@ -320,8 +375,8 @@ export default function ChatWidget() {
                     <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} rows={1} placeholder="Message…" className="flex-1 resize-none max-h-24 text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 outline-none focus:ring-1 focus:ring-amazon-blue" />
                     <button onClick={send} disabled={sending || (!text.trim())} title="Send" className="shrink-0 p-2 rounded-lg bg-amazon-blue text-white hover:bg-blue-700 disabled:opacity-40">{sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}</button>
                   </div>
-                  <button onClick={sendNudge} title="Blasts the other person's screen with an impossible-to-miss alert" className="mt-1.5 w-full flex items-center justify-center gap-1.5 text-[11px] font-bold text-red-600 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg py-1.5 hover:bg-red-100 dark:hover:bg-red-900/40">
-                    <Zap size={12} className="fill-red-400 text-red-600" /> Request Immediate Attention
+                  <button onClick={sendNudge} disabled={nudgeSent} title="Blasts the other person's screen with an impossible-to-miss alert (and their phone / desktop app if they're away)" className={clsx('mt-1.5 w-full flex items-center justify-center gap-1.5 text-[11px] font-bold border rounded-lg py-1.5 transition-colors', nudgeSent ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800' : 'text-red-600 bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 hover:bg-red-100 dark:hover:bg-red-900/40')}>
+                    <Zap size={12} className={nudgeSent ? 'fill-emerald-400 text-emerald-600' : 'fill-red-400 text-red-600'} /> {nudgeSent ? 'Attention requested ✓' : 'Request Immediate Attention'}
                   </button>
                 </div>
               </>

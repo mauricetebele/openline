@@ -1,0 +1,46 @@
+name: Build Desktop App (Windows)
+
+# Builds the Open Line Windows tray-app installer and publishes it to Vercel Blob
+# under the "desktop/" prefix, so the web app's Settings → Desktop App download
+# button (/api/desktop/download) serves the latest build.
+#
+# Run it from the Actions tab (Run workflow), or push a tag like "desktop-v1.0.0".
+# Requires repo secret BLOB_READ_WRITE_TOKEN (same token the web app uses).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'desktop-v*'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install deps
+        run: npm install
+
+      - name: Build installer (NSIS)
+        run: npm run dist
+
+      - name: Upload installer as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenLine-Setup
+          path: desktop/dist/*.exe
+
+      - name: Publish installer to Vercel Blob
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          npm install @vercel/blob --no-save
+          node -e "const fs=require('fs');const path=require('path');const {put}=require('@vercel/blob');(async()=>{const dir='dist';const exe=fs.readdirSync(dir).find(f=>f.toLowerCase().endsWith('.exe'));if(!exe){throw new Error('no .exe produced');}const buf=fs.readFileSync(path.join(dir,exe));const r=await put('desktop/'+exe,buf,{access:'public',addRandomSuffix:false,allowOverwrite:true,contentType:'application/octet-stream'});console.log('Published:',r.url);})().catch(e=>{console.error(e);process.exit(1);});"

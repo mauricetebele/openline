@@ -1,0 +1,35 @@
+{
+  "name": "openline-desktop",
+  "version": "1.0.0",
+  "description": "Open Line desktop tray app — get Request Immediate Attention nudges even when you're not on the site.",
+  "author": "Open Line Mobility",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "devDependencies": {
+    "electron": "^31.7.6",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "us.openline.desktop",
+    "productName": "Open Line",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**/*", "renderer/**/*", "build/icon.png"],
+    "win": {
+      "target": ["nsis"],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Open Line",
+      "artifactName": "OpenLine-Setup-${version}.${ext}"
+    }
+  }
+}
