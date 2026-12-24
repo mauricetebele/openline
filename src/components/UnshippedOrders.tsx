@@ -7008,6 +7008,9 @@ export default function UnshippedOrders() {
     if (syncBarTimerRef.current) { clearTimeout(syncBarTimerRef.current); syncBarTimerRef.current = null }
     setSyncing(true); setSyncStatus(null); setBmSyncStatus(null); setSyncError(null)
     setShowSyncBar(true); setSsEnrichResult(null)
+    // Also kick off a ShipStation store refresh in parallel so new orders flow into
+    // ShipStation too — fire-and-forget (it has its own toast/progress).
+    if (ssAccount && !refreshingSS) refreshShipStation()
     try {
       const { jobId, bmJobId } = await apiPost<{ jobId?: string; bmJobId?: string }>('/api/orders/sync', { accountId: selectedAccountId, source: syncSource })
 
