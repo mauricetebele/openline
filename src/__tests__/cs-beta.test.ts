@@ -191,8 +191,11 @@ describe('cs beta outbound attachments', () => {
       }],
     })
     expect(mime).toContain('Content-Type: multipart/mixed;')
+    expect(mime).toContain('Content-Type: multipart/alternative;')
     expect(mime).toContain('Content-Disposition: attachment; filename="return-label.pdf"')
     expect(mime).toContain('To: buyer@marketplace.amazon.com')
+    expect(mime).toContain('In-Reply-To: <abc@amazon>')
+    expect(mime).toContain('References: <abc@amazon>')
     expect(mime).toContain(Buffer.from('%PDF-sample').toString('base64'))
   })
 })
