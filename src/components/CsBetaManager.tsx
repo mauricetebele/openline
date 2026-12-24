@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import {
-  AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, Inbox, Loader2, MessageSquare, Package, Paperclip,
+  AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Loader2, MessageSquare, Package, Paperclip,
   RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
@@ -16,6 +16,7 @@ interface ThreadRow {
   id: string; amazonOrderId: string | null; buyerAlias: string; buyerName: string | null
   subject: string | null; status: Status; summary: string | null; confidence: number | null
   isSample: boolean; lastMessageAt: string; messageCount: number
+  rewriteStatus?: string | null
 }
 interface Message {
   id: string; direction: 'INBOUND' | 'OUTBOUND'; sender: string; bodyText: string
@@ -78,7 +79,12 @@ const fmtD = (iso: string) => new Date(iso).toLocaleDateString('en-US', { year: 
 const money = (n: number | null, c: string | null) => n == null ? '—' : n.toLocaleString('en-US', { style: 'currency', currency: c ?? 'USD' })
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`
 const OUTBOUND_ACCEPT = '.pdf,.png,.jpg,.jpeg,.gif,.txt,.docx,application/pdf,image/png,image/jpeg,image/gif,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const OUTBOUND_PHOTO_ACCEPT = 'image/*,.heic,.heif,image/heic,image/heif,image/jpeg,image/png,image/gif'
 const OUTBOUND_MAX_TOTAL = 10 * 1024 * 1024
+const OUTBOUND_IMAGE_COMPRESS_OVER = 3.5 * 1024 * 1024
+const FILE_INPUT_HIDDEN = 'absolute w-px h-px p-0 -m-px overflow-hidden whitespace-nowrap border-0'
+const REWRITE_POLL_MS = 2000
+const REWRITE_POLL_TIMEOUT_MS = 90_000
 
 const TOUCH_BTN = 'min-h-[44px] lg:min-h-0'
 const FIELD = 'w-full rounded-md border border-gray-300 dark:border-gray-600 dark:bg-gray-800 px-2.5 py-2 lg:py-1.5 text-base sm:text-sm'
@@ -108,6 +114,71 @@ function uploadCsBetaFiles(
     files.forEach(f => fd.append('file', f))
     xhr.send(fd)
   })
+}
+
+function isHeicLike(file: File): boolean {
+  const type = (file.type || '').toLowerCase()
+  return type === 'image/heic' || type === 'image/heif' || /\.(heic|heif)$/i.test(file.name)
+}
+
+function jpegNameFrom(file: File): string {
+  const base = (file.name || 'photo').replace(/\.[^.]+$/, '') || 'photo'
+  return `${base}.jpg`
+}
+
+async function canvasToJpegFile(source: CanvasImageSource, width: number, height: number, name: string): Promise<File> {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Could not prepare this photo.')
+  ctx.drawImage(source, 0, 0, width, height)
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86))
+  if (!blob) throw new Error('Could not prepare this photo.')
+  return new File([blob], name, { type: 'image/jpeg' })
+}
+
+async function decodeImageFile(file: File): Promise<{ source: CanvasImageSource; width: number; height: number; close: () => void }> {
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(file)
+    return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() }
+  }
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = () => reject(new Error('Could not read this photo.'))
+      el.src = url
+    })
+    return { source: img, width: img.naturalWidth, height: img.naturalHeight, close: () => URL.revokeObjectURL(url) }
+  } catch (err) {
+    URL.revokeObjectURL(url)
+    throw err
+  }
+}
+
+async function prepareOutboundFile(file: File): Promise<File> {
+  const imageLike = file.type.startsWith('image/') || isHeicLike(file)
+  if (!imageLike) return file
+  const needsConvert = isHeicLike(file) || file.size > OUTBOUND_IMAGE_COMPRESS_OVER
+  if (!needsConvert) return file
+  const decoded = await decodeImageFile(file)
+  try {
+    const maxEdge = 2048
+    const scale = Math.min(1, maxEdge / Math.max(decoded.width, decoded.height, 1))
+    const width = Math.max(1, Math.round(decoded.width * scale))
+    const height = Math.max(1, Math.round(decoded.height * scale))
+    return await canvasToJpegFile(decoded.source, width, height, jpegNameFrom(file))
+  } finally {
+    decoded.close()
+  }
+}
+
+async function prepareOutboundFiles(files: File[]): Promise<File[]> {
+  const out: File[] = []
+  for (const file of files) out.push(await prepareOutboundFile(file))
+  return out
 }
 
 function orderContextSummary(o: OrderContext): string {
@@ -369,6 +440,9 @@ export default function CsBetaManager() {
                     </div>
                     <div className="mt-0.5 text-[11px] text-gray-500 break-words">{t.buyerName || t.buyerAlias} · {t.messageCount} msg{t.messageCount === 1 ? '' : 's'}</div>
                     <div className="text-[11px] text-gray-400 break-words">{t.summary || t.subject || 'Waiting for Maximus summary'}</div>
+                    {t.rewriteStatus === 'PENDING' && (
+                      <div className="mt-0.5 text-[11px] text-violet-700 font-medium">Maximus is rewriting…</div>
+                    )}
                   </button>
                 ))}
             </div>
@@ -409,6 +483,9 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     proposedResponse: string | null; confidence: number | null; confidenceReason: string | null
     approvedResponse: string | null; isSample: boolean; messages: Message[]; feedback: Feedback[]
     sendAttempts: SendAttempt[]; outboundAttachments: Attachment[]
+    rewriteStatus: string | null; rewriteInstructions: string | null
+    rewriteRequestedAt: string | null; rewriteError: string | null
+    drafts: { id: string; proposedResponse: string; createdAt: string }[]
   }; orderContext: OrderContext; mailbox: MailboxStatus } | null>(null)
   const [loading, setLoading] = useState(true)
   const [decision, setDecision] = useState<Decision>('APPROVE_AS_IS')
@@ -423,38 +500,97 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const [orderOpen, setOrderOpen] = useState(false)
   // Internal order opened in an overlay modal (blue Order ID in the sidebar).
   const [orderModalId, setOrderModalId] = useState<string | null>(null)
+  const [rewriteOpen, setRewriteOpen] = useState(false)
+  const [rewriteInstructions, setRewriteInstructions] = useState('')
+  const [rewriteBusy, setRewriteBusy] = useState(false)
+  const [rewriteError, setRewriteError] = useState<string | null>(null)
+  const [rewriteNotice, setRewriteNotice] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const photoRef = useRef<HTMLInputElement>(null)
+  const rewritePollRef = useRef<number | null>(null)
+  const rewriteStartedAt = useRef<number>(0)
+  const lastDraftId = useRef<string | null>(null)
 
-  const load = useCallback(() => {
-    setLoading(true)
+  const applyThread = useCallback((d: NonNullable<typeof data>, opts?: { syncEditor?: boolean }) => {
+    setData(d)
+    if (opts?.syncEditor !== false) setEdited(d.thread.proposedResponse ?? '')
+    setQueued(d.thread.outboundAttachments ?? [])
+    lastDraftId.current = d.thread.drafts?.[0]?.id ?? lastDraftId.current
+  }, [])
+
+  const load = useCallback((opts?: { silent?: boolean; syncEditor?: boolean }) => {
+    if (!opts?.silent) setLoading(true)
     fetch(`/api/cs-beta/${id}`).then(r => r.json()).then(d => {
-      if (!d.error) {
-        setData(d)
-        setEdited(d.thread.proposedResponse ?? '')
-        setQueued(d.thread.outboundAttachments ?? [])
-      }
-    }).catch(() => {}).finally(() => setLoading(false))
-  }, [id])
+      if (!d.error) applyThread(d, { syncEditor: opts?.syncEditor })
+    }).catch(() => {}).finally(() => { if (!opts?.silent) setLoading(false) })
+  }, [id, applyThread])
   useEffect(() => { load() }, [load])
 
-  async function onPickFiles(list: FileList | null) {
-    const files = Array.from(list ?? [])
-    if (!files.length) return
-    const nextTotal = queued.reduce((s, a) => s + a.size, 0) + files.reduce((s, f) => s + f.size, 0)
-    if (nextTotal > OUTBOUND_MAX_TOTAL) {
-      setUploadError('Attachments exceed the 10 MB total limit for Gmail and Amazon buyer messages.')
-      if (fileRef.current) fileRef.current.value = ''
+  const rewritePending = data?.thread.rewriteStatus === 'PENDING'
+
+  useEffect(() => {
+    if (!rewritePending) {
+      if (rewritePollRef.current) {
+        window.clearInterval(rewritePollRef.current)
+        rewritePollRef.current = null
+      }
       return
     }
+    if (!rewriteStartedAt.current) rewriteStartedAt.current = Date.now()
+    const tick = () => {
+      fetch(`/api/cs-beta/${id}`).then(r => r.json()).then(d => {
+        if (d.error) return
+        const nextDraftId = d.thread.drafts?.[0]?.id ?? null
+        const draftChanged = !!nextDraftId && nextDraftId !== lastDraftId.current
+        const stillPending = d.thread.rewriteStatus === 'PENDING'
+        applyThread(d, { syncEditor: draftChanged || !stillPending })
+        if (!stillPending) {
+          setRewriteBusy(false)
+          if (d.thread.rewriteStatus === 'FAILED') {
+            setRewriteError(d.thread.rewriteError || 'Maximus could not rewrite this response.')
+          } else if (draftChanged || d.thread.proposedResponse) {
+            setRewriteNotice('Maximus posted a rewritten draft. Review it, edit it, or ask for another rewrite.')
+            setRewriteOpen(false)
+            setRewriteInstructions('')
+          }
+          onChanged()
+        } else {
+          const requestedAt = d.thread.rewriteRequestedAt ? new Date(d.thread.rewriteRequestedAt).getTime() : rewriteStartedAt.current
+          if (requestedAt && Date.now() - requestedAt > REWRITE_POLL_TIMEOUT_MS) {
+            setRewriteError('Maximus is taking longer than expected. You can wait, or send the rewrite request again.')
+          }
+        }
+      }).catch(() => {})
+    }
+    tick()
+    rewritePollRef.current = window.setInterval(tick, REWRITE_POLL_MS)
+    return () => {
+      if (rewritePollRef.current) {
+        window.clearInterval(rewritePollRef.current)
+        rewritePollRef.current = null
+      }
+    }
+  }, [rewritePending, id, applyThread, onChanged])
+
+  async function onPickFiles(list: FileList | null, source: 'files' | 'photos') {
+    const picked = Array.from(list ?? [])
+    if (!picked.length) return
     setUploading(true); setUploadPct(0); setUploadError(null)
     try {
+      const files = await prepareOutboundFiles(picked)
+      const nextTotal = queued.reduce((s, a) => s + a.size, 0) + files.reduce((s, f) => s + f.size, 0)
+      if (nextTotal > OUTBOUND_MAX_TOTAL) {
+        setUploadError('Attachments exceed the 10 MB total limit for Gmail and Amazon buyer messages.')
+        return
+      }
       const d = await uploadCsBetaFiles(id, files, setUploadPct)
       setQueued(d.attachments)
     } catch (e) {
       setUploadError(e instanceof Error ? e.message : 'Upload failed')
     } finally {
       setUploading(false)
-      if (fileRef.current) fileRef.current.value = ''
+      if (source === 'photos' && photoRef.current) photoRef.current.value = ''
+      if (source === 'files' && fileRef.current) fileRef.current.value = ''
     }
   }
 
@@ -469,7 +605,45 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     setQueued(d.attachments ?? [])
   }
 
+  async function requestRewrite() {
+    if (!rewriteInstructions.trim()) { setRewriteError('Tell Maximus how to rewrite this response.'); return }
+    if (rewritePending || rewriteBusy) return
+    setRewriteBusy(true); setRewriteError(null); setRewriteNotice(null)
+    rewriteStartedAt.current = Date.now()
+    lastDraftId.current = data?.thread.drafts?.[0]?.id ?? lastDraftId.current
+    try {
+      const res = await fetch(`/api/cs-beta/threads/${id}/rewrite`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instructions: rewriteInstructions.trim() }),
+      })
+      const d = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
+      if (!res.ok || !d.ok) {
+        setRewriteError(d.error || 'Could not ask Maximus to rewrite this response.')
+        setRewriteBusy(false)
+        load({ silent: true, syncEditor: false })
+        return
+      }
+      const detailRes = await fetch(`/api/cs-beta/${id}`)
+      const detail = await detailRes.json().catch(() => ({}))
+      if (!detail.error) {
+        const stillPending = detail.thread?.rewriteStatus === 'PENDING'
+        applyThread(detail, { syncEditor: !stillPending })
+        if (!stillPending) {
+          setRewriteBusy(false)
+          setRewriteNotice('Maximus posted a rewritten draft. Review it, edit it, or ask for another rewrite.')
+          setRewriteOpen(false)
+          setRewriteInstructions('')
+        }
+      }
+      onChanged()
+    } catch {
+      setRewriteError('Could not ask Maximus to rewrite this response.')
+      setRewriteBusy(false)
+    }
+  }
+
   async function submit() {
+    if (rewritePending) { setError('Wait for Maximus to finish rewriting before approving.'); return }
     if (!reason.trim()) { setError('Please say why.'); return }
     if (uploading) { setError('Wait for attachments to finish uploading.'); return }
     setSaving(true); setError(null)
@@ -595,11 +769,60 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                 </span>
               )}
             </h2>
-            <div className="px-3.5 py-3">
-              {t.confidenceReason && <p className="text-[11px] text-gray-500 mb-2 break-words">{t.confidenceReason}</p>}
+            <div className="px-3.5 py-3 space-y-3">
+              {t.confidenceReason && <p className="text-[11px] text-gray-500 break-words">{t.confidenceReason}</p>}
+              {(rewritePending || rewriteBusy) && (
+                <div className="flex items-start gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900 break-words">
+                  <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />
+                  <span className="min-w-0">Maximus is rewriting this response. The updated draft will appear here automatically.</span>
+                </div>
+              )}
+              {rewriteNotice && !rewritePending && (
+                <div className="flex items-start gap-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800 break-words">
+                  <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+                  <span className="min-w-0">{rewriteNotice}</span>
+                </div>
+              )}
               <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{t.proposedResponse || 'No proposed response yet.'}</p>
               {t.approvedResponse && t.approvedResponse !== t.proposedResponse && (
-                <div className="mt-2 text-xs text-gray-600 break-words"><span className="font-semibold">Approved text:</span> {t.approvedResponse}</div>
+                <div className="text-xs text-gray-600 break-words"><span className="font-semibold">Approved text:</span> {t.approvedResponse}</div>
+              )}
+              {t.status !== 'SENT' && t.proposedResponse && (
+                <div className="space-y-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => { setRewriteOpen(v => !v); setRewriteError(null) }}
+                    disabled={rewritePending || rewriteBusy}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[44px] lg:h-8 lg:min-h-0 px-3 lg:px-2.5 rounded-md border border-violet-300 text-sm lg:text-xs font-medium text-violet-800 hover:bg-violet-50 disabled:opacity-50"
+                  >
+                    <Sparkles size={14} /> Ask Maximus to rewrite
+                  </button>
+                  {rewriteOpen && !rewritePending && (
+                    <div className="space-y-2">
+                      <textarea
+                        value={rewriteInstructions}
+                        onChange={e => setRewriteInstructions(e.target.value)}
+                        rows={3}
+                        placeholder='Tell Maximus how to rewrite it, e.g. "make it shorter" or "offer a $25 partial refund"'
+                        className={FIELD}
+                      />
+                      <button
+                        type="button"
+                        onClick={requestRewrite}
+                        disabled={rewriteBusy || rewritePending}
+                        className="w-full sm:w-auto min-h-[44px] lg:h-8 lg:min-h-0 px-3 rounded-md bg-amazon-blue text-white text-sm lg:text-xs font-medium hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        {rewriteBusy ? <Loader2 size={13} className="animate-spin inline" /> : 'Send rewrite request'}
+                      </button>
+                    </div>
+                  )}
+                  {(rewriteError || t.rewriteError) && !rewritePending && (
+                    <p className="text-xs text-red-600 break-words">{rewriteError || t.rewriteError}</p>
+                  )}
+                  {rewriteError && rewritePending && (
+                    <p className="text-xs text-amber-700 break-words">{rewriteError}</p>
+                  )}
+                </div>
               )}
             </div>
           </section>
@@ -626,19 +849,39 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
             </div>
             {decision === 'EDIT_AND_APPROVE' && (
               <textarea value={edited} onChange={e => setEdited(e.target.value)} rows={5}
-                className={FIELD} />
+                className={FIELD} disabled={rewritePending} />
             )}
             {t.status !== 'SENT' && decision !== 'REJECT' && (
               <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-600 px-2.5 py-2 space-y-2 min-w-0">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                  <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading || saving}
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+                  <button type="button" onClick={() => photoRef.current?.click()} disabled={uploading || saving || rewritePending}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] lg:h-8 lg:min-h-0 px-3 lg:px-2.5 rounded-md border border-gray-300 text-sm lg:text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                    {uploading ? <Loader2 size={14} className="animate-spin" /> : <ImageIcon size={14} />}
+                    Add photos
+                  </button>
+                  <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading || saving || rewritePending}
                     className="inline-flex items-center justify-center gap-1.5 min-h-[44px] lg:h-8 lg:min-h-0 px-3 lg:px-2.5 rounded-md border border-gray-300 text-sm lg:text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
                     {uploading ? <Loader2 size={14} className="animate-spin" /> : <Paperclip size={14} />}
                     Attach files
                   </button>
-                  <span className="text-[11px] text-gray-400 break-words">PDF, PNG, JPG, GIF, TXT, DOCX · 10 MB total</span>
+                  <span className="text-[11px] text-gray-400 break-words">Photos, PDF, PNG, JPG, GIF, TXT, DOCX · 10 MB total</span>
                 </div>
-                <input ref={fileRef} type="file" multiple hidden accept={OUTBOUND_ACCEPT} onChange={e => onPickFiles(e.target.files)} />
+                <input
+                  ref={photoRef}
+                  type="file"
+                  multiple
+                  accept={OUTBOUND_PHOTO_ACCEPT}
+                  className={FILE_INPUT_HIDDEN}
+                  onChange={e => onPickFiles(e.target.files, 'photos')}
+                />
+                <input
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  accept={OUTBOUND_ACCEPT}
+                  className={FILE_INPUT_HIDDEN}
+                  onChange={e => onPickFiles(e.target.files, 'files')}
+                />
                 {uploading && (
                   <div className="space-y-1">
                     <div className="h-1.5 rounded bg-gray-100 overflow-hidden">
@@ -668,7 +911,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
             <textarea value={reason} onChange={e => setReason(e.target.value)} rows={2} placeholder="Why is this the right call?"
               className={FIELD} />
             {error && <p className="text-xs text-red-600 break-words">{error}</p>}
-            <button type="button" onClick={submit} disabled={saving || uploading} className="w-full lg:w-auto min-h-[44px] lg:h-8 lg:min-h-0 px-3 rounded-md bg-amazon-blue text-white text-sm lg:text-xs font-medium hover:bg-blue-700 disabled:opacity-50">
+            <button type="button" onClick={submit} disabled={saving || uploading || rewritePending} className="w-full lg:w-auto min-h-[44px] lg:h-8 lg:min-h-0 px-3 rounded-md bg-amazon-blue text-white text-sm lg:text-xs font-medium hover:bg-blue-700 disabled:opacity-50">
               {saving ? <Loader2 size={13} className="animate-spin inline" /> : 'Save feedback'}
             </button>
             <p className="text-[11px] text-gray-400 break-words">

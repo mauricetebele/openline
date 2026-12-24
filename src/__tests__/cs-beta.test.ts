@@ -17,6 +17,14 @@ import {
   triggerCsBetaIngestWebhook,
   tryBeginCsBetaIngest,
 } from '../lib/cs-beta/ingest-now'
+import {
+  CS_BETA_REWRITE_STALE_MS,
+  buildCsBetaRewriteBody,
+  isCsBetaRewritePending,
+  readCsBetaRewriteWebhookConfig,
+  signCsBetaRewriteBody,
+  triggerCsBetaRewriteWebhook,
+} from '../lib/cs-beta/rewrite'
 
 describe('cs beta parse', () => {
   it('extracts an Amazon order id from subject or body', () => {
@@ -270,5 +278,110 @@ describe('cs beta on-demand ingest', () => {
     expect(blocked.ok).toBe(false)
     if (!blocked.ok) expect(blocked.status).toBe(429)
     expect(tryBeginCsBetaIngest(1_200 + CS_BETA_INGEST_COOLDOWN_MS)).toEqual({ ok: true })
+  })
+})
+
+describe('cs beta rewrite request', () => {
+  it('requires both rewrite webhook env vars', () => {
+    expect(readCsBetaRewriteWebhookConfig({}).ok).toBe(false)
+    expect(readCsBetaRewriteWebhookConfig({
+      MAXIMUS_CS_BETA_REWRITE_WEBHOOK_URL: 'https://example.test/rewrite',
+    }).ok).toBe(false)
+    expect(readCsBetaRewriteWebhookConfig({
+      MAXIMUS_CS_BETA_REWRITE_WEBHOOK_SECRET: 'secret',
+    }).ok).toBe(false)
+    expect(readCsBetaRewriteWebhookConfig({
+      MAXIMUS_CS_BETA_REWRITE_WEBHOOK_URL: 'https://example.test/rewrite',
+      MAXIMUS_CS_BETA_REWRITE_WEBHOOK_SECRET: 'secret',
+    })).toEqual({
+      ok: true,
+      url: 'https://example.test/rewrite',
+      secret: 'secret',
+    })
+  })
+
+  it('builds the rewrite payload and signs it Stripe-style', () => {
+    const requestedAt = new Date('2026-12-24T11:00:00.000Z')
+    const body = buildCsBetaRewriteBody({
+      threadId: 'thr_123',
+      instructions: 'Make it shorter and offer a $25 partial refund.',
+      currentProposedResponse: 'Hi, we can help with your return.',
+      requestedBy: 'admin@openline.us',
+      requestedAt,
+    })
+    expect(JSON.parse(body)).toEqual({
+      event: 'cs_beta.rewrite_requested',
+      threadId: 'thr_123',
+      instructions: 'Make it shorter and offer a $25 partial refund.',
+      currentProposedResponse: 'Hi, we can help with your return.',
+      requestedBy: 'admin@openline.us',
+      requestedAt: '2026-12-24T11:00:00.000Z',
+    })
+
+    const header = signCsBetaRewriteBody('webhook-secret', body, requestedAt.getTime())
+    const t = Math.floor(requestedAt.getTime() / 1000)
+    const v1 = createHmac('sha256', 'webhook-secret').update(`${t}.${body}`).digest('hex')
+    expect(header).toBe(`t=${t},v1=${v1}`)
+  })
+
+  it('posts a signed rewrite webhook and treats 2xx as success', async () => {
+    const fetchImpl = jest.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.method).toBe('POST')
+      expect(init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
+      const signature = (init?.headers as Record<string, string>)['X-Openline-Signature']
+      expect(signature).toMatch(/^t=\d+,v1=[0-9a-f]+$/)
+      const payload = JSON.parse(String(init?.body))
+      expect(payload.event).toBe('cs_beta.rewrite_requested')
+      expect(payload.threadId).toBe('thr_123')
+      expect(payload.instructions).toBe('Explain the 90-day return window politely.')
+      return new Response('{}', { status: 202 })
+    }) as unknown as typeof fetch
+
+    const result = await triggerCsBetaRewriteWebhook({
+      url: 'https://example.test/rewrite',
+      secret: 'webhook-secret',
+      threadId: 'thr_123',
+      instructions: 'Explain the 90-day return window politely.',
+      currentProposedResponse: 'Hi there.',
+      requestedBy: 'cs@openline.us',
+      fetchImpl,
+      now: new Date('2026-12-24T11:00:00.000Z'),
+    })
+    expect(result).toEqual({ ok: true, requestedAt: '2026-12-24T11:00:00.000Z' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns a clean error when the rewrite webhook is non-2xx or unreachable', async () => {
+    const failing = jest.fn(async () => new Response('nope', { status: 500 })) as unknown as typeof fetch
+    await expect(triggerCsBetaRewriteWebhook({
+      url: 'https://example.test/rewrite',
+      secret: 'webhook-secret',
+      threadId: 'thr_123',
+      instructions: 'Make it shorter',
+      currentProposedResponse: 'Hi there.',
+      requestedBy: 'admin@openline.us',
+      fetchImpl: failing,
+    })).resolves.toEqual({ ok: false, error: 'Maximus rewrite webhook returned HTTP 500.' })
+
+    const unreachable = jest.fn(async () => { throw new Error('ECONNREFUSED') }) as unknown as typeof fetch
+    await expect(triggerCsBetaRewriteWebhook({
+      url: 'https://example.test/rewrite',
+      secret: 'webhook-secret',
+      threadId: 'thr_123',
+      instructions: 'Make it shorter',
+      currentProposedResponse: 'Hi there.',
+      requestedBy: 'admin@openline.us',
+      fetchImpl: unreachable,
+    })).resolves.toEqual({ ok: false, error: 'Could not reach the Maximus rewrite webhook.' })
+  })
+
+  it('treats a rewrite as pending only while the request is fresh', () => {
+    const requestedAt = new Date('2026-12-24T11:00:00.000Z')
+    expect(isCsBetaRewritePending({ rewriteStatus: 'PENDING', rewriteRequestedAt: requestedAt }, requestedAt.getTime() + 1_000)).toBe(true)
+    expect(isCsBetaRewritePending({ rewriteStatus: 'FAILED', rewriteRequestedAt: requestedAt }, requestedAt.getTime() + 1_000)).toBe(false)
+    expect(isCsBetaRewritePending({
+      rewriteStatus: 'PENDING',
+      rewriteRequestedAt: requestedAt,
+    }, requestedAt.getTime() + CS_BETA_REWRITE_STALE_MS)).toBe(false)
   })
 })

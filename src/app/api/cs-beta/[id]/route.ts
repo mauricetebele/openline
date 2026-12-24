@@ -7,6 +7,7 @@ import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
 import { loadCsBetaOrderContext } from '@/lib/cs-beta/order-context'
 import { serializeAttachments } from '@/lib/cs-beta/serialize'
 import { getCsBetaMailboxStatus } from '@/lib/cs-beta/mailbox'
+import { CS_BETA_REWRITE_STALE_MS } from '@/lib/cs-beta/rewrite'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +25,20 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     },
   })
   if (!thread) return NextResponse.json({ error: 'Thread not found' }, { status: 404 })
+
+  if (
+    thread.rewriteStatus === 'PENDING'
+    && thread.rewriteRequestedAt
+    && Date.now() - thread.rewriteRequestedAt.getTime() >= CS_BETA_REWRITE_STALE_MS
+  ) {
+    const staleError = 'Maximus did not post a rewritten draft in time. You can send the rewrite request again.'
+    await prisma.csBetaThread.update({
+      where: { id: thread.id },
+      data: { rewriteStatus: 'FAILED', rewriteError: staleError },
+    })
+    thread.rewriteStatus = 'FAILED'
+    thread.rewriteError = staleError
+  }
 
   const [orderContext, mailbox] = await Promise.all([
     loadCsBetaOrderContext(thread.amazonOrderId),

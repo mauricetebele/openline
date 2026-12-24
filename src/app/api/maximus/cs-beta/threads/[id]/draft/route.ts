@@ -52,6 +52,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         confidenceReason: d.confidenceReason ?? null,
         status: 'NEEDS_REVIEW',
         approvedResponse: null,
+        rewriteStatus: null,
+        rewriteError: null,
       },
     }),
   ])

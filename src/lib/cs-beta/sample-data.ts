@@ -215,6 +215,8 @@ export async function loadCsBetaSampleData() {
         confidenceReason: t.confidenceReason,
         isSample: true,
         status: 'NEEDS_REVIEW',
+        rewriteStatus: null,
+        rewriteError: null,
       },
       create: {
         threadKey,

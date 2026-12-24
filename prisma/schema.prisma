@@ -3741,6 +3741,11 @@ model CsBetaThread {
   confidenceReason   String?            @db.Text
   approvedResponse   String?            @db.Text
   outboundAttachments Json?
+  rewriteStatus      String?
+  rewriteInstructions String?           @db.Text
+  rewriteRequestedAt DateTime?
+  rewriteRequestedBy String?
+  rewriteError       String?            @db.Text
   isSample           Boolean            @default(false)
   lastMessageAt      DateTime           @default(now())
   createdAt          DateTime           @default(now())
