@@ -22,6 +22,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       drafts: { orderBy: { createdAt: 'desc' }, take: 10 },
       feedback: { orderBy: { createdAt: 'desc' } },
       sendAttempts: { orderBy: { sentAt: 'desc' }, take: 10 },
+      escalations: { where: { archivedAt: null }, orderBy: { createdAt: 'desc' }, take: 1 },
     },
   })
   if (!thread) return NextResponse.json({ error: 'Thread not found' }, { status: 404 })
@@ -53,6 +54,16 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         ...m,
         attachments: serializeAttachments(m.attachments),
       })),
+      activeEscalation: thread.escalations[0]
+        ? {
+            id: thread.escalations[0].id,
+            note: thread.escalations[0].note,
+            escalatedByName: thread.escalations[0].escalatedByName,
+            escalatedByEmail: thread.escalations[0].escalatedByEmail,
+            createdAt: thread.escalations[0].createdAt,
+          }
+        : null,
+      escalations: undefined,
     },
     orderContext,
     mailbox: { address: mailbox.mailbox, connected: mailbox.connected, reason: mailbox.reason },

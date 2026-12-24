@@ -213,6 +213,24 @@ export function resolveNavLayout(
     insertAfter(row, g as NavTopItem, i => topId(i) === info.prevId, info.prevId !== null)
   })
 
+  // A previously top-level link that is now a child of a newly introduced
+  // group (e.g. /cs-beta moving under CS Beta → Inbox / Alerts) is pulled
+  // into that group so saved layouts pick up the nested structure.
+  newGroups.forEach(groupId => {
+    const group = findGroup(groupId)
+    const defGroup = index.groups.get(groupId)?.group
+    if (!group || !defGroup) return
+    for (const child of defGroup.children) {
+      for (const row of rows) {
+        const idx = row.findIndex(item => !isNavGroup(item) && item.href === child.href)
+        if (idx === -1) continue
+        const [leaf] = row.splice(idx, 1)
+        if (!isNavGroup(leaf)) group.children.push(leaf)
+        break
+      }
+    }
+  })
+
   // 2) Links not placed anywhere (new in code, or their saved parent vanished).
   for (const id of index.orderedIds) {
     const info = index.leaves.get(id)

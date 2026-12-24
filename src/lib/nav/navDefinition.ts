@@ -19,7 +19,7 @@ import {
   Store, Users, FileText, BarChart2, Cpu, Printer, Smartphone, BatteryCharging,
   Plus, PlusCircle, Search, ArrowRightLeft, Settings, History,
   Undo2, Upload, BookOpen, TrendingUp, Archive, CreditCard, FolderOpen, Brain, AlertCircle, Mail,
-  Sparkles, Receipt, Ban, Wrench, KeyRound, MessageSquare, Hash, Activity, Bot,
+  Sparkles, Receipt, Ban, Wrench, KeyRound, MessageSquare, Hash, Activity, Bot, Bell,
 } from 'lucide-react'
 
 /**
@@ -175,7 +175,17 @@ const NAV_ITEMS: NavTopItem[] = [
   { href: '/oli',              label: 'OLI',               icon: Brain, requires: 'oli' },
   { href: '/cases',            label: 'Resolution Center', icon: FolderOpen },
   { href: '/customer-service', label: 'Customer Service',  icon: MessageSquare, requires: 'admin' },
-  { href: '/cs-beta',          label: 'CS Beta',           icon: Sparkles,      requires: 'admin' },
+  {
+    group: true,
+    id: 'group:cs-beta',
+    label: 'CS Beta',
+    icon: Sparkles,
+    requires: 'admin',
+    children: [
+      { href: '/cs-beta',         label: 'Inbox',  icon: Sparkles },
+      { href: '/cs-beta/alerts',  label: 'Alerts', icon: Bell, requires: 'admin' },
+    ],
+  },
   { href: '/serial-search',    label: 'Serial Search',    icon: Barcode },
   { href: '/device-diagnostics', label: 'Diagnostics',     icon: Smartphone },
   {

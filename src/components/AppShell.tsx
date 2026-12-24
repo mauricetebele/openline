@@ -14,7 +14,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   // Exception: CS Beta is open to Marketplace CS agents (primary OR secondary
   // role), so don't bounce a CS agent who is viewing /cs-beta.
   const isCsAgent = user?.role === 'MARKETPLACE_CS' || (user?.secondaryRoles ?? []).includes('MARKETPLACE_CS')
-  const allowHere = !!pathname?.startsWith('/cs-beta') && isCsAgent
+  const allowHere = !!pathname?.startsWith('/cs-beta') && isCsAgent && !pathname?.startsWith('/cs-beta/alerts')
 
   useEffect(() => {
     if (loading || allowHere) return

@@ -24,14 +24,16 @@ import { useNavLayout } from '@/lib/nav/useNavLayout'
 // Group ids with live badges (ids are stable even if a group is renamed).
 const FULFILLMENT_GROUP_ID = 'group:fulfillment'
 const REPORTS_GROUP_ID = 'group:reports'
+const CS_BETA_GROUP_ID = 'group:cs-beta'
 
 // ─── Dropdown group item ───────────────────────────────────────────────────────
 
-function GroupItem({ item, isActive, onNavigate, badge }: {
+function GroupItem({ item, isActive, onNavigate, badge, childBadges }: {
   item: NavGroup
   isActive: (href: string) => boolean
   onNavigate: () => void
   badge?: { count: number; color: string }
+  childBadges?: Record<string, number>
 }) {
   const [open, setOpen] = useState(false)
   const [coords, setCoords] = useState({ top: 0, left: 0 })
@@ -105,6 +107,11 @@ function GroupItem({ item, isActive, onNavigate, badge }: {
               >
                 <child.icon size={14} />
                 {child.label}
+                {(childBadges?.[child.href] ?? 0) > 0 && (
+                  <span className="ml-auto inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
+                    {(childBadges?.[child.href] ?? 0) > 99 ? '99+' : childBadges?.[child.href]}
+                  </span>
+                )}
               </Link>
             )
           })}
@@ -198,6 +205,7 @@ export default function TopNav() {
   const [unreadAlerts, setUnreadAlerts] = useState(0)
   const [csUnread, setCsUnread] = useState(0)
   const [unreviewedRefunds, setUnreviewedRefunds] = useState(0)
+  const [csBetaAlerts, setCsBetaAlerts] = useState(0)
   const navLayout = useNavLayout()
 
   // Fetch store logo — validate it actually loads before using
@@ -266,9 +274,31 @@ export default function TopNav() {
     return () => clearInterval(interval)
   }, [])
 
+  // Unarchived CS Beta escalation alerts — ADMIN only.
+  useEffect(() => {
+    if (user?.role !== 'ADMIN') {
+      setCsBetaAlerts(0)
+      return
+    }
+    function fetchCsBetaAlerts() {
+      fetch('/api/cs-beta/alerts/unarchived-count')
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (d?.count !== undefined) setCsBetaAlerts(d.count) })
+        .catch(() => {})
+    }
+    fetchCsBetaAlerts()
+    const interval = setInterval(fetchCsBetaAlerts, 60_000)
+    window.addEventListener('cs-beta-alerts-changed', fetchCsBetaAlerts)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('cs-beta-alerts-changed', fetchCsBetaAlerts)
+    }
+  }, [user?.role])
+
   function isActive(href: string) {
     const path = href.split('?')[0]  // strip query string for active check
     if (path === '/wholesale') return pathname === '/wholesale'
+    if (path === '/cs-beta') return pathname === '/cs-beta'
     return pathname.startsWith(path)
   }
 
@@ -291,6 +321,12 @@ export default function TopNav() {
   function groupBadge(item: NavGroup) {
     if (item.id === FULFILLMENT_GROUP_ID && dueToday > 0) return { count: dueToday, color: 'red' }
     if (item.id === REPORTS_GROUP_ID && unreviewedRefunds > 0) return { count: unreviewedRefunds, color: 'red' }
+    if (item.id === CS_BETA_GROUP_ID && csBetaAlerts > 0) return { count: csBetaAlerts, color: 'red' }
+    return undefined
+  }
+
+  function groupChildBadges(item: NavGroup) {
+    if (item.id === CS_BETA_GROUP_ID && csBetaAlerts > 0) return { '/cs-beta/alerts': csBetaAlerts }
     return undefined
   }
 
@@ -313,6 +349,11 @@ export default function TopNav() {
         {item.href === '/customer-service' && csUnread > 0 && (
           <span className="ml-1 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
             {csUnread > 99 ? '99+' : csUnread}
+          </span>
+        )}
+        {(item.href === '/cs-beta' || item.href === '/cs-beta/alerts') && csBetaAlerts > 0 && (
+          <span className="ml-1 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
+            {csBetaAlerts > 99 ? '99+' : csBetaAlerts}
           </span>
         )}
       </Link>
@@ -462,6 +503,7 @@ export default function TopNav() {
                 isActive={isActive}
                 onNavigate={() => {}}
                 badge={groupBadge(item)}
+                childBadges={groupChildBadges(item)}
               />
             )
           }
@@ -480,6 +522,7 @@ export default function TopNav() {
                 isActive={isActive}
                 onNavigate={() => {}}
                 badge={groupBadge(item)}
+                childBadges={groupChildBadges(item)}
               />
             )
           }
@@ -503,13 +546,15 @@ export default function TopNav() {
                 <div key={item.id}>
                   <p className={clsx(
                     'text-[10px] font-semibold uppercase tracking-widest px-3 pt-2 pb-1',
-                    item.id === FULFILLMENT_GROUP_ID && dueToday > 0 ? 'text-red-400' : 'text-gray-500',
+                    (item.id === FULFILLMENT_GROUP_ID && dueToday > 0) || (item.id === CS_BETA_GROUP_ID && csBetaAlerts > 0) ? 'text-red-400' : 'text-gray-500',
                   )}>
                     {item.label}
                     {item.id === FULFILLMENT_GROUP_ID && dueToday > 0 && ` (${dueToday})`}
+                    {item.id === CS_BETA_GROUP_ID && csBetaAlerts > 0 && ` (${csBetaAlerts})`}
                   </p>
                   {item.children.map(child => {
                     const active = isActive(child.href)
+                    const childCount = child.href === '/cs-beta/alerts' ? csBetaAlerts : 0
                     return (
                       <Link key={child.href} href={child.href} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) setMobileOpen(false) }}
                         className={clsx(
@@ -518,6 +563,11 @@ export default function TopNav() {
                         )}
                       >
                         <child.icon size={14} />{child.label}
+                        {childCount > 0 && (
+                          <span className="ml-auto inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
+                            {childCount > 99 ? '99+' : childCount}
+                          </span>
+                        )}
                       </Link>
                     )
                   })}
@@ -533,6 +583,11 @@ export default function TopNav() {
                 )}
               >
                 <item.icon size={14} />{item.label}
+                {(item.href === '/cs-beta' || item.href === '/cs-beta/alerts') && csBetaAlerts > 0 && (
+                  <span className="ml-auto inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
+                    {csBetaAlerts > 99 ? '99+' : csBetaAlerts}
+                  </span>
+                )}
               </Link>
             )
           })}

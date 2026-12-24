@@ -20,7 +20,10 @@ export async function GET(req: NextRequest) {
     prisma.csBetaThread.findMany({
       where,
       orderBy: { lastMessageAt: 'desc' },
-      include: { _count: { select: { messages: true } } },
+      include: {
+        _count: { select: { messages: true } },
+        escalations: { where: { archivedAt: null }, select: { id: true }, take: 1 },
+      },
       take: 500,
     }),
     prisma.csBetaThread.groupBy({ by: ['status'], _count: { _all: true } }),

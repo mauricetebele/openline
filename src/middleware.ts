@@ -23,6 +23,12 @@ const PUBLIC_PATHS = [
   '/api/maximus/cs-beta',
 ]
 
+function isCsBetaAlertsPath(pathname: string): boolean {
+  return pathname === '/cs-beta/alerts' || pathname.startsWith('/cs-beta/alerts/')
+    || pathname === '/m/cs-beta/alerts' || pathname.startsWith('/m/cs-beta/alerts/')
+    || pathname === '/api/cs-beta/alerts' || pathname.startsWith('/api/cs-beta/alerts/')
+}
+
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
   const session = req.cookies.get('__session')?.value
@@ -84,12 +90,22 @@ export function middleware(req: NextRequest) {
     MARKETPLACE_CS: {
       home: '/customer-service',
       allow: p => p.startsWith('/customer-service') || p.startsWith('/api/cs-cases') || p === '/api/cases/upload'
-        || p.startsWith('/api/auth/') || p.startsWith('/cs-beta') || p.startsWith('/m/cs-beta') || p.startsWith('/api/cs-beta'),
+        || p.startsWith('/api/auth/') || p.startsWith('/cs-beta') || p.startsWith('/api/cs-beta')
+        || p.startsWith('/m/cs-beta'),
     },
     REVIEWER: {
       home: '/removal-cases',
       allow: p => p.startsWith('/removal-cases') || p.startsWith('/api/removal-cases') || p === '/api/cases/upload' || p.startsWith('/api/auth/'),
     },
+  }
+
+  // CS Beta alerts are ADMIN-only, including for Marketplace CS agents who can
+  // otherwise use /cs-beta and escalate threads.
+  if (isCsBetaAlertsPath(pathname) && !roles.includes('ADMIN')) {
+    if (pathname.startsWith('/api/')) {
+      return new NextResponse(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: { 'content-type': 'application/json' } })
+    }
+    return NextResponse.redirect(new URL(pathname.startsWith('/m/') ? '/m/cs-beta' : '/cs-beta', req.url))
   }
 
   const hasFullInternal = roles.includes('ADMIN') || roles.includes('EMPLOYEE')

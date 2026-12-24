@@ -46,6 +46,7 @@ model User {
 
   csBetaFeedback          CsBetaFeedback[]  @relation("CsBetaFeedbackReviewer")
   csBetaGuidelinesReviewed CsBetaGuideline[] @relation("CsBetaGuidelineReviewer")
+  csBetaEscalations       CsBetaEscalation[] @relation("CsBetaEscalationBy")
 
   visibleUsers       ResolutionProviderVisibility[] @relation("ResProviderVisibility")
   visibleToProviders ResolutionProviderVisibility[] @relation("ResProviderVisibleTo")
@@ -3825,6 +3826,7 @@ model CsBetaThread {
   drafts             CsBetaDraft[]
   feedback           CsBetaFeedback[]
   sendAttempts       CsBetaSendAttempt[]
+  escalations        CsBetaEscalation[]
 
   @@index([status, lastMessageAt])
   @@index([amazonOrderId])
@@ -3915,4 +3917,26 @@ model CsBetaGuideline {
 
   @@index([status, createdAt])
   @@map("cs_beta_guidelines")
+}
+
+// Admin alert created when a CS Beta thread is escalated. Unarchived rows
+// drive the CS Beta nav badge; archiving hides the alert without deleting it.
+model CsBetaEscalation {
+  id                String       @id @default(cuid())
+  threadId          String
+  thread            CsBetaThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  note              String       @db.Text
+  escalatedById     String
+  escalatedBy       User         @relation("CsBetaEscalationBy", fields: [escalatedById], references: [id])
+  escalatedByName   String
+  escalatedByEmail  String
+  archivedAt        DateTime?
+  archivedById      String?
+  archivedByName    String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@index([archivedAt, createdAt])
+  @@index([threadId, archivedAt])
+  @@map("cs_beta_escalations")
 }

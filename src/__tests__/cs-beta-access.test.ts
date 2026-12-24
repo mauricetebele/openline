@@ -1,4 +1,5 @@
-import { canAccessCsBeta, rolesFromCookieValues } from '../lib/cs-beta/access'
+import { canAccessCsBeta, canAccessCsBetaAlerts, isCsBetaAlertsPath, rolesFromCookieValues } from '../lib/cs-beta/access'
+import { parseEscalationNote } from '../lib/cs-beta/escalation'
 
 describe('CS Beta access', () => {
   it('reads the multi-role cookie and falls back to the primary role', () => {
@@ -21,5 +22,23 @@ describe('CS Beta access', () => {
     expect(canAccessCsBeta(['REVIEWER'])).toBe(false)
     expect(canAccessCsBeta(['CLIENT'])).toBe(false)
     expect(canAccessCsBeta([])).toBe(false)
+  })
+
+  it('limits CS Beta alerts to ADMIN', () => {
+    expect(canAccessCsBetaAlerts(['ADMIN'])).toBe(true)
+    expect(canAccessCsBetaAlerts(['MARKETPLACE_CS'])).toBe(false)
+    expect(canAccessCsBetaAlerts(['EMPLOYEE', 'ADMIN'])).toBe(true)
+    expect(isCsBetaAlertsPath('/cs-beta/alerts')).toBe(true)
+    expect(isCsBetaAlertsPath('/m/cs-beta/alerts')).toBe(true)
+    expect(isCsBetaAlertsPath('/api/cs-beta/alerts/unarchived-count')).toBe(true)
+    expect(isCsBetaAlertsPath('/cs-beta')).toBe(false)
+    expect(isCsBetaAlertsPath('/api/cs-beta/abc/escalate')).toBe(false)
+  })
+
+  it('requires a non-empty escalation note', () => {
+    expect(parseEscalationNote('').ok).toBe(false)
+    expect(parseEscalationNote('   ').ok).toBe(false)
+    expect(parseEscalationNote(null).ok).toBe(false)
+    expect(parseEscalationNote('Buyer is threatening a chargeback').ok).toBe(true)
   })
 })

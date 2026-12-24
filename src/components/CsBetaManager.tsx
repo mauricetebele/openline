@@ -1,13 +1,16 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
-  AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
+  AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
   RefreshCcw, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
+import { useAuth } from '@/context/AuthContext'
+import { parseEscalationNote } from '@/lib/cs-beta/escalation'
 import {
   englishViewCaption,
   resolveCsBetaResponseLanguage,
@@ -23,6 +26,7 @@ interface ThreadRow {
   subject: string | null; status: Status; summary: string | null; confidence: number | null
   isSample: boolean; lastMessageAt: string; messageCount: number
   rewriteStatus?: string | null
+  hasActiveEscalation?: boolean
 }
 interface Message {
   id: string; direction: 'INBOUND' | 'OUTBOUND'; sender: string; bodyText: string
@@ -194,7 +198,17 @@ function orderContextSummary(o: OrderContext): string {
   return [item, o.order.orderStatus, ret ? `Return ${ret}` : null].filter(Boolean).join(' · ')
 }
 
-export default function CsBetaManager({ phoneShell = false }: { phoneShell?: boolean }) {
+export default function CsBetaManager({
+  alertsHref,
+  phoneShell = false,
+}: {
+  alertsHref?: string | null
+  phoneShell?: boolean
+} = {}) {
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'ADMIN' || (user?.secondaryRoles ?? []).includes('ADMIN')
+  const resolvedAlertsHref = alertsHref === undefined ? (isAdmin ? '/cs-beta/alerts' : null) : alertsHref
+  const [alertCount, setAlertCount] = useState(0)
   const [filter, setFilter] = useState<'ALL' | Status>('ALL')
   const [threads, setThreads] = useState<ThreadRow[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
@@ -251,6 +265,25 @@ export default function CsBetaManager({ phoneShell = false }: { phoneShell?: boo
 
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { loadGuidelines() }, [loadGuidelines])
+  useEffect(() => {
+    if (!resolvedAlertsHref) {
+      setAlertCount(0)
+      return
+    }
+    function loadCount() {
+      fetch('/api/cs-beta/alerts/unarchived-count')
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (d?.count !== undefined) setAlertCount(d.count) })
+        .catch(() => {})
+    }
+    loadCount()
+    const interval = setInterval(loadCount, 60_000)
+    window.addEventListener('cs-beta-alerts-changed', loadCount)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('cs-beta-alerts-changed', loadCount)
+    }
+  }, [resolvedAlertsHref])
   useRegisterMobileRefresh(async () => {
     await Promise.all([loadList({ silent: true }), loadGuidelines()])
   })
@@ -382,6 +415,20 @@ export default function CsBetaManager({ phoneShell = false }: { phoneShell?: boo
             <button type="button" onClick={clearSample} disabled={sampleBusy} className="hidden lg:inline-flex h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50 items-center">
               Clear SAMPLE data
             </button>
+            {resolvedAlertsHref && (
+              <Link
+                href={resolvedAlertsHref}
+                className={clsx('relative h-11 lg:h-8 px-3 lg:px-2.5 rounded-md border border-gray-300 text-sm lg:text-xs font-medium text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-1.5', TOUCH_BTN)}
+              >
+                <Bell size={14} />
+                Alerts
+                {alertCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
+                    {alertCount > 99 ? '99+' : alertCount}
+                  </span>
+                )}
+              </Link>
+            )}
           </div>
         </div>
 
@@ -444,6 +491,7 @@ export default function CsBetaManager({ phoneShell = false }: { phoneShell?: boo
                     className={clsx('w-full text-left px-3 py-3 lg:py-2.5 min-h-[44px]', selectedId === t.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : 'hover:bg-gray-50 dark:hover:bg-gray-800/60')}>
                     <div className="flex items-start gap-2 min-w-0">
                       {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold shrink-0">SAMPLE</span>}
+                      {t.hasActiveEscalation && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-800 font-semibold shrink-0">Escalated</span>}
                       <span className="text-xs font-mono text-gray-700 dark:text-gray-300 break-all min-w-0">{t.amazonOrderId ?? 'No order #'}</span>
                       <span className={clsx('ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
                     </div>
@@ -496,6 +544,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     rewriteStatus: string | null; rewriteInstructions: string | null
     rewriteRequestedAt: string | null; rewriteError: string | null
     drafts: { id: string; proposedResponse: string; createdAt: string }[]
+    activeEscalation: { id: string; note: string; escalatedByName: string; escalatedByEmail: string; createdAt: string } | null
   }; orderContext: OrderContext; mailbox: MailboxStatus } | null>(null)
   const [loading, setLoading] = useState(true)
   const [decision, setDecision] = useState<Decision>('APPROVE_AS_IS')
@@ -517,6 +566,10 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const [rewriteNotice, setRewriteNotice] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const photoRef = useRef<HTMLInputElement>(null)
+  const [escalateOpen, setEscalateOpen] = useState(false)
+  const [escalateNote, setEscalateNote] = useState('')
+  const [escalateBusy, setEscalateBusy] = useState(false)
+  const [escalateError, setEscalateError] = useState<string | null>(null)
   const rewritePollRef = useRef<number | null>(null)
   const rewriteStartedAt = useRef<number>(0)
   const lastDraftId = useRef<string | null>(null)
@@ -738,6 +791,36 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     } finally { setSaving(false) }
   }
 
+  async function submitEscalation() {
+    const parsed = parseEscalationNote(escalateNote)
+    if (!parsed.ok) {
+      setEscalateError(parsed.error)
+      return
+    }
+    setEscalateBusy(true)
+    setEscalateError(null)
+    try {
+      const res = await fetch(`/api/cs-beta/${id}/escalate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: parsed.note }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setEscalateError(d.error || 'Could not escalate this thread')
+        if (res.status === 409) load({ silent: true, syncEditor: false })
+        return
+      }
+      setEscalateOpen(false)
+      setEscalateNote('')
+      window.dispatchEvent(new Event('cs-beta-alerts-changed'))
+      load({ silent: true, syncEditor: false })
+      onChanged()
+    } finally {
+      setEscalateBusy(false)
+    }
+  }
+
   if (loading || !data) return <div className="h-full flex items-center justify-center text-gray-400"><Loader2 className="animate-spin" size={18} /></div>
   const t = data.thread
   const o = data.orderContext
@@ -777,6 +860,15 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
         )}
         <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
         <span className="text-xs text-gray-500 truncate min-w-0">{buyerLabel}</span>
+        {!t.activeEscalation && (
+          <button
+            type="button"
+            onClick={() => { setEscalateOpen(true); setEscalateError(null) }}
+            className="ml-auto shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50"
+          >
+            <AlertTriangle size={13} /> Escalate to Admin
+          </button>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
@@ -784,6 +876,30 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
           {t.isSample && (
             <div className="text-xs rounded-md bg-purple-50 text-purple-800 px-3 py-2 break-words">
               SAMPLE data for UI review. This is not a real buyer conversation and will never be emailed.
+            </div>
+          )}
+
+          {t.activeEscalation && (
+            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900 break-words space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle size={14} className="shrink-0" /> Escalated to admin
+              </div>
+              <p className="whitespace-pre-wrap">{t.activeEscalation.note}</p>
+              <p className="text-[11px] text-red-700">
+                {t.activeEscalation.escalatedByName} · {fmtDT(t.activeEscalation.createdAt)}
+              </p>
+            </div>
+          )}
+
+          {!t.activeEscalation && (
+            <div className="lg:hidden">
+              <button
+                type="button"
+                onClick={() => { setEscalateOpen(true); setEscalateError(null) }}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-red-200 text-red-700 text-sm font-medium"
+              >
+                <AlertTriangle size={14} /> Escalate to Admin
+              </button>
             </div>
           )}
 
@@ -1081,6 +1197,39 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
           <OrderContextBody o={o} onOpenOrder={setOrderModalId} />
         </aside>
       </div>
+
+      {escalateOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => !escalateBusy && setEscalateOpen(false)}>
+          <div className="w-full max-w-lg bg-white dark:bg-gray-900 sm:rounded-xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-200 dark:border-white/10">
+              <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Escalate to Admin</h2>
+              <button type="button" onClick={() => setEscalateOpen(false)} disabled={escalateBusy} className="h-11 w-11 sm:h-8 sm:w-8 inline-flex items-center justify-center text-gray-400 hover:text-gray-700" aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <p className="text-sm text-gray-600 dark:text-gray-300">Explain why this thread needs admin attention. A note is required.</p>
+              <textarea
+                value={escalateNote}
+                onChange={e => setEscalateNote(e.target.value)}
+                rows={4}
+                placeholder="Why is this being escalated?"
+                className={FIELD}
+                autoFocus
+              />
+              {escalateError && <p className="text-xs text-red-600 break-words">{escalateError}</p>}
+              <button
+                type="button"
+                onClick={submitEscalation}
+                disabled={escalateBusy}
+                className="w-full min-h-[44px] lg:h-9 px-3 rounded-md bg-red-600 text-white text-sm font-medium hover:bg-red-700 disabled:opacity-50"
+              >
+                {escalateBusy ? <Loader2 size={14} className="animate-spin inline" /> : 'Submit escalation'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {orderModalId && (
         <div className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => setOrderModalId(null)}>
