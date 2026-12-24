@@ -1,0 +1,334 @@
+'use client'
+/**
+ * Company chat — a global, always-on, draggable/shrinkable widget (default
+ * bottom-right) for internal users (ADMIN / EMPLOYEE). Presence, 1:1 DMs with
+ * file sending, searchable history, jump-to-date, and "Request Immediate
+ * Attention" which flips the target's screen into an aggressive alert mode.
+ *
+ * Real-time is poll-based (Vercel has no persistent sockets): the roster/unread/
+ * nudge feed polls every 4s; an open thread polls every 3s.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { clsx } from 'clsx'
+import { useAuth } from '@/context/AuthContext'
+import {
+  MessageSquare, X, Minus, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2,
+} from 'lucide-react'
+
+interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
+interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string }
+
+const POS_KEY = 'chatWidgetPos'
+const OPEN_KEY = 'chatWidgetOpen'
+const PANEL_W = 360, PANEL_H = 520
+
+const fmtTime = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
+
+function beep() {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    const ctx = new Ctx()
+    for (let i = 0; i < 3; i++) {
+      const osc = ctx.createOscillator(); const gain = ctx.createGain()
+      osc.connect(gain); gain.connect(ctx.destination)
+      osc.type = 'square'; osc.frequency.value = 880
+      const t = ctx.currentTime + i * 0.35
+      gain.gain.setValueAtTime(0.0001, t); gain.gain.exponentialRampToValueAtTime(0.25, t + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28)
+      osc.start(t); osc.stop(t + 0.3)
+    }
+    setTimeout(() => ctx.close().catch(() => {}), 1500)
+  } catch { /* audio not available */ }
+}
+
+export default function ChatWidget() {
+  const { user } = useAuth()
+  const isInternal = !!user && (user.role === 'ADMIN' || user.role === 'EMPLOYEE'
+    || (user.secondaryRoles ?? []).some(r => r === 'ADMIN' || r === 'EMPLOYEE'))
+
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
+  const [roster, setRoster] = useState<RosterUser[]>([])
+  const [totalUnread, setTotalUnread] = useState(0)
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<ChatMsg[]>([])
+  const [loadingMsgs, setLoadingMsgs] = useState(false)
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [search, setSearch] = useState('')
+  const [viewMode, setViewMode] = useState<'latest' | 'search' | 'date'>('latest')
+  const [alert, setAlert] = useState<{ fromId: string; fromName: string } | null>(null)
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const dragRef = useRef<{ dx: number; dy: number } | null>(null)
+  const lastNudgeSeen = useRef<string | null>(null)
+  const activeIdRef = useRef<string | null>(null)
+  activeIdRef.current = activeId
+  const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode
+
+  const activeUser = roster.find(u => u.id === activeId) ?? null
+
+  // ── Position: default bottom-right, draggable, persisted ──────────────────
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(POS_KEY)
+      if (saved) setPos(JSON.parse(saved))
+      else setPos({ x: window.innerWidth - PANEL_W - 20, y: window.innerHeight - 64 - 20 })
+      setOpen(localStorage.getItem(OPEN_KEY) === '1')
+    } catch { setPos({ x: 20, y: 20 }) }
+  }, [])
+
+  const onDragStart = (e: React.MouseEvent) => {
+    if (!pos) return
+    dragRef.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y }
+    e.preventDefault()
+  }
+  useEffect(() => {
+    if (!pos) return
+    const onMove = (e: MouseEvent) => {
+      if (!dragRef.current) return
+      const w = open ? PANEL_W : 220, h = open ? PANEL_H : 52
+      const x = Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - dragRef.current.dx))
+      const y = Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - dragRef.current.dy))
+      setPos({ x, y })
+    }
+    const onUp = () => {
+      if (dragRef.current) { dragRef.current = null; try { localStorage.setItem(POS_KEY, JSON.stringify(pos)) } catch { /* */ } }
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
+  }, [pos, open])
+
+  const toggleOpen = (v: boolean) => { setOpen(v); try { localStorage.setItem(OPEN_KEY, v ? '1' : '0') } catch { /* */ } }
+
+  // ── Roster / unread / nudge poll (always, every 4s) ───────────────────────
+  const pollRoster = useCallback(async () => {
+    try {
+      const r = await fetch('/api/chat/users', { cache: 'no-store' })
+      if (!r.ok) return
+      const d = await r.json() as { users: RosterUser[]; totalUnread: number; nudge: { fromId: string; fromName: string; at: string } | null }
+      setRoster(d.users); setTotalUnread(d.totalUnread)
+      // New nudge for me (and not already looking at that person) → alert mode.
+      if (d.nudge && d.nudge.at !== lastNudgeSeen.current && d.nudge.fromId !== activeIdRef.current) {
+        lastNudgeSeen.current = d.nudge.at
+        setAlert({ fromId: d.nudge.fromId, fromName: d.nudge.fromName })
+        beep()
+      }
+      if (!d.nudge) lastNudgeSeen.current = null
+    } catch { /* */ }
+  }, [])
+  useEffect(() => {
+    if (!isInternal) return
+    pollRoster()
+    const id = window.setInterval(pollRoster, 4000)
+    return () => clearInterval(id)
+  }, [isInternal, pollRoster])
+
+  // ── Conversation load + mark read ─────────────────────────────────────────
+  const loadConversation = useCallback(async (userId: string, opts?: { around?: string; q?: string; silent?: boolean }) => {
+    if (!opts?.silent) setLoadingMsgs(true)
+    try {
+      const p = new URLSearchParams({ withUserId: userId })
+      if (opts?.q) p.set('q', opts.q)
+      if (opts?.around) p.set('around', opts.around)
+      const r = await fetch(`/api/chat/messages?${p}`, { cache: 'no-store' })
+      if (r.ok) {
+        const d = await r.json() as { messages: ChatMsg[] }
+        setMessages(d.messages)
+        if (!opts?.q && !opts?.around) {
+          // mark read + clear badge
+          fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withUserId: userId }) }).then(() => pollRoster()).catch(() => {})
+        }
+      }
+    } finally { if (!opts?.silent) setLoadingMsgs(false) }
+  }, [pollRoster])
+
+  function openConversation(userId: string) {
+    setActiveId(userId); setSearch(''); setViewMode('latest'); setMessages([])
+    toggleOpen(true)
+    loadConversation(userId)
+    if (alert?.fromId === userId) setAlert(null)
+  }
+
+  // Poll the open thread (latest view only) every 3s.
+  useEffect(() => {
+    if (!open || !activeId) return
+    const id = window.setInterval(() => {
+      if (viewModeRef.current === 'latest') loadConversation(activeId, { silent: true })
+    }, 3000)
+    return () => clearInterval(id)
+  }, [open, activeId, loadConversation])
+
+  // Keep scrolled to the newest message in latest view.
+  useEffect(() => {
+    if (viewMode === 'latest' && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+  }, [messages, viewMode])
+
+  async function send() {
+    if (!activeId || (!text.trim() && !fileRef.current?.files?.length) || sending) return
+    setSending(true)
+    try {
+      const file = fileRef.current?.files?.[0]
+      let filePayload: { name: string; contentType: string; dataBase64: string; size: number } | undefined
+      if (file) {
+        const buf = await file.arrayBuffer()
+        let bin = ''; const bytes = new Uint8Array(buf)
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+        filePayload = { name: file.name, contentType: file.type || 'application/octet-stream', dataBase64: btoa(bin), size: file.size }
+      }
+      const r = await fetch('/api/chat/messages', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toUserId: activeId, body: text.trim() || undefined, file: filePayload }),
+      })
+      if (r.ok) {
+        const m = await r.json() as ChatMsg
+        setMessages(prev => [...prev, m])
+        setText(''); if (fileRef.current) fileRef.current.value = ''
+        setViewMode('latest')
+      }
+    } finally { setSending(false) }
+  }
+
+  async function sendNudge() {
+    if (!activeId) return
+    await fetch('/api/chat/nudge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toUserId: activeId }) }).catch(() => {})
+  }
+
+  function runSearch() {
+    if (!activeId) return
+    if (!search.trim()) { setViewMode('latest'); loadConversation(activeId); return }
+    setViewMode('search'); loadConversation(activeId, { q: search.trim() })
+  }
+  function jumpToDate(d: string) {
+    if (!activeId || !d) return
+    setViewMode('date'); loadConversation(activeId, { around: new Date(d).toISOString() })
+  }
+  async function dismissAlert(openIt: boolean) {
+    const a = alert; setAlert(null)
+    if (!a) return
+    if (openIt) openConversation(a.fromId)
+    else fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withUserId: a.fromId }) }).then(() => pollRoster()).catch(() => {})
+  }
+
+  if (!isInternal || !pos) return null
+
+  return (
+    <>
+      <style>{`@keyframes chatShake{0%,100%{transform:translate(0,0)}10%{transform:translate(-8px,4px)}20%{transform:translate(8px,-4px)}30%{transform:translate(-8px,-4px)}40%{transform:translate(8px,4px)}50%{transform:translate(-6px,2px)}60%{transform:translate(6px,-2px)}70%{transform:translate(-4px,4px)}80%{transform:translate(4px,-4px)}90%{transform:translate(-2px,2px)}}@keyframes chatStrobe{0%,100%{background:rgba(220,38,38,.85)}50%{background:rgba(250,204,21,.85)}}`}</style>
+
+      {/* ALERT MODE — aggressive nudge */}
+      {alert && (
+        <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center text-white" style={{ animation: 'chatStrobe 0.4s steps(1) infinite' }}>
+          <div style={{ animation: 'chatShake 0.5s linear infinite' }} className="flex flex-col items-center gap-4 text-center px-6">
+            <Zap size={72} className="fill-white" />
+            <div className="text-4xl font-black drop-shadow">{alert.fromName}</div>
+            <div className="text-2xl font-bold">needs your immediate attention</div>
+            <div className="flex gap-3 mt-4">
+              <button onClick={() => dismissAlert(true)} className="px-6 py-3 rounded-xl bg-white text-red-700 font-bold text-lg shadow-lg hover:bg-gray-100">Open chat</button>
+              <button onClick={() => dismissAlert(false)} className="px-6 py-3 rounded-xl bg-black/40 text-white font-semibold text-lg border border-white/50 hover:bg-black/60">Dismiss</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WIDGET */}
+      <div className="fixed z-[900] select-none" style={{ left: pos.x, top: pos.y }}>
+        {!open ? (
+          <button
+            onMouseDown={onDragStart}
+            onClick={() => { if (!dragRef.current) toggleOpen(true) }}
+            className="flex items-center gap-2 h-13 px-4 py-3 rounded-full bg-amazon-blue text-white shadow-xl hover:bg-blue-700 cursor-grab active:cursor-grabbing">
+            <MessageSquare size={18} /> <span className="text-sm font-semibold">Team Chat</span>
+            {totalUnread > 0 && <span className="ml-1 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold">{totalUnread > 99 ? '99+' : totalUnread}</span>}
+          </button>
+        ) : (
+          <div className="flex flex-col rounded-2xl bg-white dark:bg-gray-900 shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden" style={{ width: PANEL_W, height: PANEL_H }}>
+            {/* Header (drag handle) */}
+            <div onMouseDown={onDragStart} className="flex items-center gap-2 px-3 py-2.5 bg-amazon-blue text-white cursor-grab active:cursor-grabbing shrink-0">
+              {activeId ? (
+                <button onClick={() => { setActiveId(null); setMessages([]) }} className="hover:bg-white/15 rounded p-0.5"><ChevronLeft size={18} /></button>
+              ) : <MessageSquare size={16} />}
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-semibold truncate">{activeUser ? activeUser.name : 'Team Chat'}</div>
+                {activeUser && <div className="text-[10px] text-white/70 flex items-center gap-1"><Circle size={7} className={activeUser.online ? 'fill-emerald-400 text-emerald-400' : 'fill-gray-400 text-gray-400'} />{activeUser.online ? 'Active now' : activeUser.lastSeenAt ? `Last seen ${fmtTime(activeUser.lastSeenAt)}` : 'Offline'}</div>}
+              </div>
+              <button onClick={() => toggleOpen(false)} title="Minimize" className="hover:bg-white/15 rounded p-0.5"><Minus size={16} /></button>
+            </div>
+
+            {!activeId ? (
+              /* ROSTER */
+              <div className="flex-1 overflow-y-auto">
+                {roster.length === 0 ? <div className="p-6 text-center text-xs text-gray-400">No other team members.</div> : roster.map(u => (
+                  <button key={u.id} onClick={() => openConversation(u.id)} className="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-800 border-b border-gray-100 dark:border-gray-800 text-left">
+                    <span className="relative shrink-0">
+                      <span className="w-8 h-8 rounded-full bg-gradient-to-br from-amazon-blue to-blue-700 flex items-center justify-center text-white text-xs font-bold uppercase">{u.name[0] ?? '?'}</span>
+                      <Circle size={10} className={clsx('absolute -bottom-0.5 -right-0.5', u.online ? 'fill-emerald-500 text-white' : 'fill-gray-300 text-white')} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-gray-800 dark:text-gray-100 truncate">{u.name}</span>
+                      <span className="block text-[11px] text-gray-400 truncate">{u.online ? 'Active now' : u.lastSeenAt ? `Last seen ${fmtTime(u.lastSeenAt)}` : 'Offline'}</span>
+                    </span>
+                    {u.nudgeAt ? <Zap size={14} className="fill-red-400 text-red-600 shrink-0 animate-pulse" /> : u.unread > 0 ? <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold shrink-0">{u.unread}</span> : null}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              /* CONVERSATION */
+              <>
+                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-gray-100 dark:border-gray-800 shrink-0">
+                  <div className="flex items-center gap-1 flex-1 rounded-md bg-gray-100 dark:bg-gray-800 px-2">
+                    <Search size={12} className="text-gray-400" />
+                    <input value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') runSearch() }} placeholder="Search history…" className="flex-1 bg-transparent text-xs py-1.5 outline-none" />
+                  </div>
+                  <label title="Jump to a date" className="flex items-center rounded-md bg-gray-100 dark:bg-gray-800 px-1.5 cursor-pointer">
+                    <CalendarDays size={13} className="text-gray-400" />
+                    <input type="date" onChange={e => jumpToDate(e.target.value)} className="bg-transparent text-[11px] py-1.5 outline-none w-[18px] focus:w-[120px] transition-all" />
+                  </label>
+                </div>
+                {viewMode !== 'latest' && (
+                  <button onClick={() => { setSearch(''); setViewMode('latest'); if (activeId) loadConversation(activeId) }} className="text-[11px] text-amazon-blue py-1 hover:underline shrink-0">← Back to latest messages</button>
+                )}
+
+                <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-2 space-y-2 bg-gray-50/50 dark:bg-gray-900">
+                  {loadingMsgs ? <div className="flex justify-center py-6"><Loader2 size={16} className="animate-spin text-gray-400" /></div>
+                    : messages.length === 0 ? <div className="text-center text-xs text-gray-400 py-6">{viewMode === 'search' ? 'No matches.' : 'No messages yet. Say hi 👋'}</div>
+                    : messages.map(m => m.kind === 'NUDGE' ? (
+                      <div key={m.id} className="flex justify-center"><span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-full px-2 py-0.5"><Zap size={10} className="fill-red-400 text-red-600" /> {m.mine ? 'You requested immediate attention' : 'Requested your immediate attention'}</span></div>
+                    ) : (
+                      <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
+                        <div className={clsx('max-w-[78%] rounded-2xl px-3 py-1.5 text-sm', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-sm')}>
+                          {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
+                          {m.fileUrl && (
+                            <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-xs underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
+                              <Paperclip size={12} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
+                            </a>
+                          )}
+                          <div className={clsx('text-[9px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}</div>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+
+                {/* Composer */}
+                <div className="border-t border-gray-100 dark:border-gray-800 p-2 shrink-0">
+                  <div className="flex items-end gap-1.5">
+                    <button onClick={() => fileRef.current?.click()} title="Attach a file" className="shrink-0 p-2 rounded-lg text-gray-400 hover:text-amazon-blue hover:bg-gray-100 dark:hover:bg-gray-800"><Paperclip size={16} /></button>
+                    <input ref={fileRef} type="file" className="hidden" onChange={() => { if (fileRef.current?.files?.length) send() }} />
+                    <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} rows={1} placeholder="Message…" className="flex-1 resize-none max-h-24 text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 outline-none focus:ring-1 focus:ring-amazon-blue" />
+                    <button onClick={send} disabled={sending || (!text.trim())} title="Send" className="shrink-0 p-2 rounded-lg bg-amazon-blue text-white hover:bg-blue-700 disabled:opacity-40">{sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}</button>
+                  </div>
+                  <button onClick={sendNudge} title="Blasts the other person's screen with an impossible-to-miss alert" className="mt-1.5 w-full flex items-center justify-center gap-1.5 text-[11px] font-bold text-red-600 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg py-1.5 hover:bg-red-100 dark:hover:bg-red-900/40">
+                    <Zap size={12} className="fill-red-400 text-red-600" /> Request Immediate Attention
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

@@ -2849,6 +2849,7 @@ model ChatMessage {
   conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   senderId       String
   sender         User             @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  kind           String           @default("MESSAGE") // MESSAGE | NUDGE (Request Immediate Attention)
   body           String?          @db.Text
   fileName       String?
   fileUrl        String?
