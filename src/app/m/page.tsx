@@ -3,7 +3,8 @@ import Link from 'next/link'
 import { cookies } from 'next/headers'
 import { Package, ClipboardList, LayoutGrid, Tags, TrendingUp, Camera, Monitor, ChevronRight, ScanLine, BarChart2, Zap, Sparkles } from 'lucide-react'
 import type { ElementType } from 'react'
-import { canAccessCsBeta, rolesFromCookieValues } from '@/lib/cs-beta/access'
+import { canAccessCsBeta, canAccessCsBetaAlerts, rolesFromCookieValues } from '@/lib/cs-beta/access'
+import { prisma } from '@/lib/prisma'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,10 +36,10 @@ const TILES: Tile[] = [
   { href: '/m/marketplace-skus', label: 'Marketplace SKUs',       icon: Tags,          tint: 'bg-amber-100 text-amber-600' },
   { href: '/profitability',     label: 'Profitability',          icon: TrendingUp,    tint: 'bg-rose-100 text-rose-600', notEmployee: true },
   { href: '/m/sales-stats',     label: 'Sales Stats',            icon: BarChart2,     tint: 'bg-sky-100 text-sky-700', notEmployee: true },
-  { href: '/cs-beta',           label: 'CS Beta',                icon: Sparkles,      tint: 'bg-indigo-100 text-indigo-600', csBeta: true },
+  { href: '/m/cs-beta',         label: 'CS Beta',                icon: Sparkles,      tint: 'bg-indigo-100 text-indigo-600', csBeta: true },
 ]
 
-export default function MobileHome() {
+export default async function MobileHome() {
   const cookieStore = cookies()
   const role = cookieStore.get('__role')?.value
   const roles = rolesFromCookieValues(cookieStore.get('__roles')?.value, role)
@@ -47,6 +48,9 @@ export default function MobileHome() {
     if (t.csBeta && !canAccessCsBeta(roles)) return false
     return true
   })
+  const csBetaAlertCount = canAccessCsBetaAlerts(roles)
+    ? await prisma.csBetaEscalation.count({ where: { archivedAt: null } }).catch(() => 0)
+    : 0
 
   return (
     <div className="min-h-[100dvh] bg-gray-50 pb-[calc(env(safe-area-inset-bottom)+16px)]">
@@ -62,8 +66,13 @@ export default function MobileHome() {
             href={t.href}
             className="flex flex-col items-center justify-center gap-2.5 aspect-square bg-white rounded-2xl p-3 shadow-sm active:bg-gray-100 active:scale-[0.98] transition"
           >
-            <span className={`w-16 h-16 rounded-2xl flex items-center justify-center ${t.tint}`}>
+            <span className={`relative w-16 h-16 rounded-2xl flex items-center justify-center ${t.tint}`}>
               <t.icon size={32} />
+              {t.csBeta && csBetaAlertCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center">
+                  {csBetaAlertCount > 99 ? '99+' : csBetaAlertCount}
+                </span>
+              )}
             </span>
             <span className="text-sm font-semibold text-gray-900 text-center leading-tight">{t.label}</span>
           </Link>

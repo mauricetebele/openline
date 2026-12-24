@@ -13,3 +13,13 @@ export function rolesFromCookieValues(rolesCookie?: string, roleCookie?: string)
 export function canAccessCsBeta(roles: string[]): boolean {
   return roles.includes('ADMIN') || roles.includes('MARKETPLACE_CS')
 }
+
+export function canAccessCsBetaAlerts(roles: string[]): boolean {
+  return roles.includes('ADMIN')
+}
+
+export function isCsBetaAlertsPath(pathname: string): boolean {
+  return pathname === '/cs-beta/alerts' || pathname.startsWith('/cs-beta/alerts/')
+    || pathname === '/m/cs-beta/alerts' || pathname.startsWith('/m/cs-beta/alerts/')
+    || pathname === '/api/cs-beta/alerts' || pathname.startsWith('/api/cs-beta/alerts/')
+}

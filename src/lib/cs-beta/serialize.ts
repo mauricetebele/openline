@@ -26,6 +26,7 @@ export function serializeThreadListItem(t: {
   lastMessageAt: Date
   rewriteStatus?: string | null
   _count?: { messages: number }
+  escalations?: { id: string }[]
 }) {
   return {
     id: t.id,
@@ -40,5 +41,6 @@ export function serializeThreadListItem(t: {
     lastMessageAt: t.lastMessageAt,
     rewriteStatus: t.rewriteStatus ?? null,
     messageCount: t._count?.messages ?? 0,
+    hasActiveEscalation: (t.escalations?.length ?? 0) > 0,
   }
 }
