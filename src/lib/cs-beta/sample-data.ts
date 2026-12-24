@@ -134,7 +134,23 @@ export async function loadCsBetaSampleData() {
       messages: [
         {
           gmailMessageId: 'sample-cs-beta-msg-a1',
-          body: 'SAMPLE MESSAGE — not a real buyer email.\n\nHi, the phone arrived with a scratch on the screen. I started a return. Can you confirm you received the request?',
+          body: [
+            'SAMPLE MESSAGE — not a real buyer email.',
+            '',
+            'You have received a message from an Amazon customer.',
+            '',
+            'Order ID: 111-0000001-0000001',
+            '',
+            '#  ASIN        Product Name',
+            '1  B00SAMPLE1  SAMPLE iPhone 14 128GB Unlocked',
+            '',
+            '------------- Begin message -------------',
+            'Hi, the phone arrived with a scratch on the screen. I started a return. Can you confirm you received the request?',
+            '------------- End message -------------',
+            '',
+            'Was this email helpful?',
+            'Report suspicious activity',
+          ].join('\n'),
           receivedAt: new Date('2026-12-18T14:02:00Z'),
         },
         {

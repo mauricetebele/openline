@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Bell, ChevronLeft, Sparkles } from 'lucide-react'
+import { Bell, ChevronLeft, Settings, Sparkles } from 'lucide-react'
 import CsBetaManager from '@/components/CsBetaManager'
 import { AuthProvider } from '@/context/AuthContext'
 
@@ -43,6 +43,13 @@ export default function MobileCsBeta({ isAdmin }: { isAdmin: boolean }) {
               </span>
             )}
           </div>
+          <Link
+            href="/m/cs-beta/holdover"
+            className="h-11 px-2.5 inline-flex items-center gap-1.5 rounded-md text-sm font-medium active:bg-white/10"
+          >
+            <Settings size={16} />
+            Holdover
+          </Link>
           {isAdmin && (
             <Link
               href="/m/cs-beta/alerts"

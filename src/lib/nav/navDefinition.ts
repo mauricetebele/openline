@@ -183,6 +183,7 @@ const NAV_ITEMS: NavTopItem[] = [
     requires: 'admin',
     children: [
       { href: '/cs-beta',         label: 'Inbox',  icon: Sparkles },
+      { href: '/cs-beta/holdover', label: 'Holdover', icon: Settings },
       { href: '/cs-beta/alerts',  label: 'Alerts', icon: Bell, requires: 'admin' },
     ],
   },

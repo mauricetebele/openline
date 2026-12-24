@@ -84,10 +84,10 @@ describe('nav layout', () => {
 
   it('nests CS Beta inbox and admin alerts under the CS Beta group', () => {
     const cs = DEFAULT_NAV_ROWS.flat().find(i => isNavGroup(i) && i.id === 'group:cs-beta')
-    expect(cs && isNavGroup(cs) ? cs.children.map(c => c.href) : []).toEqual(['/cs-beta', '/cs-beta/alerts'])
+    expect(cs && isNavGroup(cs) ? cs.children.map(c => c.href) : []).toEqual(['/cs-beta', '/cs-beta/holdover', '/cs-beta/alerts'])
     const adminNav = filterNavForUser(resolveNavLayout(null), { role: 'ADMIN' })
     const adminCs = adminNav.flat().find(i => isNavGroup(i) && i.id === 'group:cs-beta')
-    expect(adminCs && isNavGroup(adminCs) ? adminCs.children.map(c => c.href) : []).toEqual(['/cs-beta', '/cs-beta/alerts'])
+    expect(adminCs && isNavGroup(adminCs) ? adminCs.children.map(c => c.href) : []).toEqual(['/cs-beta', '/cs-beta/holdover', '/cs-beta/alerts'])
     const employeeNav = filterNavForUser(resolveNavLayout(null), { role: 'EMPLOYEE' })
     expect(employeeNav.flat().some(i => isNavGroup(i) && i.id === 'group:cs-beta')).toBe(false)
   })
@@ -103,7 +103,7 @@ describe('nav layout', () => {
     }
     const out = resolveNavLayout(layout)
     const cs = out.flat().find(i => isNavGroup(i) && i.id === 'group:cs-beta')
-    expect(cs && isNavGroup(cs) ? cs.children.map(c => c.href) : []).toEqual(['/cs-beta', '/cs-beta/alerts'])
+    expect(cs && isNavGroup(cs) ? cs.children.map(c => c.href) : []).toEqual(['/cs-beta', '/cs-beta/holdover', '/cs-beta/alerts'])
     expect(out.flat().some(i => !isNavGroup(i) && i.href === '/cs-beta')).toBe(false)
   })
 

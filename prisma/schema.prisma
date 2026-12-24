@@ -3820,6 +3820,8 @@ model CsBetaThread {
   rewriteError       String?            @db.Text
   isSample           Boolean            @default(false)
   lastMessageAt      DateTime           @default(now())
+  lastHoldoverWindowKey String?
+  lastHoldoverSentAt DateTime?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
   messages           CsBetaMessage[]
@@ -3849,6 +3851,7 @@ model CsBetaMessage {
   bodyText        String                  @db.Text
   receivedAt      DateTime
   attachments     Json?
+  kind            String?
   createdAt       DateTime                @default(now())
 
   @@index([threadId, receivedAt])
@@ -3939,4 +3942,34 @@ model CsBetaEscalation {
   @@index([archivedAt, createdAt])
   @@index([threadId, archivedAt])
   @@map("cs_beta_escalations")
+}
+
+// Singleton CS Beta holdover / Shabbat auto-reply settings.
+model CsBetaHoldoverSettings {
+  id                   String   @id @default("default")
+  enabled              Boolean  @default(true)
+  startMode            String   @default("SUNSET")
+  sunsetOffsetMinutes  Int      @default(120)
+  timezone             String   @default("America/New_York")
+  latitude             Float    @default(40.7128)
+  longitude            Float    @default(-74.0060)
+  startDayOfWeek       Int      @default(5)
+  startTime            String   @default("16:00")
+  endDayOfWeek         Int      @default(0)
+  endTime              String   @default("23:59")
+  messageTemplate      String   @db.Text
+  updatedAt            DateTime @updatedAt
+
+  @@map("cs_beta_holdover_settings")
+}
+
+model CsBetaHoldoverCustomWindow {
+  id        String   @id @default(cuid())
+  label     String
+  startsAt  DateTime
+  endsAt    DateTime
+  createdAt DateTime @default(now())
+
+  @@index([startsAt, endsAt])
+  @@map("cs_beta_holdover_custom_windows")
 }
