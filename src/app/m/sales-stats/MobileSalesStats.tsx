@@ -19,6 +19,7 @@ import {
   Btn, Chip, ErrorNote, Field, HeaderButton, KV, MobileHeader, MSheet, Pager,
   Switch, inputCls, selectCls,
 } from '@/components/mobile/MobileKit'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 
 const fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
@@ -103,6 +104,7 @@ function SkuCard({ row, open, onToggle }: { row: StatsRow; open: boolean; onTogg
 
 export default function MobileSalesStats() {
   const h = useSalesStatsReport()
+  useRegisterMobileRefresh(h.fetchData)
   const [showFilters, setShowFilters] = useState(false)
   const [showSort, setShowSort] = useState(false)
   const [openSku, setOpenSku] = useState<string | null>(null)

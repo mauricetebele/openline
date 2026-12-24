@@ -24,6 +24,7 @@ import {
 import {
   MobileHeader, HeaderButton, HeaderSearch, MSheet, Btn, Chip, Field, ErrorNote, PhoneModalFrame, TapCheck, selectCls,
 } from '@/components/mobile/MobileKit'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 import { SerialsSheet, MpSalesSheet, ConvertSheet, MoveSheet, RegradeSheet, AddRemoveSheet } from './InventorySheets'
 
 type H = ReturnType<typeof useInventoryView>
@@ -56,6 +57,7 @@ export default function MobileInventory() {
   const h = useInventoryView({ openModal })
   const [showFilters, setShowFilters] = useState(false)
   const [showSort, setShowSort] = useState(false)
+  useRegisterMobileRefresh(h.load)
 
   // Closing a tool that was deep-linked clears ?open= (desktop does router.replace('/inventory')).
   const closeTool = (which: OpenModal, hide: () => void) => () => {

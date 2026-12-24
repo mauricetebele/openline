@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { ChevronLeft, Camera, ImageIcon, Loader2, X, CheckCircle2, AlertCircle } from 'lucide-react'
 import LpnLabel from '../LpnLabel'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 
 interface CaseImage { url: string; filename: string; contentType: string; size: number }
 interface RemovalCase {
@@ -86,6 +87,7 @@ export default function MobileRemovalDetail() {
     } catch { setError('Failed to load case') } finally { setLoading(false) }
   }, [id])
   useEffect(() => { load() }, [load])
+  useRegisterMobileRefresh(async () => { if (!uploading) await load() })
 
   async function handleFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return

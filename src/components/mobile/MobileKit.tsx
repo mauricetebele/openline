@@ -103,7 +103,7 @@ export function MSheet({ title, subtitle, onClose, children, footer, full, z = 5
     return () => { document.body.style.overflow = prev }
   }, [])
   return (
-    <div className={clsx('fixed inset-0 flex items-end justify-center bg-black/40', z === 50 ? 'z-50' : z === 60 ? 'z-[60]' : 'z-[70]')} onClick={onClose}>
+    <div className={clsx('fixed inset-0 flex items-end justify-center bg-black/40', z === 50 ? 'z-50' : z === 60 ? 'z-[60]' : 'z-[70]')} onClick={onClose} data-ptr-ignore="">
       <div
         className={clsx('w-full max-w-lg bg-white rounded-t-2xl shadow-2xl flex flex-col', full ? 'h-[94dvh]' : 'max-h-[92dvh]')}
         onClick={e => e.stopPropagation()}

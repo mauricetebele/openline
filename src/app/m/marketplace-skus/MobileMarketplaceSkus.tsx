@@ -23,6 +23,7 @@ import {
   MobileHeader, HeaderButton, HeaderSearch, MSheet, Btn, Switch, TapCheck, Chip, Segmented, Field,
   ErrorNote, SuccessNote, KV, Pager, ProductPicker, PhoneControls, inputCls, selectCls,
 } from '@/components/mobile/MobileKit'
+import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 
 type H = ReturnType<typeof useMarketplaceSkuManager>
 
@@ -79,6 +80,7 @@ function applySort(h: H, v: SortOpt) {
 
 export default function MobileMarketplaceSkus() {
   const h = useMarketplaceSkuManager()
+  useRegisterMobileRefresh(h.loadAll)
   const [showActions, setShowActions] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
   const [showBulk, setShowBulk] = useState(false)

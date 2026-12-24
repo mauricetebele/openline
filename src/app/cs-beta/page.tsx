@@ -4,6 +4,7 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import AppShell from '@/components/AppShell'
 import CsBetaManager from '@/components/CsBetaManager'
+import { MobileRefreshShell } from '@/components/mobile/MobileRefresh'
 import { canAccessCsBeta, rolesFromCookieValues } from '@/lib/cs-beta/access'
 
 export default function CsBetaPage() {
@@ -15,7 +16,9 @@ export default function CsBetaPage() {
 
   return (
     <AppShell>
-      <CsBetaManager />
+      <MobileRefreshShell>
+        <CsBetaManager />
+      </MobileRefreshShell>
     </AppShell>
   )
 }
