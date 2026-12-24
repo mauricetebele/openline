@@ -84,7 +84,7 @@ export function middleware(req: NextRequest) {
     MARKETPLACE_CS: {
       home: '/customer-service',
       allow: p => p.startsWith('/customer-service') || p.startsWith('/api/cs-cases') || p === '/api/cases/upload'
-        || p.startsWith('/api/auth/') || p.startsWith('/cs-beta') || p.startsWith('/api/cs-beta'),
+        || p.startsWith('/api/auth/') || p.startsWith('/cs-beta') || p.startsWith('/m/cs-beta') || p.startsWith('/api/cs-beta'),
     },
     REVIEWER: {
       home: '/removal-cases',
