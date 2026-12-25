@@ -2851,18 +2851,40 @@ model FbaReturnReceipt {
 
 model ChatConversation {
   id            String        @id @default(cuid())
-  user1Id       String
-  user1         User          @relation("ChatUser1", fields: [user1Id], references: [id], onDelete: Cascade)
-  user2Id       String
-  user2         User          @relation("ChatUser2", fields: [user2Id], references: [id], onDelete: Cascade)
+  // 1:1 DMs set user1Id/user2Id (unique pair). Group chats leave them null and
+  // use isGroup + title + ChatParticipant rows for membership instead.
+  isGroup       Boolean       @default(false)
+  title         String?
+  createdById   String?
+  user1Id       String?
+  user1         User?         @relation("ChatUser1", fields: [user1Id], references: [id], onDelete: Cascade)
+  user2Id       String?
+  user2         User?         @relation("ChatUser2", fields: [user2Id], references: [id], onDelete: Cascade)
   lastMessageAt DateTime?
   createdAt     DateTime      @default(now())
   messages      ChatMessage[]
+  participants  ChatParticipant[]
 
   @@unique([user1Id, user2Id])
   @@index([user1Id])
   @@index([user2Id])
   @@map("chat_conversations")
+}
+
+// Group-chat membership + per-member read watermark. (DMs don't use this — they
+// still track read via ChatMessage.readAt.) Unread in a group = messages created
+// after my lastReadAt that I didn't send.
+model ChatParticipant {
+  id             String           @id @default(cuid())
+  conversationId String
+  conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  lastReadAt     DateTime?
+  createdAt      DateTime         @default(now())
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("chat_participants")
 }
 
 // Pairing token for the Open Line desktop tray app. The user generates one in

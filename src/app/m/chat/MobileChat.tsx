@@ -10,12 +10,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
-  MessageSquare, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, ArrowLeft,
+  MessageSquare, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, ArrowLeft, Users, Plus, Check,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
+interface GroupRow { id: string; title: string; members: { id: string; name: string }[]; lastMessageAt: string | null; unread: number }
 interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string }
+
+const GROUP_PREFIX = 'g:'
+const isGroupKey = (k: string) => k.startsWith(GROUP_PREFIX)
+const groupIdOf = (k: string) => k.slice(GROUP_PREFIX.length)
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
@@ -39,7 +44,12 @@ function beep() {
 
 export default function MobileChat() {
   const [roster, setRoster] = useState<RosterUser[]>([])
+  const [groups, setGroups] = useState<GroupRow[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [groupName, setGroupName] = useState('')
+  const [groupPick, setGroupPick] = useState<Set<string>>(new Set())
+  const [savingGroup, setSavingGroup] = useState(false)
   const [messages, setMessages] = useState<ChatMsg[]>([])
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [text, setText] = useState('')
@@ -58,8 +68,9 @@ export default function MobileChat() {
   const meIdRef = useRef<string | null>(null)
 
   const alert = alertQueue[0] ?? null
-  const activeUser = roster.find(u => u.id === activeId) ?? null
-  const totalUnread = roster.reduce((s, u) => s + u.unread, 0)
+  const activeUser = activeId && !isGroupKey(activeId) ? (roster.find(u => u.id === activeId) ?? null) : null
+  const activeGroup = activeId && isGroupKey(activeId) ? (groups.find(g => g.id === groupIdOf(activeId)) ?? null) : null
+  const totalUnread = roster.reduce((s, u) => s + u.unread, 0) + groups.reduce((s, g) => s + g.unread, 0)
 
   const maybeAlert = useCallback((fromId: string, fromName: string, at: string) => {
     if (fromId === meIdRef.current) return
@@ -74,9 +85,9 @@ export default function MobileChat() {
     try {
       const r = await fetch('/api/chat/users', { cache: 'no-store' })
       if (!r.ok) return
-      const d = await r.json() as { users: RosterUser[]; me?: { id: string }; nudges?: { fromId: string; fromName: string; at: string }[]; nudge: { fromId: string; fromName: string; at: string } | null }
+      const d = await r.json() as { users: RosterUser[]; groups?: GroupRow[]; me?: { id: string }; nudges?: { fromId: string; fromName: string; at: string }[]; nudge: { fromId: string; fromName: string; at: string } | null }
       if (d.me?.id) meIdRef.current = d.me.id
-      setRoster(d.users)
+      setRoster(d.users); setGroups(d.groups ?? [])
       const nudges = d.nudges ?? (d.nudge ? [d.nudge] : [])
       for (const n of nudges) maybeAlert(n.fromId, n.fromName, n.at)
     } catch { /* */ }
@@ -96,10 +107,12 @@ export default function MobileChat() {
     if (s === 'enabled') enablePush().then(setPushState).catch(() => {})
   }, [])
 
-  const loadConversation = useCallback(async (userId: string, opts?: { around?: string; q?: string; silent?: boolean }) => {
+  const loadConversation = useCallback(async (key: string, opts?: { around?: string; q?: string; silent?: boolean }) => {
     if (!opts?.silent) setLoadingMsgs(true)
+    const group = isGroupKey(key)
+    const target: Record<string, string> = group ? { conversationId: groupIdOf(key) } : { withUserId: key }
     try {
-      const p = new URLSearchParams({ withUserId: userId })
+      const p = new URLSearchParams(target)
       if (opts?.q) p.set('q', opts.q)
       if (opts?.around) p.set('around', opts.around)
       const r = await fetch(`/api/chat/messages?${p}`, { cache: 'no-store' })
@@ -107,19 +120,40 @@ export default function MobileChat() {
         const d = await r.json() as { messages: ChatMsg[] }
         setMessages(d.messages)
         if (!opts?.q && !opts?.around) {
-          const peerNudge = [...d.messages].reverse().find(m => m.kind === 'NUDGE' && !m.mine && m.readAt === null)
-          if (peerNudge) maybeAlert(peerNudge.senderId, peerNudge.senderName, peerNudge.createdAt)
-          fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withUserId: userId }) }).then(() => pollRoster()).catch(() => {})
+          if (!group) {
+            const peerNudge = [...d.messages].reverse().find(m => m.kind === 'NUDGE' && !m.mine && m.readAt === null)
+            if (peerNudge) maybeAlert(peerNudge.senderId, peerNudge.senderName, peerNudge.createdAt)
+          }
+          fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(target) }).then(() => pollRoster()).catch(() => {})
         }
       }
     } finally { if (!opts?.silent) setLoadingMsgs(false) }
   }, [pollRoster, maybeAlert])
 
-  function openConversation(userId: string) {
-    setActiveId(userId); setSearch(''); setViewMode('latest'); setMessages([])
-    loadConversation(userId)
-    setAlertQueue(q => q.filter(a => a.fromId !== userId))
+  function openConversation(key: string) {
+    setActiveId(key); setSearch(''); setViewMode('latest'); setMessages([])
+    loadConversation(key)
+    setAlertQueue(q => q.filter(a => a.fromId !== key))
   }
+
+  async function createGroup() {
+    const members = Array.from(groupPick)
+    if (members.length < 1 || savingGroup) return
+    setSavingGroup(true)
+    try {
+      const r = await fetch('/api/chat/groups', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: groupName.trim(), memberIds: members }),
+      })
+      if (r.ok) {
+        const d = await r.json() as { conversationId: string }
+        setCreating(false); setGroupName(''); setGroupPick(new Set())
+        await pollRoster()
+        openConversation(GROUP_PREFIX + d.conversationId)
+      }
+    } finally { setSavingGroup(false) }
+  }
+  const toggleGroupPick = (id: string) => setGroupPick(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
 
   useEffect(() => {
     if (!activeId) return
@@ -143,9 +177,10 @@ export default function MobileChat() {
         for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
         filePayload = { name: file.name, contentType: file.type || 'application/octet-stream', dataBase64: btoa(bin), size: file.size }
       }
+      const dest = isGroupKey(activeId) ? { conversationId: groupIdOf(activeId) } : { toUserId: activeId }
       const r = await fetch('/api/chat/messages', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ toUserId: activeId, body: text.trim() || undefined, file: filePayload }),
+        body: JSON.stringify({ ...dest, body: text.trim() || undefined, file: filePayload }),
       })
       if (r.ok) {
         const m = await r.json() as ChatMsg
@@ -157,7 +192,7 @@ export default function MobileChat() {
   }
 
   async function sendNudge() {
-    if (!activeId) return
+    if (!activeId || isGroupKey(activeId)) return
     const to = activeId
     const r = await fetch('/api/chat/nudge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toUserId: to }) }).catch(() => null)
     if (r && r.ok) {
@@ -213,9 +248,10 @@ export default function MobileChat() {
         )}
         <div className="flex-1 min-w-0">
           <div className="text-base font-bold truncate flex items-center gap-2">
-            {activeUser ? activeUser.name : <>Team Chat {totalUnread > 0 && <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold">{totalUnread > 99 ? '99+' : totalUnread}</span>}</>}
+            {activeGroup ? activeGroup.title : activeUser ? activeUser.name : <>Team Chat {totalUnread > 0 && <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold">{totalUnread > 99 ? '99+' : totalUnread}</span>}</>}
           </div>
           {activeUser && <div className="text-[11px] text-white/70 flex items-center gap-1"><Circle size={7} className={activeUser.online ? 'fill-emerald-400 text-emerald-400' : 'fill-gray-400 text-gray-400'} />{activeUser.online ? 'Active now' : activeUser.lastSeenAt ? `Last seen ${fmtTime(activeUser.lastSeenAt)}` : 'Offline'}</div>}
+          {activeGroup && <div className="text-[11px] text-white/70 truncate">{activeGroup.members.length} members · {activeGroup.members.map(m => m.name.split(' ')[0]).join(', ')}</div>}
         </div>
         {!activeId && <MessageSquare size={20} />}
       </header>
@@ -229,19 +265,56 @@ export default function MobileChat() {
               <span>Get nudges on this phone even when the app is closed — <span className="underline">enable alerts</span></span>
             </button>
           )}
-          {roster.length === 0 ? <div className="p-8 text-center text-sm text-gray-400">No other team members.</div> : roster.map(u => (
-            <button key={u.id} onClick={() => openConversation(u.id)} className="w-full flex items-center gap-3 px-4 py-3.5 active:bg-gray-100 border-b border-gray-100 text-left">
-              <span className="relative shrink-0">
-                <span className="w-11 h-11 rounded-full bg-gradient-to-br from-amazon-blue to-blue-700 flex items-center justify-center text-white text-base font-bold uppercase">{u.name[0] ?? '?'}</span>
-                <Circle size={12} className={clsx('absolute -bottom-0.5 -right-0.5', u.online ? 'fill-emerald-500 text-white' : 'fill-gray-300 text-white')} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-semibold text-gray-900 truncate">{u.name}</span>
-                <span className="block text-xs text-gray-400 truncate">{u.online ? 'Active now' : u.lastSeenAt ? `Last seen ${fmtTime(u.lastSeenAt)}` : 'Offline'}</span>
-              </span>
-              {u.nudgeAt ? <Zap size={18} className="fill-red-400 text-red-600 shrink-0 animate-pulse" /> : u.unread > 0 ? <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold shrink-0">{u.unread}</span> : null}
-            </button>
-          ))}
+          {creating ? (
+            /* NEW GROUP PANEL */
+            <div className="p-4">
+              <div className="text-sm font-semibold text-gray-800 mb-2">New group chat</div>
+              <input value={groupName} onChange={e => setGroupName(e.target.value)} placeholder="Group name (optional)" className="w-full mb-3 text-[15px] rounded-lg border border-gray-300 bg-white px-3 py-2 outline-none focus:ring-1 focus:ring-amazon-blue" />
+              <div className="text-xs text-gray-400 mb-1">Add members ({groupPick.size} selected)</div>
+              <div className="rounded-lg border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+                {roster.map(u => (
+                  <button key={u.id} onClick={() => toggleGroupPick(u.id)} className="w-full flex items-center gap-3 px-3 py-3 text-left active:bg-gray-50">
+                    <span className={clsx('w-5 h-5 rounded border flex items-center justify-center shrink-0', groupPick.has(u.id) ? 'bg-amazon-blue border-amazon-blue text-white' : 'border-gray-300')}>{groupPick.has(u.id) && <Check size={13} />}</span>
+                    <span className="text-[15px] text-gray-800 truncate">{u.name}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-2 mt-4">
+                <button onClick={() => { setCreating(false); setGroupPick(new Set()); setGroupName('') }} className="flex-1 py-2.5 rounded-lg border border-gray-300 text-gray-600 font-medium">Cancel</button>
+                <button onClick={createGroup} disabled={groupPick.size < 1 || savingGroup} className="flex-1 py-2.5 rounded-lg bg-amazon-blue text-white font-semibold disabled:opacity-40">{savingGroup ? 'Creating…' : 'Create group'}</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <button onClick={() => setCreating(true)} className="w-full flex items-center gap-3 px-4 py-3.5 text-left text-[15px] font-semibold text-amazon-blue active:bg-gray-100 border-b border-gray-100">
+                <span className="w-11 h-11 rounded-full bg-amazon-blue/10 flex items-center justify-center shrink-0"><Plus size={20} /></span>
+                New group chat
+              </button>
+              {groups.map(g => (
+                <button key={g.id} onClick={() => openConversation(GROUP_PREFIX + g.id)} className="w-full flex items-center gap-3 px-4 py-3.5 active:bg-gray-100 border-b border-gray-100 text-left">
+                  <span className="w-11 h-11 rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-white shrink-0"><Users size={20} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-semibold text-gray-900 truncate">{g.title}</span>
+                    <span className="block text-xs text-gray-400 truncate">{g.members.length} members</span>
+                  </span>
+                  {g.unread > 0 && <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold shrink-0">{g.unread}</span>}
+                </button>
+              ))}
+              {roster.length === 0 && groups.length === 0 ? <div className="p-8 text-center text-sm text-gray-400">No other team members.</div> : roster.map(u => (
+                <button key={u.id} onClick={() => openConversation(u.id)} className="w-full flex items-center gap-3 px-4 py-3.5 active:bg-gray-100 border-b border-gray-100 text-left">
+                  <span className="relative shrink-0">
+                    <span className="w-11 h-11 rounded-full bg-gradient-to-br from-amazon-blue to-blue-700 flex items-center justify-center text-white text-base font-bold uppercase">{u.name[0] ?? '?'}</span>
+                    <Circle size={12} className={clsx('absolute -bottom-0.5 -right-0.5', u.online ? 'fill-emerald-500 text-white' : 'fill-gray-300 text-white')} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-semibold text-gray-900 truncate">{u.name}</span>
+                    <span className="block text-xs text-gray-400 truncate">{u.online ? 'Active now' : u.lastSeenAt ? `Last seen ${fmtTime(u.lastSeenAt)}` : 'Offline'}</span>
+                  </span>
+                  {u.nudgeAt ? <Zap size={18} className="fill-red-400 text-red-600 shrink-0 animate-pulse" /> : u.unread > 0 ? <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold shrink-0">{u.unread}</span> : null}
+                </button>
+              ))}
+            </>
+          )}
         </div>
       ) : (
         /* CONVERSATION */
@@ -268,6 +341,7 @@ export default function MobileChat() {
               ) : (
                 <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
                   <div className={clsx('max-w-[80%] rounded-2xl px-3.5 py-2 text-[15px]', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}>
+                    {activeGroup && !m.mine && <div className="text-[11px] font-semibold text-indigo-500 mb-0.5">{m.senderName}</div>}
                     {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
                     {m.fileUrl && (
                       <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-sm underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
@@ -288,9 +362,11 @@ export default function MobileChat() {
               <textarea value={text} onChange={e => setText(e.target.value)} rows={1} placeholder="Message…" className="flex-1 resize-none max-h-28 text-[15px] rounded-2xl border border-gray-300 bg-white px-3.5 py-2 outline-none focus:ring-1 focus:ring-amazon-blue" />
               <button onClick={send} disabled={sending || !text.trim()} className="shrink-0 p-2.5 rounded-full bg-amazon-blue text-white active:bg-blue-700 disabled:opacity-40">{sending ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}</button>
             </div>
-            <button onClick={sendNudge} disabled={nudgeSent} className={clsx('mt-2 w-full flex items-center justify-center gap-1.5 text-sm font-bold border rounded-xl py-2.5', nudgeSent ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-red-600 bg-red-50 border-red-200 active:bg-red-100')}>
-              <Zap size={15} className={nudgeSent ? 'fill-emerald-400 text-emerald-600' : 'fill-red-400 text-red-600'} /> {nudgeSent ? 'Attention requested ✓' : 'Request Immediate Attention'}
-            </button>
+            {!activeGroup && (
+              <button onClick={sendNudge} disabled={nudgeSent} className={clsx('mt-2 w-full flex items-center justify-center gap-1.5 text-sm font-bold border rounded-xl py-2.5', nudgeSent ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-red-600 bg-red-50 border-red-200 active:bg-red-100')}>
+                <Zap size={15} className={nudgeSent ? 'fill-emerald-400 text-emerald-600' : 'fill-red-400 text-red-600'} /> {nudgeSent ? 'Attention requested ✓' : 'Request Immediate Attention'}
+              </button>
+            )}
           </div>
         </>
       )}

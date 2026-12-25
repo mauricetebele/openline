@@ -11,7 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
-import { canChat, getOrCreateConversation } from '@/lib/chat'
+import { canChat, getOrCreateConversation, getAccessibleConversation } from '@/lib/chat'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -25,13 +25,21 @@ export async function GET(req: NextRequest) {
 
   const sp = req.nextUrl.searchParams
   const withUserId = sp.get('withUserId')?.trim()
-  if (!withUserId) return NextResponse.json({ error: 'withUserId required' }, { status: 400 })
+  const conversationIdParam = sp.get('conversationId')?.trim()
+  if (!withUserId && !conversationIdParam) return NextResponse.json({ error: 'withUserId or conversationId required' }, { status: 400 })
   const limit = Math.min(100, Math.max(1, Number(sp.get('limit') ?? '40')))
   const q = sp.get('q')?.trim()
   const before = sp.get('before')?.trim()
   const around = sp.get('around')?.trim()
 
-  const conversationId = await getOrCreateConversation(me.dbId, withUserId)
+  let conversationId: string
+  if (conversationIdParam) {
+    const acc = await getAccessibleConversation(me.dbId, conversationIdParam)
+    if (!acc) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 })
+    conversationId = acc.id
+  } else {
+    conversationId = await getOrCreateConversation(me.dbId, withUserId!)
+  }
   const base = { conversationId }
 
   let rows
@@ -80,16 +88,25 @@ export async function POST(req: NextRequest) {
 
   const b = await req.json().catch(() => ({})) as {
     toUserId?: string
+    conversationId?: string
     body?: string
     file?: { name: string; contentType: string; dataBase64: string; size?: number }
   }
-  if (!b.toUserId) return NextResponse.json({ error: 'toUserId required' }, { status: 400 })
+  if (!b.toUserId && !b.conversationId) return NextResponse.json({ error: 'toUserId or conversationId required' }, { status: 400 })
   const body = typeof b.body === 'string' ? b.body.trim() : ''
   if (!body && !b.file) return NextResponse.json({ error: 'Nothing to send' }, { status: 400 })
 
-  // Target must be a real internal chat user.
-  const target = await prisma.user.findUnique({ where: { id: b.toUserId }, select: { id: true } })
-  if (!target) return NextResponse.json({ error: 'Recipient not found' }, { status: 404 })
+  // Resolve the target conversation — a group I'm in, or a DM with a user.
+  let conversationId: string
+  if (b.conversationId) {
+    const acc = await getAccessibleConversation(me.dbId, b.conversationId)
+    if (!acc) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 })
+    conversationId = acc.id
+  } else {
+    const target = await prisma.user.findUnique({ where: { id: b.toUserId! }, select: { id: true } })
+    if (!target) return NextResponse.json({ error: 'Recipient not found' }, { status: 404 })
+    conversationId = await getOrCreateConversation(me.dbId, b.toUserId!)
+  }
 
   let fileFields: { fileName: string; fileUrl: string; fileSize: number; fileMimeType: string } | null = null
   if (b.file?.dataBase64) {
@@ -101,7 +118,6 @@ export async function POST(req: NextRequest) {
     fileFields = { fileName: safeName, fileUrl: blob.url, fileSize: buf.length, fileMimeType: b.file.contentType || 'application/octet-stream' }
   }
 
-  const conversationId = await getOrCreateConversation(me.dbId, b.toUserId)
   const now = new Date()
   const msg = await prisma.chatMessage.create({
     data: {

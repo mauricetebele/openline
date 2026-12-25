@@ -34,3 +34,42 @@ export async function getOrCreateConversation(aId: string, bId: string): Promise
   })
   return convo.id
 }
+
+/**
+ * Whether `userId` may access a conversation — a participant of a group, or one
+ * of the two parties in a DM. Returns the conversation (with group flag) or null.
+ */
+export async function getAccessibleConversation(userId: string, conversationId: string): Promise<{
+  id: string; isGroup: boolean; title: string | null; lastReadAt: Date | null
+} | null> {
+  const convo = await prisma.chatConversation.findUnique({
+    where: { id: conversationId },
+    select: {
+      id: true, isGroup: true, title: true, user1Id: true, user2Id: true,
+      participants: { where: { userId }, select: { lastReadAt: true } },
+    },
+  })
+  if (!convo) return null
+  if (convo.isGroup) {
+    if (convo.participants.length === 0) return null // not a member
+    return { id: convo.id, isGroup: true, title: convo.title, lastReadAt: convo.participants[0].lastReadAt ?? null }
+  }
+  if (convo.user1Id !== userId && convo.user2Id !== userId) return null
+  return { id: convo.id, isGroup: false, title: null, lastReadAt: null }
+}
+
+/** Create a group conversation with the creator + the given members. */
+export async function createGroupConversation(creatorId: string, title: string, memberIds: string[]): Promise<string> {
+  const ids = Array.from(new Set([creatorId, ...memberIds]))
+  const convo = await prisma.chatConversation.create({
+    data: {
+      isGroup: true,
+      title: title.trim().slice(0, 120) || 'Group chat',
+      createdById: creatorId,
+      lastMessageAt: new Date(),
+      participants: { create: ids.map(userId => ({ userId })) },
+    },
+    select: { id: true },
+  })
+  return convo.id
+}

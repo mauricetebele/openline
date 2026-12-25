@@ -58,7 +58,44 @@ export async function GET() {
   // Online first, then by name.
   roster.sort((a, b) => (a.online === b.online ? a.name.localeCompare(b.name) : a.online ? -1 : 1))
 
-  const totalUnread = roster.reduce((s, u) => s + u.unread, 0)
+  // ── Group chats I'm a member of, with per-group unread (messages after my
+  //    read watermark that I didn't send). ─────────────────────────────────────
+  const myGroupParts = await prisma.chatParticipant.findMany({
+    where: { userId: me.dbId, conversation: { isGroup: true } },
+    select: {
+      lastReadAt: true,
+      conversation: {
+        select: { id: true, title: true, lastMessageAt: true, participants: { select: { userId: true } } },
+      },
+    },
+  })
+
+  // Names for every group member (one query).
+  const memberIds = Array.from(new Set(myGroupParts.flatMap(p => p.conversation.participants.map(x => x.userId))))
+  const memberUsers = memberIds.length
+    ? await prisma.user.findMany({ where: { id: { in: memberIds } }, select: { id: true, name: true } })
+    : []
+  const nameById = new Map(memberUsers.map(u => [u.id, u.name]))
+
+  const groupUnreads = await Promise.all(myGroupParts.map(p =>
+    prisma.chatMessage.count({
+      where: {
+        conversationId: p.conversation.id,
+        senderId: { not: me.dbId },
+        ...(p.lastReadAt ? { createdAt: { gt: p.lastReadAt } } : {}),
+      },
+    }),
+  ))
+
+  const groups = myGroupParts.map((p, i) => ({
+    id: p.conversation.id,
+    title: p.conversation.title ?? 'Group chat',
+    members: p.conversation.participants.map(x => ({ id: x.userId, name: nameById.get(x.userId) ?? 'Member' })),
+    lastMessageAt: p.conversation.lastMessageAt?.toISOString() ?? null,
+    unread: groupUnreads[i],
+  })).sort((a, b) => (a.lastMessageAt ?? '') < (b.lastMessageAt ?? '') ? 1 : -1)
+
+  const totalUnread = roster.reduce((s, u) => s + u.unread, 0) + groups.reduce((s, g) => s + g.unread, 0)
   // ALL pending nudges (one per sender, newest first) — not just the first, so
   // simultaneous nudgers can't drop each other. `nudge` kept for back-compat.
   const nudges = roster
@@ -67,6 +104,7 @@ export async function GET() {
     .sort((a, b) => (a.at < b.at ? 1 : -1))
   return NextResponse.json({
     users: roster,
+    groups,
     totalUnread,
     nudges,
     nudge: nudges[0] ?? null,
