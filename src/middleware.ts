@@ -15,6 +15,8 @@ const PUBLIC_PATHS = [
   '/api/nori/result',
   // Nori chargeback sync — same Bearer auth (NORI_RESULT_KEY).
   '/api/nori/chargebacks',
+  // Nori negative-feedback sync — same Bearer auth (NORI_RESULT_KEY).
+  '/api/nori/feedback',
   // Nori label upload/status for retrieve_labels — same Bearer auth (NORI_RESULT_KEY).
   '/api/nori/labels',
   // Nori ASIN stock-probe results for probe_asin_stock — same Bearer auth.
