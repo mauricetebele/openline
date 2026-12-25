@@ -34,6 +34,11 @@ const TYPE_CONFIG: Record<string, { label: string; color: string; icon: typeof A
     color: 'bg-orange-500/10 text-orange-500 dark:text-orange-400 border-orange-500/20',
     icon: DollarSign,
   },
+  CHARGEBACK_REFUND: {
+    label: 'Chargeback Refund',
+    color: 'bg-rose-500/10 text-rose-500 dark:text-rose-400 border-rose-500/20',
+    icon: DollarSign,
+  },
   NEGATIVE_FEEDBACK: {
     label: 'Negative Feedback',
     color: 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/20',
@@ -294,13 +299,19 @@ export default function AlertsPage() {
               const productTitle = alert.metadata?.productTitle as string | undefined
               const isICloud = alert.type === 'RETURN_ICLOUD_ON'
               const isChargeback = alert.type === 'CHARGEBACK_NEEDING_RESPONSE'
+              const isChargebackRefund = alert.type === 'CHARGEBACK_REFUND'
               const cbDetails: { label: string; value: string }[] = []
-              if (isChargeback && alert.metadata) {
+              if ((isChargeback || isChargebackRefund) && alert.metadata) {
                 const m = alert.metadata
                 if (m.amount) cbDetails.push({ label: 'Amount', value: formatChargebackAmount(String(m.amount)) })
-                if (m.dueDate) cbDetails.push({ label: 'Response due', value: String(m.dueDate) })
-                if (m.claimDate) cbDetails.push({ label: 'Claim date', value: String(m.claimDate) })
-                if (m.status) cbDetails.push({ label: 'Status', value: String(m.status) })
+                if (isChargebackRefund) {
+                  if (m.postedDate) cbDetails.push({ label: 'Posted', value: new Date(String(m.postedDate)).toLocaleDateString() })
+                  if (m.status) cbDetails.push({ label: 'Status', value: String(m.status) })
+                } else {
+                  if (m.dueDate) cbDetails.push({ label: 'Response due', value: String(m.dueDate) })
+                  if (m.claimDate) cbDetails.push({ label: 'Claim date', value: String(m.claimDate) })
+                  if (m.status) cbDetails.push({ label: 'Status', value: String(m.status) })
+                }
               }
               const cbReason = isChargeback && alert.metadata?.reason ? String(alert.metadata.reason) : undefined
               const isFeedback = alert.type === 'NEGATIVE_FEEDBACK'
@@ -396,7 +407,7 @@ export default function AlertsPage() {
                         alert.message
                       )}
                     </p>
-                    {isChargeback && (cbDetails.length > 0 || cbReason) && (
+                    {(isChargeback || isChargebackRefund) && (cbDetails.length > 0 || cbReason) && (
                       <div className="mt-1.5 text-xs text-gray-600 dark:text-gray-300 space-y-1">
                         {cbDetails.length > 0 && (
                           <div className="flex flex-wrap gap-x-4 gap-y-1">

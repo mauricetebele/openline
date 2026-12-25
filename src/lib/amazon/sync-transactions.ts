@@ -12,6 +12,7 @@
 import { createHash } from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { SpApiClient } from './sp-api'
+import { syncChargebackRefundAlerts } from './chargeback-refund-alerts'
 
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms))
@@ -240,5 +241,15 @@ export async function syncAmazonTransactions(
   }
 
   console.log(`[sync-transactions] account=${accountId}: ${allTransactions.length} fetched, ${totalUpserted} upserted in ${Math.ceil(parsed.length / BATCH_SIZE)} batches`)
+
+  // Surface any new chargeback refunds in this window as alerts (best-effort —
+  // never fail the sync over an alert). Scoped to this account + window.
+  try {
+    const { created } = await syncChargebackRefundAlerts({ since: startDate, accountId })
+    if (created) console.log(`[sync-transactions] account=${accountId}: created ${created} chargeback-refund alert(s)`)
+  } catch (e) {
+    console.error('[sync-transactions] chargeback-refund alert sync failed:', e)
+  }
+
   return { found: allTransactions.length, upserted: totalUpserted }
 }
