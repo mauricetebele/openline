@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import AppShell from '@/components/AppShell'
-import { Bell, CheckCheck, AlertTriangle, Clock, ChevronLeft, ChevronRight, Copy, Check, Archive, ArchiveRestore, ExternalLink, DollarSign } from 'lucide-react'
+import { Bell, CheckCheck, AlertTriangle, Clock, ChevronLeft, ChevronRight, Copy, Check, Archive, ArchiveRestore, ExternalLink, DollarSign, Star } from 'lucide-react'
 import { clsx } from 'clsx'
 
 interface Alert {
@@ -10,7 +10,7 @@ interface Alert {
   type: string
   title: string
   message: string
-  metadata: Record<string, string> | null
+  metadata: Record<string, unknown> | null
   readAt: string | null
   archivedAt: string | null
   createdAt: string
@@ -33,6 +33,11 @@ const TYPE_CONFIG: Record<string, { label: string; color: string; icon: typeof A
     label: 'Chargeback Needing Response',
     color: 'bg-orange-500/10 text-orange-500 dark:text-orange-400 border-orange-500/20',
     icon: DollarSign,
+  },
+  NEGATIVE_FEEDBACK: {
+    label: 'Negative Feedback',
+    color: 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/20',
+    icon: Star,
   },
 }
 
@@ -298,6 +303,11 @@ export default function AlertsPage() {
                 if (m.status) cbDetails.push({ label: 'Status', value: String(m.status) })
               }
               const cbReason = isChargeback && alert.metadata?.reason ? String(alert.metadata.reason) : undefined
+              const isFeedback = alert.type === 'NEGATIVE_FEEDBACK'
+              const fbRating = isFeedback && alert.metadata?.rating != null ? Number(alert.metadata.rating) : undefined
+              const fbDate = isFeedback && alert.metadata?.feedbackDate ? String(alert.metadata.feedbackDate) : undefined
+              const fbComment = isFeedback && alert.metadata?.comment ? String(alert.metadata.comment) : undefined
+              const fbAmazonNote = isFeedback && alert.metadata?.amazonNote ? String(alert.metadata.amazonNote) : undefined
 
               return (
                 <div
@@ -370,6 +380,14 @@ export default function AlertsPage() {
                             <ExternalLink size={10} /> Open Return
                           </a>
                           )}
+                          {isFeedback && fbRating !== undefined && Number.isFinite(fbRating) && (
+                            <span
+                              title={`${fbRating} star rating`}
+                              className="ml-1.5 inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded border align-middle bg-yellow-500/10 text-yellow-700 dark:text-yellow-400 border-yellow-500/30"
+                            >
+                              {fbRating}★
+                            </span>
+                          )}
                           {isICloud && serial && (
                             <> — iCloud Lock is ON for serial <span className="font-mono font-medium text-gray-700 dark:text-gray-300">{serial}</span></>
                           )}
@@ -393,6 +411,29 @@ export default function AlertsPage() {
                         {cbReason && (
                           <p className="break-words">
                             <span className="text-gray-400 dark:text-gray-500">Reason:</span> {cbReason}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {isFeedback && (fbDate || fbComment || fbAmazonNote) && (
+                      <div className="mt-1.5 text-xs text-gray-600 dark:text-gray-300 space-y-1 min-w-0">
+                        {fbDate && (
+                          <p className="break-words">
+                            <span className="text-gray-400 dark:text-gray-500">Feedback date:</span>{' '}
+                            <span className="font-medium">{fbDate}</span>
+                          </p>
+                        )}
+                        {fbComment && (
+                          <p className="break-words whitespace-pre-wrap">
+                            <span className="text-gray-400 dark:text-gray-500">Comment:</span> {fbComment}
+                          </p>
+                        )}
+                        {fbAmazonNote && (
+                          <p className="break-words">
+                            <span className="inline-block mr-1.5 text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded border bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/20">
+                              Amazon note
+                            </span>
+                            {fbAmazonNote}
                           </p>
                         )}
                       </div>
