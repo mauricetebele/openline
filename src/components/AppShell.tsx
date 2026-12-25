@@ -5,6 +5,7 @@ import { useRouter, usePathname } from 'next/navigation'
 import { useEffect } from 'react'
 import TopNav from './TopNav'
 import ChatWidget from './ChatWidget'
+import ActivityTracker from './ActivityTracker'
 
 function AppShellInner({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
@@ -36,6 +37,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       <main className="flex-1 overflow-auto min-w-0 max-w-full">
         {children}
       </main>
+      <ActivityTracker surface="web" />
       <ChatWidget />
     </div>
   )

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { MobileRefreshShell } from '@/components/mobile/MobileRefresh'
+import ActivityTracker from '@/components/ActivityTracker'
 
 export const metadata: Metadata = {
   title: 'Removal Photos',
@@ -15,6 +16,7 @@ export const metadata: Metadata = {
 export default function MobileLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-[100dvh] bg-gray-50 text-gray-900">
+      <ActivityTracker surface="mobile" />
       <MobileRefreshShell>{children}</MobileRefreshShell>
     </div>
   )

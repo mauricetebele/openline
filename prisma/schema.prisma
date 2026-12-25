@@ -386,6 +386,28 @@ model AuditEvent {
   @@map("audit_events")
 }
 
+// Per-user site activity — one row per page/screen a user opens (web or mobile).
+// Powers the admin "User Activity" monitor. Distinct from AuditEvent, which logs
+// data changes. Relation-less (indexed userId) with a denormalized userLabel so
+// the viewer renders without joins and the record survives user edits.
+model ActivityLog {
+  id        String   @id @default(cuid())
+  userId    String
+  userLabel String // name or email at time of access
+  role      String? // role at time of access
+  path      String // route opened, e.g. /unshipped-orders
+  label     String? // human page title (document.title / nav label)
+  surface   String   @default("web") // web | mobile
+  method    String   @default("VIEW") // VIEW for navigations; room for actions later
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
 // ─── Enums ───────────────────────────────────────────────────────────────────
 
 enum UserRole {
