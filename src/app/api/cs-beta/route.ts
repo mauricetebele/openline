@@ -17,7 +17,7 @@ import {
 
 export const dynamic = 'force-dynamic'
 
-const STATUSES = ['NEEDS_REVIEW', 'APPROVED', 'SENT', 'REJECTED', 'SEND_FAILED'] as const
+const STATUSES = ['NEEDS_REVIEW', 'APPROVED', 'SENT', 'REJECTED', 'SEND_FAILED', 'NO_RESPONSE_NEEDED'] as const
 type ThreadStatus = typeof STATUSES[number]
 
 function parseStatusFilter(raw: string | null): ThreadStatus | null {
@@ -44,8 +44,7 @@ export async function GET(req: NextRequest) {
         messages: {
           where: { direction: 'INBOUND' },
           orderBy: { receivedAt: 'desc' },
-          take: 1,
-          select: { bodyText: true },
+          select: { bodyText: true, direction: true, receivedAt: true },
         },
       },
       take: CS_BETA_THREAD_LIST_TAKE,
@@ -56,7 +55,7 @@ export async function GET(req: NextRequest) {
     getCsBetaMailboxStatus(),
   ])
 
-  const counts: Record<string, number> = { ALL: 0, NEEDS_REVIEW: 0, APPROVED: 0, SENT: 0, REJECTED: 0, SEND_FAILED: 0 }
+  const counts: Record<string, number> = { ALL: 0, NEEDS_REVIEW: 0, APPROVED: 0, SENT: 0, REJECTED: 0, SEND_FAILED: 0, NO_RESPONSE_NEEDED: 0 }
   for (const g of grouped) {
     counts[g.status] = g._count._all
     counts.ALL += g._count._all
