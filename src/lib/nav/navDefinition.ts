@@ -160,6 +160,7 @@ const NAV_ITEMS: NavTopItem[] = [
       { href: '/fedex-bill-audit', label: 'Fedex Bill Auditing', icon: Receipt },
       { href: '/orphan-labels',      label: 'Orphaned Labels', icon: Ban },
       { href: '/label-print-history', label: 'Label Print History', icon: Printer },
+      { href: '/activity',           label: 'User Activity',   icon: Activity, requires: 'admin' },
     ],
   },
   {
@@ -210,7 +211,6 @@ const NAV_ITEMS: NavTopItem[] = [
       { href: '/unlock-codes',       label: 'Unlock Codes',       icon: KeyRound },
       { href: '/trg-ids',            label: 'TRG IDs',            icon: Hash },
       { href: '/audit',              label: 'Audit Log',          icon: ClipboardList },
-      { href: '/activity',           label: 'User Activity',      icon: Activity, requires: 'admin' },
       { href: '/cron-status',        label: 'Cron Status',        icon: Activity },
       { href: '/nori',               label: 'Nori',               icon: Bot },
     ],
