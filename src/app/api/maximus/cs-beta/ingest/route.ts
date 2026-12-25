@@ -79,6 +79,7 @@ export async function POST(req: NextRequest) {
       subject: b.subject ?? undefined,
       buyerName: buyerDisplayName(b.sender, buyerAlias) ?? undefined,
       amazonOrderId: amazonOrderId ?? undefined,
+      // New buyer mail always reopens the thread, including SENT and NO_RESPONSE_NEEDED.
       status: 'NEEDS_REVIEW',
       approvedResponse: null,
       outboundAttachments: Prisma.DbNull,

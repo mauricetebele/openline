@@ -3800,6 +3800,7 @@ enum CsBetaThreadStatus {
   SENT
   REJECTED
   SEND_FAILED
+  NO_RESPONSE_NEEDED
 }
 
 enum CsBetaMessageDirection {

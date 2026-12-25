@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   const status = req.nextUrl.searchParams.get('status')
   const needsDraft = req.nextUrl.searchParams.get('needsDraft') === '1'
   const where = {
-    ...(status ? { status: status as 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED' } : {}),
+    ...(status ? { status: status as 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED' | 'NO_RESPONSE_NEEDED' } : {}),
     ...(needsDraft ? { OR: [{ proposedResponse: null }, { status: 'NEEDS_REVIEW' as const }, { rewriteStatus: 'PENDING' }] } : {}),
   }
 
@@ -29,8 +29,7 @@ export async function GET(req: NextRequest) {
       messages: {
         where: { direction: 'INBOUND' },
         orderBy: { receivedAt: 'desc' },
-        take: 1,
-        select: { bodyText: true },
+        select: { bodyText: true, direction: true, receivedAt: true },
       },
     },
     take: 200,

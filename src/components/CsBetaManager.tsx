@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
   AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal,
+  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal, Ban,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 import CsBetaBuyerMessage from './CsBetaBuyerMessage'
@@ -19,13 +19,14 @@ import {
 } from '@/lib/cs-beta/language'
 import { threadMatchesCsBetaSearch } from '@/lib/cs-beta/search'
 import { isCsBetaAngryCustomer } from '@/lib/cs-beta/angry-customer'
+import { latestAmazonNoResponseNeededUrl } from '@/lib/cs-beta/no-response-needed'
 import {
   classifyCsBetaMessageType,
   csBetaMessageTypeLabel,
   type CsBetaMessageType,
 } from '@/lib/cs-beta/message-type'
 
-type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED'
+type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED' | 'NO_RESPONSE_NEEDED'
 type Decision = 'APPROVE_AS_IS' | 'EDIT_AND_APPROVE' | 'REJECT'
 
 interface Attachment { url: string | null; filename: string; contentType: string; size: number }
@@ -37,6 +38,7 @@ interface ThreadRow {
   hasActiveEscalation?: boolean
   messageType?: CsBetaMessageType | string | null
   angryCustomer?: boolean
+  amazonNoResponseNeededUrl?: string | null
   // summary stays on the list payload so client search can still match inquiry text
 }
 interface Message {
@@ -86,6 +88,7 @@ const STATUS_LABEL: Record<Status, string> = {
   SENT: 'Sent',
   REJECTED: 'Rejected',
   SEND_FAILED: 'Send failed',
+  NO_RESPONSE_NEEDED: 'No Response Needed',
 }
 const STATUS_CLASS: Record<Status, string> = {
   NEEDS_REVIEW: 'bg-amber-100 text-amber-800',
@@ -93,6 +96,7 @@ const STATUS_CLASS: Record<Status, string> = {
   SENT: 'bg-green-100 text-green-800',
   REJECTED: 'bg-red-100 text-red-800',
   SEND_FAILED: 'bg-orange-100 text-orange-800',
+  NO_RESPONSE_NEEDED: 'bg-slate-200 text-slate-800',
 }
 
 const fmtDT = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -590,7 +594,7 @@ export default function CsBetaManager({
               </div>
             </div>
             <div className="flex gap-1.5 p-2 border-b border-gray-100 dark:border-gray-800 overflow-x-auto no-scrollbar lg:flex-wrap">
-              {(['ALL', 'NEEDS_REVIEW', 'APPROVED', 'SENT', 'REJECTED', 'SEND_FAILED'] as const).map(s => (
+              {(['ALL', 'NEEDS_REVIEW', 'APPROVED', 'SENT', 'REJECTED', 'SEND_FAILED', 'NO_RESPONSE_NEEDED'] as const).map(s => (
                 <button key={s} type="button" onClick={() => { setFilter(s); setUnfilteredThreads([]); unfilteredFilter.current = null; setSelectedId(null); writeThreadParam(null, 'replace') }}
                   className={clsx(
                     'shrink-0 whitespace-nowrap min-h-[44px] lg:min-h-0 px-3 lg:px-2 py-2 lg:py-0.5 rounded-md lg:rounded text-xs lg:text-[11px] font-medium',
@@ -714,6 +718,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     rewriteRequestedAt: string | null; rewriteError: string | null
     drafts: { id: string; proposedResponse: string; createdAt: string }[]
     activeEscalation: { id: string; note: string; escalatedByName: string; escalatedByEmail: string; createdAt: string } | null
+    amazonNoResponseNeededUrl: string | null
   }; orderContext: OrderContext; mailbox: MailboxStatus } | null>(null)
   const [loading, setLoading] = useState(true)
   const [decision, setDecision] = useState<Decision>('APPROVE_AS_IS')
@@ -755,6 +760,9 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const [followUpUploading, setFollowUpUploading] = useState(false)
   const followUpFileRef = useRef<HTMLInputElement>(null)
   const followUpPhotoRef = useRef<HTMLInputElement>(null)
+  const [noResponseBusy, setNoResponseBusy] = useState(false)
+  const [noResponseNotice, setNoResponseNotice] = useState<string | null>(null)
+  const [noResponseError, setNoResponseError] = useState<string | null>(null)
 
   const applyThread = useCallback((d: NonNullable<typeof data>, opts?: { syncEditor?: boolean }) => {
     setData(d)
@@ -1013,6 +1021,33 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     }
   }
 
+  function markNoResponseNeeded() {
+    const amazonUrl = data?.thread.amazonNoResponseNeededUrl
+      ?? latestAmazonNoResponseNeededUrl(data?.thread.messages)
+      ?? null
+    // Open Amazon synchronously so iOS Safari and desktop browsers do not block the tab.
+    if (amazonUrl) window.open(amazonUrl, '_blank', 'noopener,noreferrer')
+    setNoResponseBusy(true)
+    setNoResponseError(null)
+    setNoResponseNotice(null)
+    fetch(`/api/cs-beta/${id}/no-response-needed`, { method: 'POST' })
+      .then(async res => {
+        const d = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          setNoResponseError(d.error || 'Could not mark this thread as No Response Needed')
+          return
+        }
+        if (d.thread) applyThread(d, { syncEditor: false })
+        else load({ silent: true, syncEditor: false })
+        setNoResponseNotice(amazonUrl
+          ? 'Marked as No Response Needed. Amazon Resolve Case opened in a new tab.'
+          : 'Marked as No Response Needed in MAXIMUS. No Amazon Resolve Case link was found on the email.')
+        onChanged()
+      })
+      .catch(() => setNoResponseError('Could not mark this thread as No Response Needed'))
+      .finally(() => setNoResponseBusy(false))
+  }
+
   async function submitEscalation() {
     const parsed = parseEscalationNote(escalateNote)
     if (!parsed.ok) {
@@ -1047,6 +1082,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const t = data.thread
   const o = data.orderContext
   const buyerLabel = t.buyerName || t.buyerAlias
+  const amazonNoResponseNeededUrl = t.amazonNoResponseNeededUrl ?? latestAmazonNoResponseNeededUrl(t.messages)
 
   return (
     <div className="h-full flex flex-col min-w-0">
@@ -1098,6 +1134,17 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
             <AlertTriangle size={13} /> Escalate to Admin
           </button>
         )}
+        {t.status === 'NEEDS_REVIEW' && (
+          <button
+            type="button"
+            onClick={markNoResponseNeeded}
+            disabled={noResponseBusy}
+            className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-slate-400 bg-slate-50 text-slate-800 text-xs font-medium hover:bg-slate-100 disabled:opacity-50"
+          >
+            {noResponseBusy ? <Loader2 size={13} className="animate-spin" /> : <Ban size={13} />}
+            No Response Needed
+          </button>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
@@ -1105,6 +1152,17 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
           {t.isSample && (
             <div className="text-xs rounded-md bg-purple-50 text-purple-800 px-3 py-2 break-words">
               SAMPLE data for UI review. This is not a real buyer conversation and will never be emailed.
+            </div>
+          )}
+
+          {noResponseNotice && (
+            <div className="text-xs rounded-md bg-slate-100 text-slate-800 px-3 py-2 break-words">
+              {noResponseNotice}
+            </div>
+          )}
+          {noResponseError && (
+            <div className="text-xs rounded-md bg-red-50 text-red-800 px-3 py-2 break-words">
+              {noResponseError}
             </div>
           )}
 
@@ -1135,6 +1193,17 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                 className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-red-200 text-red-700 text-sm font-medium"
               >
                 <AlertTriangle size={14} /> Escalate to Admin
+              </button>
+            )}
+            {t.status === 'NEEDS_REVIEW' && (
+              <button
+                type="button"
+                onClick={markNoResponseNeeded}
+                disabled={noResponseBusy}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-400 bg-slate-50 text-slate-800 text-sm font-medium disabled:opacity-50"
+              >
+                {noResponseBusy ? <Loader2 size={14} className="animate-spin" /> : <Ban size={14} />}
+                No Response Needed
               </button>
             )}
           </div>
@@ -1305,6 +1374,17 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-300"><Shield size={14} /></span>
               Administrator Feedback
             </h2>
+            {t.status === 'NEEDS_REVIEW' && (
+              <button
+                type="button"
+                onClick={markNoResponseNeeded}
+                disabled={noResponseBusy}
+                className="w-full lg:w-auto min-h-[44px] lg:h-8 lg:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 lg:px-2.5 rounded-md border border-slate-400 bg-slate-50 text-slate-800 text-sm lg:text-xs font-medium hover:bg-slate-100 disabled:opacity-50"
+              >
+                {noResponseBusy ? <Loader2 size={14} className="animate-spin" /> : <Ban size={14} />}
+                No Response Needed
+              </button>
+            )}
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 text-sm lg:text-xs">
               {([
                 ['APPROVE_AS_IS', 'Good as-is', CheckCircle2],
@@ -1424,6 +1504,22 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
               </div>
             )}
             {t.status === 'SENT' && <p className="text-xs text-green-700">Approved reply sent to the buyer.</p>}
+            {t.status === 'NO_RESPONSE_NEEDED' && (
+              <div className="rounded-md bg-slate-100 text-slate-800 px-2.5 py-2 text-xs space-y-1 break-words">
+                <div className="font-semibold">No Response Needed</div>
+                <p>This thread was cleared without sending a buyer reply.</p>
+                {amazonNoResponseNeededUrl && (
+                  <a
+                    href={amazonNoResponseNeededUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-amazon-blue font-medium hover:underline"
+                  >
+                    Open Amazon Resolve Case <ExternalLink size={12} />
+                  </a>
+                )}
+              </div>
+            )}
             {t.feedback.length > 0 && (
               <div className="pt-2 border-t border-gray-100 dark:border-gray-800 space-y-2">
                 {t.feedback.map(f => (
