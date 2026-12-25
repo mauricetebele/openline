@@ -7,7 +7,7 @@ import MobileCsBetaAlerts from './MobileCsBetaAlerts'
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
-  title: 'CS Beta Alerts · Openline Mobile',
+  title: 'MAXIMUS Alerts · Openline Mobile',
   manifest: '/manifest-mobile.webmanifest',
   appleWebApp: { capable: true, title: 'Openline', statusBarStyle: 'black-translucent' },
 }

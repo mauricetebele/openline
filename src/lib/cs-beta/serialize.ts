@@ -1,4 +1,6 @@
 import type { CsBetaAttachment } from './attachments'
+import { isCsBetaAngryCustomer } from './angry-customer'
+import { classifyCsBetaMessageType } from './message-type'
 
 export function serializeAttachments(value: unknown): CsBetaAttachment[] {
   if (!Array.isArray(value)) return []
@@ -27,7 +29,9 @@ export function serializeThreadListItem(t: {
   rewriteStatus?: string | null
   _count?: { messages: number }
   escalations?: { id: string }[]
+  messages?: { bodyText: string }[]
 }) {
+  const latestBuyerMessage = t.messages?.[0]?.bodyText ?? null
   return {
     id: t.id,
     amazonOrderId: t.amazonOrderId,
@@ -42,5 +46,12 @@ export function serializeThreadListItem(t: {
     rewriteStatus: t.rewriteStatus ?? null,
     messageCount: t._count?.messages ?? 0,
     hasActiveEscalation: (t.escalations?.length ?? 0) > 0,
+    messageType: classifyCsBetaMessageType({
+      amazonOrderId: t.amazonOrderId,
+      subject: t.subject,
+      summary: t.summary,
+      latestBuyerMessage,
+    }),
+    angryCustomer: isCsBetaAngryCustomer(latestBuyerMessage, t.subject),
   }
 }

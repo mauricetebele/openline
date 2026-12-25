@@ -18,6 +18,12 @@ import {
   shouldOfferCsBetaEnglishTranslate,
 } from '@/lib/cs-beta/language'
 import { threadMatchesCsBetaSearch } from '@/lib/cs-beta/search'
+import { isCsBetaAngryCustomer } from '@/lib/cs-beta/angry-customer'
+import {
+  classifyCsBetaMessageType,
+  csBetaMessageTypeLabel,
+  type CsBetaMessageType,
+} from '@/lib/cs-beta/message-type'
 
 type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED'
 type Decision = 'APPROVE_AS_IS' | 'EDIT_AND_APPROVE' | 'REJECT'
@@ -29,6 +35,9 @@ interface ThreadRow {
   isSample: boolean; lastMessageAt: string; messageCount: number
   rewriteStatus?: string | null
   hasActiveEscalation?: boolean
+  messageType?: CsBetaMessageType | string | null
+  angryCustomer?: boolean
+  // summary stays on the list payload so client search can still match inquiry text
 }
 interface Message {
   id: string; direction: 'INBOUND' | 'OUTBOUND'; sender: string; bodyText: string
@@ -419,7 +428,7 @@ export default function CsBetaManager({
         <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-start">
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-              <Sparkles size={18} className="text-amazon-blue shrink-0" /> Maximus
+              <Sparkles size={18} className="text-amazon-blue shrink-0" /> MAXIMUS
             </h1>
             <p className="text-sm text-gray-500 mt-0.5 break-words">
               Maximus drafts Amazon buyer replies. Admins review them here. Approving a real thread sends the reply from the Maximus mailbox.
@@ -599,20 +608,12 @@ export default function CsBetaManager({
                   ? <div className="p-6 text-center text-sm text-gray-400">No threads match your search.</div>
                 : visibleThreads.length === 0 ? <div className="p-6 text-center text-sm text-gray-400">No buyer threads yet. Maximus will post incoming messages here.</div>
                 : visibleThreads.map(t => (
-                  <button key={t.id} type="button" onClick={() => openThread(t.id)}
-                    className={clsx('w-full text-left px-3 py-3 lg:py-2.5 min-h-[44px]', selectedId === t.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : 'hover:bg-gray-50 dark:hover:bg-gray-800/60')}>
-                    <div className="flex items-start gap-2 min-w-0">
-                      {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold shrink-0">SAMPLE</span>}
-                      {t.hasActiveEscalation && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-800 font-semibold shrink-0">Escalated</span>}
-                      <span className="text-xs font-mono text-gray-700 dark:text-gray-300 break-all min-w-0">{t.amazonOrderId ?? 'No order #'}</span>
-                      <span className={clsx('ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-gray-500 break-words">{t.buyerName || t.buyerAlias} · {t.messageCount} msg{t.messageCount === 1 ? '' : 's'}</div>
-                    <div className="text-[11px] text-gray-400 break-words">{t.summary || t.subject || 'Waiting for Maximus summary'}</div>
-                    {t.rewriteStatus === 'PENDING' && (
-                      <div className="mt-0.5 text-[11px] text-violet-700 font-medium">Maximus is rewriting…</div>
-                    )}
-                  </button>
+                  <ThreadListRow
+                    key={t.id}
+                    thread={t}
+                    selected={selectedId === t.id}
+                    onOpen={() => openThread(t.id)}
+                  />
                 ))}
             </div>
           </div>
@@ -630,6 +631,62 @@ export default function CsBetaManager({
         </div>
       )}
     </div>
+  )
+}
+
+function ThreadListRow({
+  thread: t,
+  selected,
+  onOpen,
+}: {
+  thread: ThreadRow
+  selected: boolean
+  onOpen: () => void
+}) {
+  const buyer = t.buyerName || t.buyerAlias
+  const subject = t.subject?.trim() || '(No subject)'
+  const rewriting = t.rewriteStatus === 'PENDING'
+  const messageType = t.messageType || classifyCsBetaMessageType({
+    amazonOrderId: t.amazonOrderId,
+    subject: t.subject,
+    summary: t.summary,
+  })
+  const angry = t.angryCustomer ?? isCsBetaAngryCustomer(null, t.subject)
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={clsx(
+        'w-full text-left px-3 py-2 min-h-[44px]',
+        selected ? 'bg-indigo-50 dark:bg-indigo-900/20' : 'hover:bg-gray-50 dark:hover:bg-gray-800/60',
+      )}
+    >
+      <div className="flex items-baseline gap-2 min-w-0">
+        <span className="text-sm font-medium text-gray-900 dark:text-white truncate min-w-0">{buyer}</span>
+        <span className="ml-auto shrink-0 text-[11px] text-gray-400 tabular-nums">{fmtDT(t.lastMessageAt)}</span>
+      </div>
+      <div className="mt-0.5 flex items-center gap-2 min-w-0">
+        <span className="text-xs text-gray-600 dark:text-gray-300 truncate min-w-0">{subject}</span>
+        <span className={clsx('ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>
+          {STATUS_LABEL[t.status]}
+        </span>
+      </div>
+      <div className="mt-0.5 flex items-center gap-1.5 min-w-0 flex-wrap">
+        {t.amazonOrderId && (
+          <span className="text-[11px] font-mono text-gray-500 truncate min-w-0">{t.amazonOrderId}</span>
+        )}
+        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold shrink-0">
+          {csBetaMessageTypeLabel(messageType)}
+        </span>
+        {angry && (
+          <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-600 text-white font-semibold shrink-0">Angry Customer</span>
+        )}
+        {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold shrink-0">SAMPLE</span>}
+        {t.hasActiveEscalation && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-800 font-semibold shrink-0">Escalated</span>}
+        {rewriting && <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 font-semibold shrink-0">Rewriting</span>}
+      </div>
+    </button>
   )
 }
 
