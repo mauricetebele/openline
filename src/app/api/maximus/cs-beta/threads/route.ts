@@ -24,7 +24,15 @@ export async function GET(req: NextRequest) {
   const rows = await prisma.csBetaThread.findMany({
     where,
     orderBy: { lastMessageAt: 'desc' },
-    include: { _count: { select: { messages: true } } },
+    include: {
+      _count: { select: { messages: true } },
+      messages: {
+        where: { direction: 'INBOUND' },
+        orderBy: { receivedAt: 'desc' },
+        take: 1,
+        select: { bodyText: true },
+      },
+    },
     take: 200,
   })
   return NextResponse.json({ threads: rows.map(serializeThreadListItem) })

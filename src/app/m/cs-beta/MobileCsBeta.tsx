@@ -36,7 +36,7 @@ export default function MobileCsBeta({ isAdmin }: { isAdmin: boolean }) {
           </Link>
           <div className="min-w-0 flex-1 flex items-center gap-1.5">
             <Sparkles size={16} className="shrink-0" />
-            <span className="text-sm font-semibold truncate">CS Beta</span>
+            <span className="text-sm font-semibold truncate">MAXIMUS</span>
             {isAdmin && alertCount > 0 && (
               <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold">
                 {alertCount > 99 ? '99+' : alertCount}

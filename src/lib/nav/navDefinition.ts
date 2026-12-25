@@ -177,7 +177,7 @@ const NAV_ITEMS: NavTopItem[] = [
   {
     group: true,
     id: 'group:cs-beta',
-    label: 'Maximus',
+    label: 'MAXIMUS',
     icon: Sparkles,
     requires: 'admin',
     children: [

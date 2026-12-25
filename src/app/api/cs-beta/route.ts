@@ -41,6 +41,12 @@ export async function GET(req: NextRequest) {
       include: {
         _count: { select: { messages: true } },
         escalations: { where: { archivedAt: null }, select: { id: true }, take: 1 },
+        messages: {
+          where: { direction: 'INBOUND' },
+          orderBy: { receivedAt: 'desc' },
+          take: 1,
+          select: { bodyText: true },
+        },
       },
       take: CS_BETA_THREAD_LIST_TAKE,
     }),
