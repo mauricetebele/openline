@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { requireAdmin } from '@/lib/auth-helpers'
 import { decrypt } from '@/lib/crypto'
+import { normalizeStateProvince } from '@/lib/geo/us-states'
 import { ShipStationClient, V2RatesRequest, SSRatesPayload } from '@/lib/shipstation/client'
 import { clampShipDate } from '@/lib/ship-date'
 
@@ -133,7 +134,7 @@ export async function POST(req: NextRequest) {
             let toAddress1   = order.shipToAddress1 ?? ''
             let toAddress2   = order.shipToAddress2 ?? undefined
             let toCity       = order.shipToCity     ?? ''
-            let toState      = order.shipToState    ?? ''
+            let toState      = normalizeStateProvince(order.shipToState)
             let toCountry    = order.shipToCountry  ?? 'US'
             let toPhone      = order.shipToPhone    ?? undefined
             let toPostalCode = (order.shipToPostal  ?? '').split('-')[0].trim()
@@ -145,7 +146,7 @@ export async function POST(req: NextRequest) {
                   const st = ssOrder.shipTo
                   toPostalCode = st.postalCode.split('-')[0].trim()
                   toCity       = st.city
-                  toState      = st.state
+                  toState      = normalizeStateProvince(st.state)
                   toCountry    = st.country || 'US'
                   toName       = st.name    || undefined
                   toAddress1   = st.street1

@@ -17,6 +17,7 @@
  */
 import { prisma } from '@/lib/prisma'
 import { decrypt } from '@/lib/crypto'
+import { normalizeStateProvince } from '@/lib/geo/us-states'
 import { BackMarketClient } from './client'
 
 // ─── BackMarket API types ───────────────────────────────────────────────────
@@ -299,7 +300,7 @@ export async function syncBackMarketOrders(
                 shipToAddress1: addr?.street ?? null,
                 shipToAddress2: addr?.street2 ?? null,
                 shipToCity: addr?.city ?? null,
-                shipToState: addrState,
+                shipToState: normalizeStateProvince(addrState),
                 shipToPostal: addrZip,
                 shipToCountry: addrCountry,
                 shipToPhone: addr?.phone ?? null,
@@ -324,7 +325,7 @@ export async function syncBackMarketOrders(
                   shipToAddress1: addr.street ?? null,
                   shipToAddress2: addr.street2 ?? null,
                   shipToCity: addr.city ?? null,
-                  shipToState: addrState,
+                  shipToState: normalizeStateProvince(addrState),
                   shipToPostal: addrZip,
                   shipToCountry: addrCountry,
                   shipToPhone: addr.phone ?? null,

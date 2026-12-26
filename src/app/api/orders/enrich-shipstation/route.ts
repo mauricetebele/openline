@@ -18,6 +18,7 @@ import { NextRequest } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { decrypt } from '@/lib/crypto'
+import { normalizeStateProvince } from '@/lib/geo/us-states'
 import { ShipStationClient } from '@/lib/shipstation/client'
 
 export const dynamic = 'force-dynamic'
@@ -129,7 +130,7 @@ export async function POST(req: NextRequest) {
             data.shipToAddress1 = st.street1    || null
             data.shipToAddress2 = st.street2    || null
             data.shipToCity     = st.city       || null
-            data.shipToState    = st.state      || null
+            data.shipToState    = normalizeStateProvince(st.state) || null
             data.shipToPostal   = st.postalCode || null
             data.shipToCountry  = st.country    || null
             data.shipToPhone    = st.phone      || null
@@ -154,7 +155,7 @@ export async function POST(req: NextRequest) {
                 data.shipToAddress1 = st.street1    || null
                 data.shipToAddress2 = st.street2    || null
                 data.shipToCity     = st.city       || null
-                data.shipToState    = st.state      || null
+                data.shipToState    = normalizeStateProvince(st.state) || null
                 data.shipToPostal   = st.postalCode || null
                 data.shipToCountry  = st.country    || null
                 data.shipToPhone    = st.phone      || null

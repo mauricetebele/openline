@@ -6,6 +6,7 @@ import { ShipStationClient, SSRate, V2RatesRequest } from '@/lib/shipstation/cli
 import { SpApiClient } from '@/lib/amazon/sp-api'
 import { loadFedExCredentials, getRates as getFedExRates, type FedExRateParams } from '@/lib/fedex/client'
 import { getUpsDirectRates } from '@/lib/ups-tracking'
+import { normalizeStateProvince } from '@/lib/geo/us-states'
 
 export const dynamic = 'force-dynamic'
 
@@ -73,6 +74,9 @@ export async function POST(req: NextRequest) {
   const body: RateShopPayload = await req.json()
   body.toPostalCode   = body.toPostalCode?.split('-')[0].trim()
   body.fromPostalCode = body.fromPostalCode?.split('-')[0].trim()
+  // Carriers require the 2-char state code; the order may have a full name.
+  body.toState   = normalizeStateProvince(body.toState)
+  body.fromState = normalizeStateProvince(body.fromState)
 
   console.log('[rate-shop] orderId=%s warehouseId=%s toPostalCode=%s', body.orderId, body.warehouseId, body.toPostalCode)
 

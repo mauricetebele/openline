@@ -29,6 +29,7 @@
  *  - Progress writes are batched every 5 orders instead of every order.
  */
 import { prisma } from '@/lib/prisma'
+import { normalizeStateProvince } from '@/lib/geo/us-states'
 import { pushQtyForProducts } from '@/lib/push-qty-for-product'
 import { SpApiClient } from './sp-api'
 
@@ -450,7 +451,7 @@ export async function syncUnshippedOrders(
                 shipToAddress1:          addr?.AddressLine1    ?? null,
                 shipToAddress2:          addr?.AddressLine2    ?? null,
                 shipToCity:              addr?.City            ?? null,
-                shipToState:             addr?.StateOrRegion   ?? null,
+                shipToState:             normalizeStateProvince(addr?.StateOrRegion) || null,
                 shipToPostal:            addr?.PostalCode      ?? null,
                 shipToCountry:           addr?.CountryCode     ?? null,
                 shipToPhone:             addr?.Phone           ?? null,
@@ -486,7 +487,7 @@ export async function syncUnshippedOrders(
                 ...(addr?.AddressLine1 ? { shipToAddress1: addr.AddressLine1 } : {}),
                 ...(addr?.AddressLine2 ? { shipToAddress2: addr.AddressLine2 } : {}),
                 ...(addr?.City         ? { shipToCity:     addr.City }         : {}),
-                ...(addr?.StateOrRegion? { shipToState:    addr.StateOrRegion }: {}),
+                ...(addr?.StateOrRegion? { shipToState:    normalizeStateProvince(addr.StateOrRegion) }: {}),
                 ...(addr?.PostalCode   ? { shipToPostal:   addr.PostalCode }   : {}),
                 ...(addr?.CountryCode  ? { shipToCountry:  addr.CountryCode }  : {}),
                 ...(addr?.Phone        ? { shipToPhone:    addr.Phone }        : {}),
