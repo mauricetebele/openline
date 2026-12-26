@@ -10,9 +10,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
-import { useAuth } from '@/context/AuthContext'
+import { useChatDock } from '@/context/ChatContext'
 import {
-  MessageSquare, X, Minus, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check,
+  MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 
@@ -25,8 +25,6 @@ const GROUP_PREFIX = 'g:'
 const isGroupKey = (k: string) => k.startsWith(GROUP_PREFIX)
 const groupIdOf = (k: string) => k.slice(GROUP_PREFIX.length)
 
-const POS_KEY = 'chatWidgetPos'
-const OPEN_KEY = 'chatWidgetOpen'
 const PANEL_W = 360, PANEL_H = 520
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -50,15 +48,11 @@ function beep() {
 }
 
 export default function ChatWidget() {
-  const { user } = useAuth()
-  const isInternal = !!user && (user.role === 'ADMIN' || user.role === 'EMPLOYEE'
-    || (user.secondaryRoles ?? []).some(r => r === 'ADMIN' || r === 'EMPLOYEE'))
+  // Open/unread/pop state is shared with the docked TopNav button via context.
+  const { isInternal, open, setOpen, setUnread, bumpPop } = useChatDock()
 
-  const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   const [roster, setRoster] = useState<RosterUser[]>([])
   const [groups, setGroups] = useState<GroupRow[]>([])
-  const [totalUnread, setTotalUnread] = useState(0)
   const [activeId, setActiveId] = useState<string | null>(null)
   // Group creation panel.
   const [creating, setCreating] = useState(false)
@@ -79,7 +73,7 @@ export default function ChatWidget() {
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const dragRef = useRef<{ dx: number; dy: number } | null>(null)
+  const prevUnread = useRef(0)
   // Per-sender newest nudge timestamp we've already alerted on. Dedupes across the
   // roster poll and the open-thread poll (either may see a nudge first) and makes a
   // repeat click (always a newer timestamp) fire again. Survives read-state races.
@@ -106,40 +100,6 @@ export default function ChatWidget() {
   const activeUser = activeId && !isGroupKey(activeId) ? (roster.find(u => u.id === activeId) ?? null) : null
   const activeGroup = activeId && isGroupKey(activeId) ? (groups.find(g => g.id === groupIdOf(activeId)) ?? null) : null
 
-  // ── Position: default bottom-right, draggable, persisted ──────────────────
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(POS_KEY)
-      if (saved) setPos(JSON.parse(saved))
-      else setPos({ x: window.innerWidth - PANEL_W - 20, y: window.innerHeight - 64 - 20 })
-      setOpen(localStorage.getItem(OPEN_KEY) === '1')
-    } catch { setPos({ x: 20, y: 20 }) }
-  }, [])
-
-  const onDragStart = (e: React.MouseEvent) => {
-    if (!pos) return
-    dragRef.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y }
-    e.preventDefault()
-  }
-  useEffect(() => {
-    if (!pos) return
-    const onMove = (e: MouseEvent) => {
-      if (!dragRef.current) return
-      const w = open ? PANEL_W : 220, h = open ? PANEL_H : 52
-      const x = Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - dragRef.current.dx))
-      const y = Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - dragRef.current.dy))
-      setPos({ x, y })
-    }
-    const onUp = () => {
-      if (dragRef.current) { dragRef.current = null; try { localStorage.setItem(POS_KEY, JSON.stringify(pos)) } catch { /* */ } }
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
-  }, [pos, open])
-
-  const toggleOpen = (v: boolean) => { setOpen(v); try { localStorage.setItem(OPEN_KEY, v ? '1' : '0') } catch { /* */ } }
-
   // ── Web Push: so nudges still reach me with the tab closed / phone asleep ──
   useEffect(() => {
     if (!isInternal) return
@@ -156,13 +116,17 @@ export default function ChatWidget() {
       if (!r.ok) return
       const d = await r.json() as { users: RosterUser[]; groups?: GroupRow[]; totalUnread: number; me?: { id: string }; nudges?: { fromId: string; fromName: string; at: string }[]; nudge: { fromId: string; fromName: string; at: string } | null }
       if (d.me?.id) meIdRef.current = d.me.id
-      setRoster(d.users); setGroups(d.groups ?? []); setTotalUnread(d.totalUnread)
+      setRoster(d.users); setGroups(d.groups ?? [])
+      // Report unread to the docked nav button; "pop" it when a new message lands.
+      setUnread(d.totalUnread)
+      if (d.totalUnread > prevUnread.current) bumpPop()
+      prevUnread.current = d.totalUnread
       // Every pending nudge for me fires (deduped by maybeAlert). A deliberate
       // "immediate attention" always alerts — even if I'm viewing that thread.
       const nudges = d.nudges ?? (d.nudge ? [d.nudge] : [])
       for (const n of nudges) maybeAlert(n.fromId, n.fromName, n.at)
     } catch { /* */ }
-  }, [maybeAlert])
+  }, [maybeAlert, setUnread, bumpPop])
   useEffect(() => {
     if (!isInternal) return
     pollRoster()
@@ -204,7 +168,7 @@ export default function ChatWidget() {
 
   function openConversation(userId: string) {
     setActiveId(userId); setSearch(''); setViewMode('latest'); setMessages([])
-    toggleOpen(true)
+    setOpen(true)
     loadConversation(userId)
     setAlertQueue(q => q.filter(a => a.fromId !== userId))
   }
@@ -298,7 +262,7 @@ export default function ChatWidget() {
     else fetch('/api/chat/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withUserId: a.fromId }) }).then(() => pollRoster()).catch(() => {})
   }
 
-  if (!isInternal || !pos) return null
+  if (!isInternal) return null
 
   return (
     <>
@@ -320,20 +284,12 @@ export default function ChatWidget() {
         </div>
       )}
 
-      {/* WIDGET */}
-      <div className="fixed z-[900] select-none" style={{ left: pos.x, top: pos.y }}>
-        {!open ? (
-          <button
-            onMouseDown={onDragStart}
-            onClick={() => { if (!dragRef.current) toggleOpen(true) }}
-            className="flex items-center gap-2 h-13 px-4 py-3 rounded-full bg-amazon-blue text-white shadow-xl hover:bg-blue-700 cursor-grab active:cursor-grabbing">
-            <MessageSquare size={18} /> <span className="text-sm font-semibold">Team Chat</span>
-            {totalUnread > 0 && <span className="ml-1 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold">{totalUnread > 99 ? '99+' : totalUnread}</span>}
-          </button>
-        ) : (
-          <div className="flex flex-col rounded-2xl bg-white dark:bg-gray-900 shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden" style={{ width: PANEL_W, height: PANEL_H }}>
-            {/* Header (drag handle) */}
-            <div onMouseDown={onDragStart} className="flex items-center gap-2 px-3 py-2.5 bg-amazon-blue text-white cursor-grab active:cursor-grabbing shrink-0">
+      {/* DOCKED PANEL — opens from the TopNav button; close to redock */}
+      {open && (
+        <div className="fixed z-[900] select-none bottom-4 right-4 max-w-[calc(100vw-2rem)]">
+          <div className="flex flex-col rounded-2xl bg-white dark:bg-gray-900 shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden" style={{ width: `min(${PANEL_W}px, calc(100vw - 2rem))`, height: `min(${PANEL_H}px, calc(100vh - 5rem))` }}>
+            {/* Header */}
+            <div className="flex items-center gap-2 px-3 py-2.5 bg-amazon-blue text-white shrink-0">
               {activeId ? (
                 <button onClick={() => { setActiveId(null); setMessages([]) }} className="hover:bg-white/15 rounded p-0.5"><ChevronLeft size={18} /></button>
               ) : <MessageSquare size={16} />}
@@ -342,7 +298,7 @@ export default function ChatWidget() {
                 {activeUser && <div className="text-[10px] text-white/70 flex items-center gap-1"><Circle size={7} className={activeUser.online ? 'fill-emerald-400 text-emerald-400' : 'fill-gray-400 text-gray-400'} />{activeUser.online ? 'Active now' : activeUser.lastSeenAt ? `Last seen ${fmtTime(activeUser.lastSeenAt)}` : 'Offline'}</div>}
                 {activeGroup && <div className="text-[10px] text-white/70 truncate">{activeGroup.members.length} members · {activeGroup.members.map(m => m.name.split(' ')[0]).join(', ')}</div>}
               </div>
-              <button onClick={() => toggleOpen(false)} title="Minimize" className="hover:bg-white/15 rounded p-0.5"><Minus size={16} /></button>
+              <button onClick={() => setOpen(false)} title="Close (redock to nav)" className="hover:bg-white/15 rounded p-0.5"><X size={16} /></button>
             </div>
 
             {!activeId ? (
@@ -462,8 +418,8 @@ export default function ChatWidget() {
               </>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </>
   )
 }

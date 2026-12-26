@@ -5,12 +5,13 @@ import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
   LogOut, ChevronDown, Package, RotateCcw, Menu, X, Settings,
-  Moon, Sun, Bell, AlertCircle, Languages, Sparkles,
+  Moon, Sun, Bell, AlertCircle, Languages, Sparkles, MessageSquare,
 } from 'lucide-react'
 import { useTheme } from '@/context/ThemeContext'
 import { useLanguage } from '@/context/LanguageContext'
 import { clsx } from 'clsx'
 import { useAuth } from '@/context/AuthContext'
+import { useChatDock } from '@/context/ChatContext'
 import OrderSearchDropdown from './OrderSearchDropdown'
 import SerialQuickLookup from './SerialQuickLookup'
 import InventoryQuickSearch from './InventoryQuickSearch'
@@ -191,6 +192,40 @@ function MobileLanguageToggle() {
         ))}
       </div>
     </div>
+  )
+}
+
+// Docked Team Chat button. Lives in the nav (no floating bubble); opens the chat
+// panel on click, closes (redocks) when clicked again, and "pops" (a quick scale +
+// ping ring) whenever a new message arrives so it draws the eye without stealing
+// focus. Only shown to internal chat users.
+function ChatDockButton({ mobile = false }: { mobile?: boolean }) {
+  const { isInternal, open, toggle, unread, pop } = useChatDock()
+  const [popping, setPopping] = useState(false)
+  const initialPop = useRef(pop)
+  useEffect(() => {
+    if (pop === initialPop.current) return
+    setPopping(true)
+    const t = setTimeout(() => setPopping(false), 700)
+    return () => clearTimeout(t)
+  }, [pop])
+  if (!isInternal) return null
+  return (
+    <button type="button" onClick={toggle} title="Team Chat"
+      className={clsx(
+        'relative flex items-center justify-center rounded-md transition-transform shrink-0',
+        mobile ? 'w-9 h-9' : 'w-8 h-8',
+        open ? 'bg-amazon-blue text-white' : 'text-gray-300 hover:bg-white/10 hover:text-white',
+        popping && 'scale-110',
+      )}>
+      <MessageSquare size={mobile ? 18 : 16} />
+      {unread > 0 && (
+        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold px-1">
+          {unread > 99 ? '99+' : unread}
+        </span>
+      )}
+      {popping && <span className="pointer-events-none absolute inset-0 rounded-md ring-2 ring-amazon-blue animate-ping" />}
+    </button>
   )
 }
 
@@ -411,6 +446,11 @@ export default function TopNav() {
           )}
         </Link>
 
+        {/* Team Chat — docked, desktop */}
+        <div className="hidden lg:flex">
+          <ChatDockButton />
+        </div>
+
         {/* User — desktop */}
         <div className="hidden lg:flex items-center gap-3 shrink-0 ml-1">
           <div className="flex items-center gap-2">
@@ -462,6 +502,8 @@ export default function TopNav() {
               </span>
             )}
           </Link>
+          {/* Team Chat — docked, mobile */}
+          <ChatDockButton mobile />
           {/* Hamburger */}
           <button
             onClick={() => setMobileOpen(v => !v)}
