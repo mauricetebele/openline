@@ -19,6 +19,7 @@ import PickListModal from '@/components/PickListModal'
 import ShipByItemModal from '@/components/ShipByItemModal'
 import WholesaleShippingLabelModal from '@/components/WholesaleShippingLabelModal'
 import SickwCheckButton from '@/components/SickwCheckButton'
+import OrderCsThread from '@/components/OrderCsThread'
 import { AutoProcessBatchSummary, AutoProcessRunCard, AutoProcessedBadge } from '@/components/AutoProcessBatchSummary'
 import type { AutoProcessRunBrief } from '@/lib/auto-process/run-types'
 import { canHaveUploadedLabels } from '@/lib/labels/eligibility'
@@ -3318,6 +3319,9 @@ function OrderDetailModal({
                   </div>
                 </div>
               </SectionCard>
+
+              {/* CUSTOMER SERVICE — expandable Maximus back-and-forth */}
+              <OrderCsThread orderId={order.id} amazonOrderId={order.amazonOrderId} />
 
               {/* ITEMS ORDERED */}
               <SectionCard title={`Items Ordered (${order.items.length})`} icon={<Package size={11} />}>

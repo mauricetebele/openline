@@ -10,6 +10,7 @@ import { generateOrderInvoicePDF } from '@/lib/generate-order-invoice'
 import CreateReturnModal from './CreateMarketplaceReturnModal'
 import CreateReplacementOrderModal from './CreateReplacementOrderModal'
 import SickwCheckButton from './SickwCheckButton'
+import OrderCsThread from './OrderCsThread'
 import type { OrderSearchResult } from './CreateMarketplaceReturnModal'
 
 // ─── Badge maps ────────────────────────────────────────────────────────────────
@@ -950,6 +951,9 @@ export default function OrderDetailView({ orderId, embedded, onBack }: { orderId
               <p className="text-xs text-gray-400 italic">No address on file</p>
             )}
           </Section>
+
+          {/* Customer Service back-and-forth (Maximus) — expandable */}
+          <OrderCsThread orderId={order.id} amazonOrderId={order.amazonOrderId} />
 
           {/* Items Ordered */}
           <Section title="Items Ordered" icon={<Package size={12} />}>
