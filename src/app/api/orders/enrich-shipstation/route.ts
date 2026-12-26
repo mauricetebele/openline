@@ -68,18 +68,27 @@ export async function POST(req: NextRequest) {
           orderSource: { in: ['amazon', 'backmarket'] },
           fulfillmentChannel: { not: 'AFN' },
           ...(scopedIds ? { id: { in: scopedIds } } : {
+            // Amazon masks name/street on unshipped MFN orders — those come back
+            // null even though city/postal/ssOrderId are set. Treat a missing
+            // name OR street as "needs address" too, so the real buyer address
+            // gets pulled from ShipStation in bulk (not just via a manual resync).
             OR: [
               { shipToPostal: null },
               { shipToCity: null },
               { ssOrderId: null },
+              { shipToName: null },
+              { shipToAddress1: null },
             ],
           }),
         },
-        select: { id: true, amazonOrderId: true, shipToPostal: true, shipToCity: true, ssOrderId: true },
+        select: { id: true, amazonOrderId: true, shipToPostal: true, shipToCity: true, ssOrderId: true, shipToName: true, shipToAddress1: true },
       })
 
-      // Skip orders that already have address + ssOrderId
-      const localOrders = allLocalOrders.filter(o => !o.shipToPostal || !o.shipToCity || !o.ssOrderId)
+      // An order still needs enrichment if it's missing its ShipStation id OR any
+      // core address part (postal/city) OR the buyer name/street (masked MFN).
+      const needsAddress = (o: { shipToPostal: string | null; shipToCity: string | null; shipToName: string | null; shipToAddress1: string | null }) =>
+        !o.shipToPostal || !o.shipToCity || !o.shipToName || !o.shipToAddress1
+      const localOrders = allLocalOrders.filter(o => needsAddress(o) || !o.ssOrderId)
       const total = localOrders.length
 
       if (total === 0) {
@@ -89,8 +98,8 @@ export async function POST(req: NextRequest) {
       }
 
       // Split: orders that only need ssOrderId vs orders that also need address
-      const onlyNeedSsId = localOrders.filter(o => o.shipToPostal && o.shipToCity && !o.ssOrderId)
-      const needAddress  = localOrders.filter(o => !o.shipToPostal || !o.shipToCity)
+      const onlyNeedSsId = localOrders.filter(o => !needsAddress(o) && !o.ssOrderId)
+      const needAddress  = localOrders.filter(o => needsAddress(o))
 
       const updates: { id: string; data: Record<string, unknown> }[] = []
       let done = 0

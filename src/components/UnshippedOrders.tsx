@@ -2967,14 +2967,22 @@ function SectionCard({ title, icon, children, action }: {
   )
 }
 
+type ShipToPatch = {
+  shipToName: string | null; shipToAddress1: string | null; shipToAddress2: string | null
+  shipToCity: string | null; shipToState: string | null; shipToPostal: string | null
+  shipToCountry: string | null; shipToPhone: string | null
+}
+
 function OrderDetailModal({
-  order, onClose, onSkuChanged, onOpenLabels,
+  order, onClose, onSkuChanged, onOpenLabels, onAddressUpdated,
 }: {
   order: Order
   onClose: () => void
   onSkuChanged?: (itemId: string, patch: { sellerSku: string | null; title: string | null; gradeId: string | null; internalSku: string | null; mappedGradeName: string | null }) => void
   /** Opens the shipping-labels (upload / Nori retrieve) modal for this order. */
   onOpenLabels?: () => void
+  /** Pushes a freshly-synced ship-to address back up so the grid (and reopening the modal) keep it. */
+  onAddressUpdated?: (patch: ShipToPatch) => void
 }) {
   const [addr, setAddr] = useState({
     shipToName: order.shipToName, shipToAddress1: order.shipToAddress1,
@@ -3092,12 +3100,14 @@ function OrderDetailModal({
       const res = await fetch(`/api/orders/${order.id}/sync-buyer-info`, { method: 'POST' })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error ?? 'Sync failed')
-      setAddr({
+      const next: ShipToPatch = {
         shipToName: data.shipTo.shipToName ?? null, shipToAddress1: data.shipTo.shipToAddress1 ?? null,
         shipToAddress2: data.shipTo.shipToAddress2 ?? null, shipToCity: data.shipTo.shipToCity ?? null,
         shipToState: data.shipTo.shipToState ?? null, shipToPostal: data.shipTo.shipToPostal ?? null,
         shipToCountry: data.shipTo.shipToCountry ?? null, shipToPhone: data.shipTo.shipToPhone ?? null,
-      })
+      }
+      setAddr(next)
+      onAddressUpdated?.(next) // keep the grid + a reopened modal in sync
       setSyncMsg({ type: 'ok', text: 'Buyer info updated from ShipStation.' })
     } catch (e) {
       setSyncMsg({ type: 'err', text: e instanceof Error ? e.message : 'Sync failed' })
@@ -8197,6 +8207,10 @@ export default function UnshippedOrders() {
               ? { ...i, sellerSku: patch.sellerSku, title: patch.title ?? i.title, gradeId: patch.gradeId, internalSku: patch.internalSku, mappedGradeName: patch.mappedGradeName }
               : i),
           }))}
+          onAddressUpdated={(patch) => {
+            setOrders(prev => prev.map(o => o.id === detailOrder.id ? { ...o, ...patch } : o))
+            setDetailOrder(prev => prev ? { ...prev, ...patch } : prev)
+          }}
         />}
       {showConnectSS && <ConnectSSModal onConnected={acct => { setSSAccount(acct); setShowConnectSS(false) }} onClose={() => setShowConnectSS(false)} />}
       {processOrder && <ProcessOrderModal order={processOrder} onClose={() => setProcessOrder(null)} onProcessed={() => { setProcessOrder(null); setFetchKey(k => k + 1) }} />}

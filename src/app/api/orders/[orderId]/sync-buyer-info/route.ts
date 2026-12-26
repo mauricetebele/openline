@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { normalizeStateProvince } from '@/lib/geo/us-states'
 import { decrypt } from '@/lib/crypto'
 import { ShipStationClient } from '@/lib/shipstation/client'
 
@@ -72,7 +73,7 @@ export async function POST(
       shipToAddress1: shipTo.street1  || null,
       shipToAddress2: shipTo.street2  || null,
       shipToCity:     shipTo.city     || null,
-      shipToState:    shipTo.state    || null,
+      shipToState:    normalizeStateProvince(shipTo.state) || null,
       shipToPostal:   shipTo.postalCode || null,
       shipToCountry:  shipTo.country  || null,
       shipToPhone:    shipTo.phone    || null,
