@@ -102,7 +102,14 @@ export async function sendApprovedCsBetaReply(threadId: string, reportedBy: stri
       }),
       prisma.csBetaThread.update({
         where: { id: threadId },
-        data: { status: 'SENT' },
+        data: {
+          status: 'SENT',
+          rewriteStatus: null,
+          rewriteInstructions: null,
+          rewriteRequestedAt: null,
+          rewriteRequestedBy: null,
+          rewriteError: null,
+        },
       }),
       prisma.csBetaMessage.create({
         data: {

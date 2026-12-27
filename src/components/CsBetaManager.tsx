@@ -25,6 +25,7 @@ import {
   csBetaMessageTypeLabel,
   type CsBetaMessageType,
 } from '@/lib/cs-beta/message-type'
+import { csBetaShouldShowProposedResponse } from '@/lib/cs-beta/needs-reply'
 
 type Status = 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED' | 'NO_RESPONSE_NEEDED'
 type Decision = 'APPROVE_AS_IS' | 'EDIT_AND_APPROVE' | 'REJECT'
@@ -719,6 +720,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     drafts: { id: string; proposedResponse: string; createdAt: string }[]
     activeEscalation: { id: string; note: string; escalatedByName: string; escalatedByEmail: string; createdAt: string } | null
     amazonNoResponseNeededUrl: string | null
+    showProposedResponse?: boolean
   }; orderContext: OrderContext; mailbox: MailboxStatus } | null>(null)
   const [loading, setLoading] = useState(true)
   const [decision, setDecision] = useState<Decision>('APPROVE_AS_IS')
@@ -1083,6 +1085,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const o = data.orderContext
   const buyerLabel = t.buyerName || t.buyerAlias
   const amazonNoResponseNeededUrl = t.amazonNoResponseNeededUrl ?? latestAmazonNoResponseNeededUrl(t.messages)
+  const showProposedResponse = t.showProposedResponse ?? csBetaShouldShowProposedResponse(t)
 
   return (
     <div className="h-full flex flex-col min-w-0">
@@ -1266,6 +1269,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
             <p className="px-3.5 py-3 text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">{t.summary || 'Maximus has not posted a summary yet.'}</p>
           </section>
 
+          {showProposedResponse && (
           <section className="rounded-xl border border-violet-200 dark:border-violet-800/60 bg-white dark:bg-gray-900/40 overflow-hidden ring-1 ring-violet-100 dark:ring-violet-900/30">
             <h2 className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 border-b border-violet-100 dark:border-violet-900/40 text-sm font-bold text-gray-800 dark:text-gray-100 bg-violet-50/60 dark:bg-violet-900/10">
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300"><Sparkles size={14} /></span>
@@ -1368,13 +1372,14 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
               )}
             </div>
           </section>
+          )}
 
           <section className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-gray-900/40 ring-1 ring-amber-100 dark:ring-amber-900/30 p-3 lg:p-3.5 space-y-2.5">
             <h2 className="flex items-center gap-2 text-sm font-bold text-gray-800 dark:text-gray-100">
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-300"><Shield size={14} /></span>
               Administrator Feedback
             </h2>
-            {t.status === 'NEEDS_REVIEW' && (
+            {showProposedResponse && t.status === 'NEEDS_REVIEW' && (
               <button
                 type="button"
                 onClick={markNoResponseNeeded}
@@ -1385,6 +1390,8 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                 No Response Needed
               </button>
             )}
+            {showProposedResponse && (
+            <>
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 text-sm lg:text-xs">
               {([
                 ['APPROVE_AS_IS', 'Good as-is', CheckCircle2],
@@ -1502,6 +1509,8 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                   )}>{t.status === 'SEND_FAILED' ? 'Retry send' : 'Send approved reply'}</button>
                 )}
               </div>
+            )}
+            </>
             )}
             {t.status === 'SENT' && <p className="text-xs text-green-700">Approved reply sent to the buyer.</p>}
             {t.status === 'NO_RESPONSE_NEEDED' && (

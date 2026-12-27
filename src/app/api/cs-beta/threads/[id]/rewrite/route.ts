@@ -14,6 +14,7 @@ import {
   readCsBetaRewriteWebhookConfig,
   triggerCsBetaRewriteWebhook,
 } from '@/lib/cs-beta/rewrite'
+import { csBetaShouldShowProposedResponse } from '@/lib/cs-beta/needs-reply'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,11 +44,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       proposedResponse: true,
       rewriteStatus: true,
       rewriteRequestedAt: true,
+      messages: { select: { direction: true, kind: true, receivedAt: true } },
+      sendAttempts: { where: { status: 'SENT' }, select: { status: true, sentAt: true } },
     },
   })
   if (!thread) return NextResponse.json({ error: 'Thread not found' }, { status: 404 })
   if (thread.status === 'SENT') {
     return NextResponse.json({ error: 'This reply was already sent. Wait for a new buyer message before rewriting.' }, { status: 409 })
+  }
+  if (!csBetaShouldShowProposedResponse(thread)) {
+    return NextResponse.json({ error: 'This thread has no unanswered buyer message. Wait for a new buyer message before rewriting.' }, { status: 409 })
   }
   if (!thread.proposedResponse?.trim()) {
     return NextResponse.json({ error: 'There is no proposed response to rewrite yet.' }, { status: 400 })
