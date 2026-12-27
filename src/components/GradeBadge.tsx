@@ -9,14 +9,15 @@
  * A=emerald, B=sky, C=amber, D=orange, Damaged=rose (✕), else slate.
  */
 
+// Bright screen wallpaper + near-black grade letter for maximum contrast/legibility.
 const SCREEN: Record<string, string> = {
-  A:       'bg-emerald-100 text-emerald-700',
-  B:       'bg-sky-100 text-sky-700',
-  C:       'bg-amber-100 text-amber-700',
-  D:       'bg-orange-100 text-orange-700',
-  DAMAGED: 'bg-rose-100 text-rose-700',
+  A:       'bg-emerald-200 text-emerald-950',
+  B:       'bg-sky-200 text-sky-950',
+  C:       'bg-amber-200 text-amber-950',
+  D:       'bg-orange-200 text-orange-950',
+  DAMAGED: 'bg-rose-200 text-rose-950',
 }
-const DEFAULT_SCREEN = 'bg-slate-100 text-slate-700'
+const DEFAULT_SCREEN = 'bg-slate-200 text-slate-950'
 
 export default function GradeBadge({ grade, size = 'sm' }: { grade: string; size?: 'sm' | 'xs' }) {
   const cleaned = grade.replace(/^Grade\s*/i, '').trim()
@@ -31,17 +32,18 @@ export default function GradeBadge({ grade, size = 'sm' }: { grade: string; size
       className={[
         'relative inline-flex items-center justify-center align-middle shrink-0',
         'bg-gradient-to-b from-slate-600 to-slate-900 ring-1 ring-black/25 shadow-sm',
-        sm ? 'h-[22px] w-[15px] rounded-[4px] p-[1.5px]' : 'h-[18px] w-[12px] rounded-[3px] p-[1px]',
+        // Larger phone body so the letter has room to breathe.
+        sm ? 'h-[27px] w-[19px] rounded-[5px] p-[2px]' : 'h-[22px] w-[15px] rounded-[4px] p-[1.5px]',
       ].join(' ')}
     >
       {/* camera notch */}
-      <span className={['absolute left-1/2 -translate-x-1/2 rounded-full bg-black/50', sm ? 'top-[2px] h-[1.5px] w-[4px]' : 'top-[1.5px] h-[1px] w-[3px]'].join(' ')} />
+      <span className={['absolute left-1/2 -translate-x-1/2 rounded-full bg-black/50', sm ? 'top-[2.5px] h-[1.5px] w-[5px]' : 'top-[2px] h-[1px] w-[4px]'].join(' ')} />
       {/* screen */}
       <span
         className={[
-          'flex h-full w-full items-center justify-center font-black leading-none tracking-tight',
+          'flex h-full w-full items-center justify-center font-black leading-none',
           screen,
-          sm ? 'rounded-[2.5px] text-[10px]' : 'rounded-[2px] text-[8px]',
+          sm ? 'rounded-[3px] text-[14px]' : 'rounded-[2.5px] text-[11px]',
         ].join(' ')}
       >
         {label}
