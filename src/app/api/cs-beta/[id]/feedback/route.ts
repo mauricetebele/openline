@@ -12,6 +12,7 @@ import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
 import { sendApprovedCsBetaReply } from '@/lib/cs-beta/send'
 import { serializeAttachments } from '@/lib/cs-beta/serialize'
 import { validateOutboundAttachments } from '@/lib/cs-beta/attachments'
+import { csBetaShouldShowProposedResponse } from '@/lib/cs-beta/needs-reply'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,11 +33,18 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   const thread = await prisma.csBetaThread.findUnique({
     where: { id: params.id },
-    include: { drafts: { orderBy: { createdAt: 'desc' }, take: 1 } },
+    include: {
+      drafts: { orderBy: { createdAt: 'desc' }, take: 1 },
+      messages: { select: { direction: true, kind: true, receivedAt: true } },
+      sendAttempts: { where: { status: 'SENT' }, select: { status: true, sentAt: true } },
+    },
   })
   if (!thread) return NextResponse.json({ error: 'Thread not found' }, { status: 404 })
   if (thread.status === 'SENT') {
     return NextResponse.json({ error: 'This reply was already sent and cannot be approved again.' }, { status: 409 })
+  }
+  if (!csBetaShouldShowProposedResponse(thread)) {
+    return NextResponse.json({ error: 'This thread has no unanswered buyer message to review.' }, { status: 409 })
   }
 
   const { decision, reason, editedResponse } = parsed.data

@@ -4,6 +4,7 @@
  * or that were reset to NEEDS_REVIEW after a new buyer message.
  */
 import { NextRequest, NextResponse } from 'next/server'
+import type { CsBetaThreadStatus, Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { checkMaximusCsBetaAuth } from '@/lib/maximus-auth'
 import { serializeThreadListItem } from '@/lib/cs-beta/serialize'
@@ -16,9 +17,13 @@ export async function GET(req: NextRequest) {
 
   const status = req.nextUrl.searchParams.get('status')
   const needsDraft = req.nextUrl.searchParams.get('needsDraft') === '1'
-  const where = {
-    ...(status ? { status: status as 'NEEDS_REVIEW' | 'APPROVED' | 'SENT' | 'REJECTED' | 'SEND_FAILED' | 'NO_RESPONSE_NEEDED' } : {}),
-    ...(needsDraft ? { OR: [{ proposedResponse: null }, { status: 'NEEDS_REVIEW' as const }, { rewriteStatus: 'PENDING' }] } : {}),
+  const closedStatuses: CsBetaThreadStatus[] = ['SENT', 'NO_RESPONSE_NEEDED']
+  const where: Prisma.CsBetaThreadWhereInput = {
+    ...(status ? { status: status as CsBetaThreadStatus } : {}),
+    ...(needsDraft ? {
+      status: { notIn: closedStatuses },
+      OR: [{ proposedResponse: null }, { status: 'NEEDS_REVIEW' }, { rewriteStatus: 'PENDING' }],
+    } : {}),
   }
 
   const rows = await prisma.csBetaThread.findMany({

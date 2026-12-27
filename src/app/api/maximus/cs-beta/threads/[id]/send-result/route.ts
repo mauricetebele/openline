@@ -55,7 +55,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     }),
     prisma.csBetaThread.update({
       where: { id: thread.id },
-      data: { status: nextStatus },
+      data: nextStatus === 'SENT'
+        ? {
+            status: nextStatus,
+            rewriteStatus: null,
+            rewriteInstructions: null,
+            rewriteRequestedAt: null,
+            rewriteRequestedBy: null,
+            rewriteError: null,
+          }
+        : { status: nextStatus },
     }),
     ...(parsed.data.status === 'SENT' && thread.approvedResponse
       ? [prisma.csBetaMessage.create({

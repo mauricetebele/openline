@@ -4,6 +4,7 @@ import { serializeAttachments } from './serialize'
 import { getCsBetaMailboxStatus } from './mailbox'
 import { CS_BETA_REWRITE_STALE_MS } from './rewrite'
 import { latestAmazonNoResponseNeededUrl } from './no-response-needed'
+import { csBetaShouldShowProposedResponse } from './needs-reply'
 
 export async function loadCsBetaThreadDetail(id: string) {
   const thread = await prisma.csBetaThread.findUnique({
@@ -42,6 +43,7 @@ export async function loadCsBetaThreadDetail(id: string) {
       ...thread,
       outboundAttachments: serializeAttachments(thread.outboundAttachments),
       amazonNoResponseNeededUrl: latestAmazonNoResponseNeededUrl(thread.messages),
+      showProposedResponse: csBetaShouldShowProposedResponse(thread),
       messages: thread.messages.map(m => ({
         ...m,
         attachments: serializeAttachments(m.attachments),

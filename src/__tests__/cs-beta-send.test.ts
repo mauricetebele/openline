@@ -118,7 +118,14 @@ describe('cs beta sendApprovedCsBetaReply', () => {
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
     expect(mockPrisma.csBetaThread.update).toHaveBeenCalledWith({
       where: { id: THREAD_ID },
-      data: { status: 'SENT' },
+      data: {
+        status: 'SENT',
+        rewriteStatus: null,
+        rewriteInstructions: null,
+        rewriteRequestedAt: null,
+        rewriteRequestedBy: null,
+        rewriteError: null,
+      },
     })
   })
 

@@ -15,6 +15,7 @@ import {
   languageDisplayName,
   normalizeLanguageLabel,
 } from '@/lib/cs-beta/language'
+import { csBetaShouldShowProposedResponse } from '@/lib/cs-beta/needs-reply'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,10 +37,21 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json({ error: 'Invalid body', issues: parsed.error.issues }, { status: 400 })
   }
 
-  const thread = await prisma.csBetaThread.findUnique({ where: { id: params.id }, select: { id: true, status: true } })
+  const thread = await prisma.csBetaThread.findUnique({
+    where: { id: params.id },
+    select: {
+      id: true,
+      status: true,
+      messages: { select: { direction: true, kind: true, receivedAt: true } },
+      sendAttempts: { where: { status: 'SENT' }, select: { status: true, sentAt: true } },
+    },
+  })
   if (!thread) return NextResponse.json({ error: 'Thread not found' }, { status: 404 })
   if (thread.status === 'SENT') {
     return NextResponse.json({ error: 'This thread is already marked sent. Wait for a new buyer message before drafting again.' }, { status: 409 })
+  }
+  if (!csBetaShouldShowProposedResponse(thread)) {
+    return NextResponse.json({ error: 'This thread has no unanswered buyer message. Wait for a new buyer message before drafting again.' }, { status: 409 })
   }
 
   const d = parsed.data
