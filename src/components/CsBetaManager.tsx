@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
   AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, MoreHorizontal, Ban,
+  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, Ban,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 import CsBetaBuyerMessage from './CsBetaBuyerMessage'
@@ -241,14 +241,11 @@ export default function CsBetaManager({
   const [loading, setLoading] = useState(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [guidelines, setGuidelines] = useState<Guideline[]>([])
-  const [sampleBusy, setSampleBusy] = useState(false)
   const [ingestBusy, setIngestBusy] = useState(false)
   const [ingestNotice, setIngestNotice] = useState<string | null>(null)
   const [ingestError, setIngestError] = useState<string | null>(null)
   const [tab, setTab] = useState<'threads' | 'guidelines'>('threads')
-  const [sampleOpen, setSampleOpen] = useState(false)
   const ingestTimers = useRef<number[]>([])
-  const sampleMenuRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const listRequestId = useRef(0)
   const loadedOnce = useRef(false)
@@ -376,29 +373,6 @@ export default function CsBetaManager({
     ingestTimers.current.forEach(id => window.clearTimeout(id))
     ingestTimers.current = []
   }, [])
-  useEffect(() => {
-    if (!sampleOpen) return
-    function onDoc(e: MouseEvent) {
-      if (!sampleMenuRef.current?.contains(e.target as Node)) setSampleOpen(false)
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [sampleOpen])
-
-  async function loadSample() {
-    setSampleBusy(true)
-    try {
-      await fetch('/api/cs-beta/sample', { method: 'POST' })
-      loadList(); loadGuidelines()
-    } finally { setSampleBusy(false); setSampleOpen(false) }
-  }
-  async function clearSample() {
-    setSampleBusy(true)
-    try {
-      await fetch('/api/cs-beta/sample', { method: 'DELETE' })
-      setSelectedId(null); writeThreadParam(null, 'replace'); loadList(); loadGuidelines()
-    } finally { setSampleBusy(false); setSampleOpen(false) }
-  }
 
   async function ingestNow() {
     if (ingestBusy) return
@@ -463,33 +437,6 @@ export default function CsBetaManager({
               title="Refresh"
             >
               <RefreshCcw size={16} />
-            </button>
-            <div className="relative lg:hidden" ref={sampleMenuRef}>
-              <button
-                type="button"
-                onClick={() => setSampleOpen(v => !v)}
-                className="h-11 w-11 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-50 inline-flex items-center justify-center"
-                aria-label="Sample data"
-                aria-expanded={sampleOpen}
-              >
-                {sampleBusy ? <Loader2 size={16} className="animate-spin" /> : <MoreHorizontal size={18} />}
-              </button>
-              {sampleOpen && (
-                <div className="absolute right-0 mt-1 w-48 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-lg z-20 py-1">
-                  <button type="button" onClick={loadSample} disabled={sampleBusy} className="w-full text-left px-3 py-2.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-800">
-                    Load SAMPLE data
-                  </button>
-                  <button type="button" onClick={clearSample} disabled={sampleBusy} className="w-full text-left px-3 py-2.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-800">
-                    Clear SAMPLE data
-                  </button>
-                </div>
-              )}
-            </div>
-            <button type="button" onClick={loadSample} disabled={sampleBusy} className="hidden lg:inline-flex h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50 items-center">
-              {sampleBusy ? <Loader2 size={13} className="animate-spin inline" /> : 'Load SAMPLE data'}
-            </button>
-            <button type="button" onClick={clearSample} disabled={sampleBusy} className="hidden lg:inline-flex h-8 px-2.5 rounded-md border border-gray-300 text-xs font-medium hover:bg-gray-50 items-center">
-              Clear SAMPLE data
             </button>
             <Link
               href={phoneShell ? '/m/cs-beta/holdover' : '/cs-beta/holdover'}
