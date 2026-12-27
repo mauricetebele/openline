@@ -4004,3 +4004,57 @@ model CsBetaHoldoverCustomWindow {
   @@index([startsAt, endsAt])
   @@map("cs_beta_holdover_custom_windows")
 }
+
+// ─── GWS Bot (GoWholesale auto-cart / reserve rules, executed by Nori) ───────
+
+// Singleton global ON/OFF switch for the GWS Bot.
+model GwsBotConfig {
+  id        String   @id @default("default")
+  enabled   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+
+  @@map("gws_bot_config")
+}
+
+// Watched GoWholesale product. `conditionCaps` is a JSON array of
+// { condition: string, maxPrice: number } (validated by conditionCapsSchema in
+// src/lib/gws-bot.ts) so a product + its caps update atomically in one write.
+model GwsBotProduct {
+  id            String         @id @default(cuid())
+  title         String
+  sku           String?
+  baseId        String?
+  url           String?
+  maxQty        Int?
+  enabled       Boolean        @default(true)
+  notes         String?        @db.Text
+  conditionCaps Json           @default("[]")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  runLogs       GwsBotRunLog[]
+
+  @@index([sku])
+  @@index([baseId])
+  @@map("gws_bot_products")
+}
+
+// One row per restock check / action Nori reports.
+model GwsBotRunLog {
+  id           String         @id @default(cuid())
+  productId    String?
+  product      GwsBotProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productTitle String
+  sku          String?
+  url          String?
+  condition    String?
+  unitPrice    Float?
+  qty          Int?
+  status       String
+  note         String?        @db.Text
+  createdAt    DateTime       @default(now())
+
+  @@index([createdAt])
+  @@index([productId])
+  @@map("gws_bot_run_logs")
+}
