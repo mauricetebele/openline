@@ -19,7 +19,7 @@ import {
   Store, Users, FileText, BarChart2, Cpu, Printer, Smartphone, BatteryCharging,
   Plus, PlusCircle, Search, ArrowRightLeft, Settings, History,
   Undo2, Upload, BookOpen, TrendingUp, Archive, CreditCard, FolderOpen, Brain, AlertCircle, Mail,
-  Sparkles, Receipt, Ban, Wrench, KeyRound, MessageSquare, Hash, Activity, Bot, Bell,
+  Sparkles, Receipt, Ban, Wrench, KeyRound, MessageSquare, Hash, Activity, Bot, Bell, ShoppingBasket,
 } from 'lucide-react'
 
 /**
@@ -213,6 +213,7 @@ const NAV_ITEMS: NavTopItem[] = [
       { href: '/audit',              label: 'Audit Log',          icon: ClipboardList },
       { href: '/cron-status',        label: 'Cron Status',        icon: Activity },
       { href: '/nori',               label: 'Nori',               icon: Bot },
+      { href: '/gws-bot',            label: 'GWS Bot',            icon: ShoppingBasket },
     ],
   },
   {
