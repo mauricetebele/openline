@@ -310,6 +310,53 @@ function MarketplaceChip({ source }: { source?: string }) {
   )
 }
 
+/**
+ * A faint, right-anchored marketplace glyph washed across the whole row — a quiet
+ * brand watermark (Amazon smile / Back Market brackets / OLM swoosh) that reads in
+ * both light and dark themes without hurting legibility.
+ */
+function rowWatermarkStyle(source?: string): React.CSSProperties {
+  const url = (svg: string) => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
+  let image: string | null = null
+  if (source === 'backmarket') {
+    image = url(`<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0.72 182 166.32'><path d='M167.45.72H14.55C6.51.72 0 7.21 0 15.23v136.58c0 8.02 6.51 14.51 14.55 14.51h152.9c8.03 0 14.55-6.5 14.55-14.51V15.23C182 7.22 175.49.72 167.45.72ZM99.14 133.69H69.13c-.96 0-1.87-.38-2.55-1.06L18.54 84.59c-.59-.59-.59-1.55 0-2.15L66.58 34.4c.68-.68 1.59-1.06 2.55-1.06h30.01c.82 0 1.23.99.65 1.56L52.25 82.44c-.59.59-.59 1.55 0 2.15l47.54 47.54c.58.58.17 1.56-.65 1.56Zm16.04-49.1 47.54 47.54c.58.58.17 1.56-.65 1.56h-30.01c-.96 0-1.87-.38-2.55-1.06L81.47 84.58c-.59-.59-.59-1.55 0-2.15l48.04-48.04c.68-.68 1.59-1.06 2.55-1.06h30.01c.82 0 1.23.99.65 1.56l-47.54 47.54c-.59.59-.59 1.55 0 2.15Z' fill='#16c79a' fill-opacity='0.12'/></svg>`)
+  } else if (source === 'wholesale') {
+    image = url(`<svg xmlns='http://www.w3.org/2000/svg' width='140' height='90' viewBox='0 0 60 40'><path d='M10 28 C20 34 38 6 50 12' stroke='#10b981' stroke-opacity='0.16' stroke-width='3' fill='none' stroke-linecap='round'/><circle cx='9' cy='27.5' r='4' stroke='#10b981' stroke-opacity='0.16' stroke-width='2' fill='none'/><circle cx='50.5' cy='12' r='4' stroke='#10b981' stroke-opacity='0.16' stroke-width='2' fill='none'/></svg>`)
+  } else if (source === 'amazon') {
+    image = url(`<svg xmlns='http://www.w3.org/2000/svg' width='120' height='34'><path d='M6 12 C34 34 86 34 114 12' stroke='#FF9900' stroke-opacity='0.14' stroke-width='4' fill='none' stroke-linecap='round'/><path d='M104 5 L114 12 L104 19' stroke='#FF9900' stroke-opacity='0.14' stroke-width='3.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>`)
+  }
+  if (!image) return {}
+  return { backgroundImage: image, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 14px center', backgroundSize: 'auto 58%' }
+}
+
+/** Compact filter dropdown: a pill trigger that opens a small popover of options. */
+function FilterDropdown({ label, active, badge, children }: { label: string; active?: boolean; badge?: number; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', h)
+    return () => document.removeEventListener('mousedown', h)
+  }, [open])
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" onClick={() => setOpen(o => !o)}
+        className={clsx('flex items-center gap-1.5 h-8 px-3 rounded-full text-[11px] font-medium border transition-colors',
+          active ? 'bg-amazon-blue text-white border-amazon-blue shadow-sm' : 'bg-slate-50 text-gray-600 border-slate-200 hover:border-slate-300 hover:text-gray-800')}>
+        <span>{label}</span>
+        {badge ? <span className={clsx('inline-flex items-center justify-center min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-bold', active ? 'bg-white/90 text-amazon-blue' : 'bg-amazon-blue text-white')}>{badge}</span> : null}
+        <ChevronDown size={12} className={clsx('transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="absolute z-30 mt-1 left-0 min-w-[190px] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-lg p-1.5">
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── localStorage helpers ─────────────────────────────────────────────────────
 
 const PKG_KEY  = 'ss_package'
@@ -8708,65 +8755,65 @@ export default function UnshippedOrders() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {([
-              { key: 'all',         label: 'All' },
-              { key: 'amazon',      label: 'Amazon' },
-              { key: 'backmarket',  label: 'Back Market' },
-              { key: 'wholesale',   label: 'Wholesale' },
-              { key: 'accessorial', label: 'Accessorial' },
-            ] as const).map(ch => (
-              <button key={ch.key} onClick={() => setFilterChannel(ch.key)}
-                className={clsx('px-3 py-1.5 rounded-full text-[11px] font-medium transition-colors',
-                  filterChannel === ch.key
-                    ? 'bg-amazon-blue text-white shadow-sm'
-                    : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700')}>
-                {ch.label}
-              </button>
-            ))}
-            <label className={clsx(
-              'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none ml-1',
-              filterPrime
-                ? 'bg-[#00A8E0] text-white'
-                : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700',
-            )}>
-              <input type="checkbox" checked={filterPrime} onChange={e => setFilterPrime(e.target.checked)} className="sr-only" />
-              <span className="italic font-black tracking-wider text-[10px]">prime</span>
-            </label>
-            <label className={clsx(
-              'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
-              filterMultiQty
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700',
-            )} title="Show only orders with more than one unit (across all line items)">
-              <input type="checkbox" checked={filterMultiQty} onChange={e => setFilterMultiQty(e.target.checked)} className="sr-only" />
-              <Layers size={11} />
-              <span>Multi-Qty</span>
-            </label>
-            {(activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting') && (
-              <label className={clsx(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
-                filterDueToday
-                  ? 'bg-red-600 text-white'
-                  : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700',
-              )} title="Show only orders whose ship-by date is today or overdue">
-                <input type="checkbox" checked={filterDueToday} onChange={e => setFilterDueToday(e.target.checked)} className="sr-only" />
-                <Clock size={11} />
-                <span>Ship By Today</span>
-              </label>
-            )}
-            {(activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting') && (
-              <label className={clsx(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors select-none',
-                filterAutoSkipped
-                  ? 'bg-amber-500 text-white'
-                  : 'bg-slate-50 text-gray-500 border border-slate-200 hover:border-slate-300 hover:text-gray-700',
-              )} title="Show only orders Auto Process skipped (flagged as requiring manual processing)">
-                <input type="checkbox" checked={filterAutoSkipped} onChange={e => setFilterAutoSkipped(e.target.checked)} className="sr-only" />
-                <AlertTriangle size={11} />
-                <span>Auto Process Skipped</span>
-              </label>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Channel — single-select */}
+            {(() => {
+              const CHANNELS = [
+                { key: 'all', label: 'All' },
+                { key: 'amazon', label: 'Amazon' },
+                { key: 'backmarket', label: 'Back Market' },
+                { key: 'wholesale', label: 'Wholesale' },
+                { key: 'accessorial', label: 'Accessorial' },
+              ] as const
+              const cur = CHANNELS.find(c => c.key === filterChannel) ?? CHANNELS[0]
+              return (
+                <FilterDropdown label={`Channel: ${cur.label}`} active={filterChannel !== 'all'}>
+                  {CHANNELS.map(c => (
+                    <button key={c.key} type="button" onClick={() => setFilterChannel(c.key)}
+                      className={clsx('w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-gray-50 dark:hover:bg-gray-800',
+                        filterChannel === c.key ? 'text-amazon-blue font-semibold' : 'text-gray-700 dark:text-gray-200')}>
+                      <span className={clsx('w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0', filterChannel === c.key ? 'border-amazon-blue' : 'border-gray-300')}>
+                        {filterChannel === c.key && <span className="w-1.5 h-1.5 rounded-full bg-amazon-blue" />}
+                      </span>
+                      {c.label}
+                    </button>
+                  ))}
+                </FilterDropdown>
+              )
+            })()}
+
+            {/* Attributes — multi-select toggles */}
+            {(() => {
+              const tabOk = activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting'
+              const count = [filterPrime, filterMultiQty, tabOk && filterDueToday, tabOk && filterAutoSkipped].filter(Boolean).length
+              const rowCls = 'flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200'
+              const box = 'rounded border-gray-300 text-amazon-blue focus:ring-amazon-blue'
+              return (
+                <FilterDropdown label="Filters" active={count > 0} badge={count || undefined}>
+                  <label className={rowCls}>
+                    <input type="checkbox" checked={filterPrime} onChange={e => setFilterPrime(e.target.checked)} className={box} />
+                    <span className="italic font-black tracking-wider text-[10px] text-[#00A8E0]">prime</span>
+                  </label>
+                  <label className={rowCls} title="Orders with more than one unit across all line items">
+                    <input type="checkbox" checked={filterMultiQty} onChange={e => setFilterMultiQty(e.target.checked)} className={box} />
+                    <Layers size={12} /> <span>Multi-Qty</span>
+                  </label>
+                  {tabOk && (
+                    <label className={rowCls} title="Ship-by date is today or overdue">
+                      <input type="checkbox" checked={filterDueToday} onChange={e => setFilterDueToday(e.target.checked)} className={box} />
+                      <Clock size={12} /> <span>Ship By Today</span>
+                    </label>
+                  )}
+                  {tabOk && (
+                    <label className={rowCls} title="Orders Auto Process skipped (flagged as requiring manual processing)">
+                      <input type="checkbox" checked={filterAutoSkipped} onChange={e => setFilterAutoSkipped(e.target.checked)} className={box} />
+                      <AlertTriangle size={12} /> <span>Auto Process Skipped</span>
+                    </label>
+                  )}
+                </FilterDropdown>
+              )
+            })()}
+
             {(activeTab === 'pending' || activeTab === 'unshipped') && (
               <select value={filterPkgPreset} onChange={e => setFilterPkgPreset(e.target.value as 'all' | 'assigned' | 'unassigned')}
                 className="h-8 rounded-full border border-slate-200 px-3 text-[11px] bg-slate-50 focus:outline-none focus:ring-2 focus:ring-amazon-blue/20">
@@ -9219,6 +9266,7 @@ export default function UnshippedOrders() {
                 <tr key={order.id}
                   data-row-idx={rowIdx}
                   onMouseEnter={() => extendRowDrag(rowIdx)}
+                  style={rowWatermarkStyle(order.orderSource)}
                   className={clsx(
                   'border-b border-slate-100 dark:border-gray-800 last:border-0 transition-colors align-middle',
                   // Drag-selection highlight: a strong indigo tint + left accent bar
