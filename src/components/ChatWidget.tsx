@@ -78,6 +78,9 @@ export default function ChatWidget() {
   const [pushState, setPushState] = useState<PushState | 'unknown'>('unknown')
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  // Only auto-scroll to the newest message when the user is already at the bottom,
+  // so reading older/long messages isn't interrupted by the 3s poll.
+  const nearBottomRef = useRef(true)
   const fileRef = useRef<HTMLInputElement>(null)
   const prevUnread = useRef(0)
   // Per-sender newest nudge timestamp we've already alerted on. Dedupes across the
@@ -198,6 +201,7 @@ export default function ChatWidget() {
   }, [pollRoster, maybeAlert])
 
   function openConversation(userId: string) {
+    nearBottomRef.current = true
     setActiveId(userId); setSearch(''); setViewMode('latest'); setMessages([])
     setConversationId(isGroupKey(userId) ? groupIdOf(userId) : null)
     setOpen(true)
@@ -214,9 +218,12 @@ export default function ChatWidget() {
     return () => clearInterval(id)
   }, [open, activeId, loadConversation])
 
-  // Keep scrolled to the newest message in latest view.
+  // Keep scrolled to the newest message in latest view — but only if the user is
+  // already near the bottom (don't yank them down while reading older messages).
   useEffect(() => {
-    if (viewMode === 'latest' && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    if (viewMode === 'latest' && scrollRef.current && nearBottomRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
   }, [messages, viewMode])
 
   async function send() {
@@ -238,6 +245,7 @@ export default function ChatWidget() {
       })
       if (r.ok) {
         const m = await r.json() as ChatMsg
+        nearBottomRef.current = true // my own send should scroll into view
         setMessages(prev => [...prev, { ...m, reactions: m.reactions ?? [] }])
         setText(''); if (fileRef.current) fileRef.current.value = ''
         setViewMode('latest')
@@ -436,7 +444,9 @@ export default function ChatWidget() {
                   <button onClick={() => { setSearch(''); setViewMode('latest'); if (activeId) loadConversation(activeId) }} className="text-[11px] text-amazon-blue py-1 hover:underline shrink-0">← Back to latest messages</button>
                 )}
 
-                <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-2 space-y-2 bg-gray-50/50 dark:bg-gray-900">
+                <div ref={scrollRef}
+                  onScroll={e => { const el = e.currentTarget; nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}
+                  className="flex-1 overflow-y-auto px-3 py-2 space-y-2 bg-gray-50/50 dark:bg-gray-900">
                   {loadingMsgs ? <div className="flex justify-center py-6"><Loader2 size={16} className="animate-spin text-gray-400" /></div>
                     : messages.length === 0 ? <div className="text-center text-xs text-gray-400 py-6">{viewMode === 'search' ? 'No matches.' : 'No messages yet. Say hi 👋'}</div>
                     : messages.map(m => m.kind === 'NUDGE' ? (

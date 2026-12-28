@@ -65,6 +65,7 @@ export default function MobileChat() {
   const [pushState, setPushState] = useState<PushState | 'unknown'>('unknown')
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const nearBottomRef = useRef(true) // only auto-scroll when already at the bottom
   const fileRef = useRef<HTMLInputElement>(null)
   const alertedNudges = useRef<Map<string, string>>(new Map())
   const activeIdRef = useRef<string | null>(null); activeIdRef.current = activeId
@@ -162,6 +163,7 @@ export default function MobileChat() {
   }, [pollRoster, maybeAlert])
 
   function openConversation(key: string) {
+    nearBottomRef.current = true
     setActiveId(key); setSearch(''); setViewMode('latest'); setMessages([])
     setConversationId(isGroupKey(key) ? groupIdOf(key) : null)
     loadConversation(key)
@@ -194,7 +196,9 @@ export default function MobileChat() {
   }, [activeId, loadConversation])
 
   useEffect(() => {
-    if (viewMode === 'latest' && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    if (viewMode === 'latest' && scrollRef.current && nearBottomRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
   }, [messages, viewMode])
 
   async function send() {
@@ -217,6 +221,7 @@ export default function MobileChat() {
       if (r.ok) {
         const m = await r.json() as ChatMsg
         if (m.senderName) myNameRef.current = m.senderName
+        nearBottomRef.current = true
         setMessages(prev => [...prev, { ...m, reactions: m.reactions ?? [] }])
         setText(''); if (fileRef.current) fileRef.current.value = ''
         setViewMode('latest')
@@ -389,7 +394,9 @@ export default function MobileChat() {
             <button onClick={() => { setSearch(''); setViewMode('latest'); if (activeId) loadConversation(activeId) }} className="text-xs text-amazon-blue py-1.5 bg-white border-b border-gray-100 shrink-0">← Back to latest messages</button>
           )}
 
-          <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
+          <div ref={scrollRef}
+            onScroll={e => { const el = e.currentTarget; nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}
+            className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
             {loadingMsgs ? <div className="flex justify-center py-8"><Loader2 size={18} className="animate-spin text-gray-400" /></div>
               : messages.length === 0 ? <div className="text-center text-sm text-gray-400 py-8">{viewMode === 'search' ? 'No matches.' : 'No messages yet. Say hi 👋'}</div>
               : messages.map(m => m.kind === 'NUDGE' ? (
