@@ -15,6 +15,7 @@ import {
   MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
+import { ChatMessageBody } from '@/components/ChatMessageBody'
 import { ChatMessageReactions } from '@/components/ChatMessageReactions'
 import { applyOptimisticReaction, type ChatReactionEmoji, type ChatReactionSummary } from '@/lib/chat-reactions'
 import { postChatVisibility } from '@/lib/chat-visibility-client'
@@ -350,7 +351,7 @@ export default function ChatWidget() {
 
       {/* DOCKED PANEL — opens from the TopNav button; close to redock */}
       {open && (
-        <div className="fixed z-[900] select-none bottom-4 right-4 max-w-[calc(100vw-2rem)]">
+        <div className="fixed z-[900] bottom-4 right-4 max-w-[calc(100vw-2rem)]">
           <div className="flex flex-col rounded-2xl bg-white dark:bg-gray-900 shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden" style={{ width: `min(${PANEL_W}px, calc(100vw - 2rem))`, height: `min(${PANEL_H}px, calc(100vh - 5rem))` }}>
             {/* Header */}
             <div className="flex items-center gap-2 px-3 py-2.5 bg-amazon-blue text-white shrink-0">
@@ -454,9 +455,10 @@ export default function ChatWidget() {
                     ) : (
                       <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
                         <div className={clsx('max-w-[78%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
-                          <div className={clsx('rounded-2xl px-3 py-1.5 text-sm', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-sm')}>
+                          <div className={clsx('rounded-2xl px-3 py-1.5 text-sm select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-sm')}
+                            style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}>
                             {activeGroup && !m.mine && <div className="text-[10px] font-semibold text-indigo-500 dark:text-indigo-400 mb-0.5">{m.senderName}</div>}
-                            {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
+                            {m.body && <ChatMessageBody text={m.body} mine={m.mine} />}
                             {m.fileUrl && (
                               <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-xs underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
                                 <Paperclip size={12} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
