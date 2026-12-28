@@ -261,35 +261,6 @@ function SyncProgressRow({ label, job, color, indeterminateText, completedText }
   )
 }
 
-function AmazonSmileIcon() {
-  // Amazon wordmark + smile arrow badge
-  return (
-    <span
-      title="Amazon order"
-      aria-label="Amazon"
-      className="inline-flex flex-col items-center leading-none select-none"
-      style={{ gap: 0 }}
-    >
-      {/* "amazon" text in dark slate, condensed */}
-      <span style={{
-        fontFamily: 'Arial, sans-serif',
-        fontWeight: 900,
-        fontSize: 8,
-        letterSpacing: '-0.3px',
-        color: '#232F3E',
-        lineHeight: 1,
-      }}>
-        amazon
-      </span>
-      {/* Orange smile arrow */}
-      <svg width="22" height="6" viewBox="0 0 22 6" fill="none" style={{ marginTop: -1 }}>
-        <path d="M1 4C6 7.5 16 7.5 21 4" stroke="#FF9900" strokeWidth="2.2" strokeLinecap="round" fill="none"/>
-        <path d="M17.5 2.5L21 4L17.5 5.5" stroke="#FF9900" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
-      </svg>
-    </span>
-  )
-}
-
 function PrimeBadge() {
   return (
     <span className="inline-flex items-center text-[7px] font-black italic tracking-wider bg-[#00A8E0] text-white px-1 py-px rounded" title="Amazon Prime">
@@ -306,22 +277,36 @@ function BackMarketIcon({ size = 16, className = '' }: { size?: number; classNam
   )
 }
 
-function BackMarketBadge() {
+/**
+ * Unified marketplace chip for a grid row — one quiet, consistent rounded badge
+ * per source with the brand glyph on a soft gradient. Smoother and more refined
+ * than the old inline wordmark/logo.
+ */
+function MarketplaceChip({ source }: { source?: string }) {
+  const base = 'inline-flex items-center justify-center shrink-0 rounded-md shadow-sm select-none h-5'
+  if (source === 'wholesale') {
+    return (
+      <span className={clsx(base, 'w-5 bg-emerald-50 ring-1 ring-emerald-200')} title="Wholesale order">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logos/olm-icon.svg" alt="OLM" className="w-3.5 h-3.5" />
+      </span>
+    )
+  }
+  if (source === 'backmarket') {
+    return (
+      <span className={clsx(base, 'w-5 bg-gradient-to-br from-[#123a6b] to-[#0a1f3d] ring-1 ring-white/10')} title="Back Market order">
+        <BackMarketIcon size={12} className="text-[#17e3b4]" />
+      </span>
+    )
+  }
+  // Amazon — dark chip with the orange smile arrow (no cramped wordmark).
   return (
-    <span
-      title="Back Market order"
-      aria-label="Back Market"
-      className="inline-flex items-center justify-center shrink-0 select-none"
-    >
-      <BackMarketIcon size={16} />
+    <span className={clsx(base, 'w-[26px] bg-gradient-to-br from-[#2b3a4e] to-[#232F3E] ring-1 ring-white/10')} title="Amazon order" aria-label="Amazon">
+      <svg width="15" height="7" viewBox="0 0 22 7" fill="none" aria-hidden>
+        <path d="M1 3.4C6 6.9 16 6.9 21 3.4" stroke="#FF9900" strokeWidth="2.3" strokeLinecap="round" fill="none" />
+        <path d="M17.6 1.9L21 3.4L17.6 5" stroke="#FF9900" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      </svg>
     </span>
-  )
-}
-
-function WholesaleIcon() {
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src="/logos/olm-icon.svg" alt="OLM" title="Wholesale order" className="w-5 h-5 shrink-0 select-none" />
   )
 }
 
@@ -9270,7 +9255,7 @@ export default function UnshippedOrders() {
                   <td className="px-3 py-2 whitespace-nowrap">
                     {order.orderSource === 'wholesale' ? (
                       <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1.5">
-                        <WholesaleIcon />
+                        <MarketplaceChip source="wholesale" />
                         <span className="text-xs font-semibold text-emerald-700">
                           {order.wholesaleOrderNumber ?? order.amazonOrderId}
                         </span>
@@ -9285,7 +9270,7 @@ export default function UnshippedOrders() {
                             }
                             <Eye size={10} className="text-gray-300 group-hover:text-amazon-blue transition-colors" />
                           </button>
-                          {order.orderSource === 'backmarket' ? <BackMarketBadge /> : <AmazonSmileIcon />}
+                          <MarketplaceChip source={order.orderSource} />
                           {isMystery && (
                             <span title="BackMarket MYSTERY / quality-check order — ships to their audit facility (41 Union Square West). Handle with extra care and ship on time." className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-fuchsia-600 text-white px-1 py-px rounded animate-pulse whitespace-nowrap">
                               <AlertTriangle size={8} /> MYSTERY
