@@ -598,6 +598,19 @@ function ThreadListRow({
   const buyer = t.buyerName || t.buyerAlias
   const subject = t.subject?.trim() || '(No subject)'
   const rewriting = t.rewriteStatus === 'PENDING'
+  // Flash "Rewriting Complete" for a few seconds when a rewrite finishes
+  // (status goes PENDING → null/cleared on success).
+  const [justDone, setJustDone] = useState(false)
+  const prevRewrite = useRef(t.rewriteStatus)
+  useEffect(() => {
+    const was = prevRewrite.current
+    prevRewrite.current = t.rewriteStatus
+    if (was === 'PENDING' && t.rewriteStatus !== 'PENDING' && t.rewriteStatus !== 'FAILED') {
+      setJustDone(true)
+      const to = window.setTimeout(() => setJustDone(false), 6000)
+      return () => window.clearTimeout(to)
+    }
+  }, [t.rewriteStatus])
   const messageType = t.messageType || classifyCsBetaMessageType({
     amazonOrderId: t.amazonOrderId,
     subject: t.subject,
@@ -620,8 +633,8 @@ function ThreadListRow({
       </div>
       <div className="mt-0.5 flex items-center gap-2 min-w-0">
         <span className="text-xs text-gray-600 dark:text-gray-300 truncate min-w-0">{subject}</span>
-        {rewriting && <RewritingBadge className="ml-auto" />}
-        <span className={clsx('shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', rewriting ? '' : 'ml-auto', STATUS_CLASS[t.status])}>
+        {rewriting ? <RewritingBadge className="ml-auto" /> : justDone ? <RewritingCompleteBadge className="ml-auto" /> : null}
+        <span className={clsx('shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', rewriting || justDone ? '' : 'ml-auto', STATUS_CLASS[t.status])}>
           {STATUS_LABEL[t.status]}
         </span>
       </div>
@@ -648,6 +661,16 @@ function RewritingBadge({ className }: { className?: string }) {
     <span className={clsx('inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200 font-semibold shrink-0', className)}>
       <PenLine size={11} className="animate-pen-write" />
       Rewriting…
+    </span>
+  )
+}
+
+/** Brief green confirmation shown right after a rewrite finishes. */
+function RewritingCompleteBadge({ className }: { className?: string }) {
+  return (
+    <span className={clsx('inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200 font-semibold shrink-0', className)}>
+      <CheckCircle2 size={11} />
+      Rewriting Complete
     </span>
   )
 }
@@ -1232,6 +1255,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300"><Sparkles size={14} /></span>
               Maximus&rsquo; Proposed Response
               {(rewritePending || rewriteBusy) && <RewritingBadge />}
+              {!rewritePending && !rewriteBusy && rewriteNotice && <RewritingCompleteBadge />}
               {t.confidence != null && (
                 <span className={clsx('ml-auto text-[10px] px-1.5 py-0.5 rounded-full font-semibold', t.confidence >= 80 ? 'bg-green-100 text-green-800' : t.confidence >= 60 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800')}>
                   {t.confidence}% confidence
