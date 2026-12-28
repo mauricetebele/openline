@@ -1,6 +1,7 @@
 /**
  * Chat presence: lastSeenAt window for real users, always-online rule for
- * Maximus, and the chat roster/nudge routes applying that rule.
+ * Maximus, Nori always-online on the roster (from main), and nudge using
+ * the Maximus presence helper.
  */
 const NOW = Date.parse('2026-12-28T12:00:00.000Z')
 const RECENT = new Date(NOW - 60_000)
@@ -67,10 +68,7 @@ describe('isChatUserOnline', () => {
     expect(isChatUserOnline({ email: 'Maximus@Openline.us', lastSeenAt: STALE }, NOW)).toBe(true)
   })
 
-  it('keeps Nori and other users on the lastSeenAt window', () => {
-    expect(isChatUserOnline({ email: 'nori@openline.us', lastSeenAt: null }, NOW)).toBe(false)
-    expect(isChatUserOnline({ email: 'nori@openline.us', lastSeenAt: STALE }, NOW)).toBe(false)
-    expect(isChatUserOnline({ email: 'nori@openline.us', lastSeenAt: RECENT }, NOW)).toBe(true)
+  it('keeps real users on the lastSeenAt window', () => {
     expect(isChatUserOnline({ email: 'maurice@openline.us', lastSeenAt: RECENT }, NOW)).toBe(true)
     expect(isChatUserOnline({ email: 'maurice@openline.us', lastSeenAt: STALE }, NOW)).toBe(false)
     expect(isChatUserOnline({ email: 'maurice@openline.us', lastSeenAt: null }, NOW)).toBe(false)
@@ -95,7 +93,7 @@ describe('GET /api/chat/users presence', () => {
     jest.restoreAllMocks()
   })
 
-  it('reports Maximus online with no lastSeenAt, and leaves Nori offline', async () => {
+  it('reports Maximus and Nori online with no lastSeenAt', async () => {
     mockPrisma.user.findMany.mockResolvedValue([
       { id: 'user-maximus', name: 'Maximus', email: 'maximus@openline.us', lastSeenAt: null },
       { id: 'user-nori', name: 'Nori', email: 'nori@openline.us', lastSeenAt: null },
@@ -109,7 +107,7 @@ describe('GET /api/chat/users presence', () => {
     const byEmail = Object.fromEntries(body.users.map(u => [u.email, u.online]))
 
     expect(byEmail['maximus@openline.us']).toBe(true)
-    expect(byEmail['nori@openline.us']).toBe(false)
+    expect(byEmail['nori@openline.us']).toBe(true)
     expect(byEmail['alex@openline.us']).toBe(true)
     expect(byEmail['sam@openline.us']).toBe(false)
   })

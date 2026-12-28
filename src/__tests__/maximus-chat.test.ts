@@ -366,6 +366,10 @@ describe('POST /api/chat/messages Maximus webhook', () => {
         participants: [{ lastReadAt: null }],
       })
       .mockResolvedValueOnce({
+        id: GROUP_ID, isGroup: true, title: 'Ops', user1Id: null, user2Id: null,
+        participants: [{ userId: MURRAY.id }, { userId: OTHER.id }],
+      })
+      .mockResolvedValueOnce({
         id: GROUP_ID, isGroup: true, user1Id: null, user2Id: null,
       })
 
