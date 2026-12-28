@@ -14,6 +14,7 @@ import { prisma } from '@/lib/prisma'
 import { canChat, getOrCreateConversation, getAccessibleConversation } from '@/lib/chat'
 import { notifyNoriChat } from '@/lib/nori'
 import { shouldNotifyNoriChat } from '@/lib/nori-chat'
+import { maybeDispatchMaximusChatWebhook } from '@/lib/maximus-chat'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -147,6 +148,17 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[nori-chat] DM detection failed', err)
   }
+
+  // Murray → Maximus 1:1 DM only. Failures never fail the chat send.
+  await maybeDispatchMaximusChatWebhook({
+    conversationId,
+    senderId: me.dbId,
+    senderEmail: me.email,
+    senderName: me.name,
+    messageId: msg.id,
+    body: msg.body ?? '',
+    createdAt: msg.createdAt,
+  })
 
   return NextResponse.json({
     id: msg.id, senderId: me.dbId, senderName: me.name, mine: true, kind: 'MESSAGE',

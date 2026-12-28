@@ -27,6 +27,8 @@ const PUBLIC_PATHS = [
   '/api/nori/chat',
   // Maximus CS Beta ingest/draft/feedback — Bearer auth (MAXIMUS_CS_BETA_KEY).
   '/api/maximus/cs-beta',
+  // Maximus 1:1 Team Chat DM with Murray — same Bearer auth (MAXIMUS_CS_BETA_KEY).
+  '/api/maximus/chat',
 ]
 
 function isCsBetaAlertsPath(pathname: string): boolean {
