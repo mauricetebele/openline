@@ -289,13 +289,14 @@ export default function DeviceDiagnostics() {
               <th className="px-3 py-2 text-left font-semibold">Serial</th>
               <th className="px-3 py-2 text-left font-semibold">IMEI</th>
               <th className="px-3 py-2 text-left font-semibold">Scanned</th>
+              <th className="px-3 py-2 text-right font-semibold">Report</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
             {loading && rows.length === 0 ? (
-              <tr><td colSpan={6} className="px-3 py-8 text-center text-gray-400"><RefreshCcw size={15} className="animate-spin inline" /></td></tr>
+              <tr><td colSpan={7} className="px-3 py-8 text-center text-gray-400"><RefreshCcw size={15} className="animate-spin inline" /></td></tr>
             ) : rows.length === 0 ? (
-              <tr><td colSpan={6} className="px-3 py-8 text-center text-gray-400">{search ? 'No matches.' : 'No scans recorded yet.'}</td></tr>
+              <tr><td colSpan={7} className="px-3 py-8 text-center text-gray-400">{search ? 'No matches.' : 'No scans recorded yet.'}</td></tr>
             ) : rows.map((r, i) => {
               const rv = verdictFor(r.batteryHealthPct, passThreshold, fairThreshold)
               return (
@@ -311,6 +312,12 @@ export default function DeviceDiagnostics() {
                   <td className="px-3 py-2 font-mono text-gray-500 dark:text-gray-400">{r.serialNumber ?? '—'}</td>
                   <td className="px-3 py-2 font-mono text-gray-500 dark:text-gray-400">{r.imei ?? '—'}</td>
                   <td className="px-3 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{fmtWhen(r.createdAt)}</td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                    {(r.imei || r.serialNumber) && (
+                      <a href={`/device-report?q=${encodeURIComponent(r.imei ?? r.serialNumber ?? '')}`} target="_blank" rel="noopener noreferrer"
+                        onClick={e => e.stopPropagation()} className="text-amazon-blue hover:underline">Report</a>
+                    )}
+                  </td>
                 </tr>
               )
             })}
