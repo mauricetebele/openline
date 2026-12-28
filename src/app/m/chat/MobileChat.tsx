@@ -13,6 +13,7 @@ import {
   MessageSquare, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, ArrowLeft, Users, Plus, Check,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
+import { ChatMessageBody } from '@/components/ChatMessageBody'
 import { ChatMessageReactions } from '@/components/ChatMessageReactions'
 import { applyOptimisticReaction, type ChatReactionEmoji, type ChatReactionSummary } from '@/lib/chat-reactions'
 import { postChatVisibility } from '@/lib/chat-visibility-client'
@@ -395,6 +396,7 @@ export default function MobileChat() {
           )}
 
           <div ref={scrollRef}
+            data-ptr-ignore=""
             onScroll={e => { const el = e.currentTarget; nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}
             className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
             {loadingMsgs ? <div className="flex justify-center py-8"><Loader2 size={18} className="animate-spin text-gray-400" /></div>
@@ -404,9 +406,10 @@ export default function MobileChat() {
               ) : (
                 <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
                   <div className={clsx('max-w-[80%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
-                    <div className={clsx('rounded-2xl px-3.5 py-2 text-[15px]', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}>
+                    <div className={clsx('rounded-2xl px-3.5 py-2 text-[15px] select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}
+                      style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}>
                       {activeGroup && !m.mine && <div className="text-[11px] font-semibold text-indigo-500 mb-0.5">{m.senderName}</div>}
-                      {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
+                      {m.body && <ChatMessageBody text={m.body} mine={m.mine} />}
                       {m.fileUrl && (
                         <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-sm underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
                           <Paperclip size={13} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
