@@ -11,7 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
-import { canChat, getOrCreateConversation, PRESENCE_WINDOW_MS } from '@/lib/chat'
+import { canChat, getOrCreateConversation, isChatUserOnline } from '@/lib/chat'
 import { sendPushToUser } from '@/lib/push'
 import { resend } from '@/lib/resend'
 
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
   await prisma.chatConversation.update({ where: { id: conversationId }, data: { lastMessageAt: new Date() } })
 
   // Reach them off-site when they're not actively on the app right now.
-  const online = !!target.lastSeenAt && Date.now() - target.lastSeenAt.getTime() < PRESENCE_WINDOW_MS
+  const online = isChatUserOnline(target)
   if (!online) await alertAwayUser(target, me.name ?? 'A teammate')
 
   return NextResponse.json({ ok: true, id: msg.id, awayAlerted: !online })

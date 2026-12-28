@@ -1,15 +1,16 @@
 /**
  * GET /api/chat/users
  * Company roster for the chat widget: every other internal user with presence
- * (online if seen < 5 min), per-user unread count, last-message time, and whether
- * that user just sent me a NUDGE (Request Immediate Attention) I haven't seen.
+ * (online if seen < 5 min, or an always-online bot), per-user unread count,
+ * last-message time, and whether that user just sent me a NUDGE (Request
+ * Immediate Attention) I haven't seen.
  * Polled by the widget (~4s) so it doubles as the presence/unread/nudge feed.
  */
 import { NextResponse } from 'next/server'
 import { $Enums } from '@prisma/client'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
-import { canChat, CHAT_ROLES, PRESENCE_WINDOW_MS } from '@/lib/chat'
+import { canChat, CHAT_ROLES, isChatUserOnline } from '@/lib/chat'
 
 const CHAT_ROLE_ENUM = CHAT_ROLES as $Enums.UserRole[]
 
@@ -50,7 +51,7 @@ export async function GET() {
     id: u.id,
     name: u.name,
     email: u.email,
-    online: !!u.lastSeenAt && now - u.lastSeenAt.getTime() < PRESENCE_WINDOW_MS,
+    online: isChatUserOnline(u, now),
     lastSeenAt: u.lastSeenAt?.toISOString() ?? null,
     unread: unreadBySender.get(u.id) ?? 0,
     nudgeAt: nudgeBySender.get(u.id) ?? null,

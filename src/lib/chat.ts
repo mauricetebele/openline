@@ -18,6 +18,36 @@ export function canChat(user: Pick<AuthUser, 'role' | 'secondaryRoles'>): boolea
 /** Online if seen within the last 5 minutes. */
 export const PRESENCE_WINDOW_MS = 5 * 60_000
 
+/**
+ * Bot accounts that post via server APIs and never log in through the browser,
+ * so `User.lastSeenAt` never updates. Chat presence treats these emails as
+ * always online. Add another bot email here to extend the rule.
+ */
+export const ALWAYS_ONLINE_BOT_EMAILS = ['maximus@openline.us'] as const
+
+/** True when `email` is an always-online chat bot (case-insensitive). */
+export function isAlwaysOnlineBot(email: string | null | undefined): boolean {
+  const normalized = (email ?? '').trim().toLowerCase()
+  if (!normalized) return false
+  return (ALWAYS_ONLINE_BOT_EMAILS as readonly string[]).includes(normalized)
+}
+
+/**
+ * Chat presence: always-online bots are online regardless of lastSeenAt;
+ * everyone else is online if seen within PRESENCE_WINDOW_MS.
+ */
+export function isChatUserOnline(
+  user: { email?: string | null; lastSeenAt?: Date | string | null },
+  now = Date.now(),
+): boolean {
+  if (isAlwaysOnlineBot(user.email)) return true
+  if (!user.lastSeenAt) return false
+  const seen = user.lastSeenAt instanceof Date
+    ? user.lastSeenAt.getTime()
+    : new Date(user.lastSeenAt).getTime()
+  return Number.isFinite(seen) && now - seen < PRESENCE_WINDOW_MS
+}
+
 /** Normalize an unordered user pair to (user1Id, user2Id) by lexical order. */
 export function normalizePair(a: string, b: string): { user1Id: string; user2Id: string } {
   return a < b ? { user1Id: a, user2Id: b } : { user1Id: b, user2Id: a }
