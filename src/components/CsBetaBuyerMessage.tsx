@@ -28,14 +28,13 @@ export default function CsBetaBuyerMessage({ bodyText }: { bodyText: string }) {
   const before = normalized.slice(0, idx)
   const mid = normalized.slice(idx, idx + extracted.buyerText.length)
   const after = normalized.slice(idx + extracted.buyerText.length)
-  const dim = 'text-gray-400 dark:text-gray-500'
+  // Gentle emphasis: buyer's words slightly stronger, boilerplate softly muted.
+  const dim = 'text-gray-500 dark:text-gray-500'
 
   return (
     <p className="text-sm lg:text-[13px] leading-relaxed whitespace-pre-wrap break-words">
       {before && <span className={dim}>{before}</span>}
-      <strong className="font-bold text-gray-900 dark:text-gray-50 bg-amber-100 dark:bg-amber-500/25 rounded px-0.5 box-decoration-clone">
-        {mid}
-      </strong>
+      <span className="font-medium text-gray-900 dark:text-gray-100">{mid}</span>
       {after && <span className={dim}>{after}</span>}
     </p>
   )
