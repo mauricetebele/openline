@@ -83,3 +83,58 @@ export async function sendNoriAction(action: NoriAction, context?: NoriOrderCont
 
   return { ok: true, request: record, httpStatus: 200 }
 }
+
+/** Payload posted to Nori when the owner sends a message in their 1:1 DM. */
+export interface NoriChatNotification {
+  messageId: string
+  conversationId: string
+  senderId: string
+  senderName: string
+  body: string | null
+  fileUrl: string | null
+  fileName: string | null
+  createdAt: string
+}
+
+/**
+ * Best-effort webhook for an owner → Nori DM. Never throws, never creates a
+ * NoriRequest row. Missing NORI_WEBHOOK_KEY is logged and skipped.
+ */
+export async function notifyNoriChat(payload: NoriChatNotification): Promise<void> {
+  const key = process.env.NORI_WEBHOOK_KEY?.trim()
+  if (!key) {
+    console.error('[nori-chat] NORI_WEBHOOK_KEY is not configured on the server')
+    return
+  }
+
+  const redact = (s: string) => s.split(key).join('[redacted]')
+
+  try {
+    const res = await fetch(NORI_WEBHOOK_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'chat_message',
+        messageId: payload.messageId,
+        conversationId: payload.conversationId,
+        senderId: payload.senderId,
+        senderName: payload.senderName,
+        body: payload.body,
+        fileUrl: payload.fileUrl,
+        fileName: payload.fileName,
+        createdAt: payload.createdAt,
+      }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5_000),
+    })
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      const snippet = redact(text).slice(0, 300)
+      console.error(`[nori-chat] Nori webhook returned ${res.status}${snippet ? `: ${snippet}` : ''}`)
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error('[nori-chat] Could not reach Nori webhook:', redact(msg))
+  }
+}

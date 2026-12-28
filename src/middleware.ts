@@ -23,6 +23,8 @@ const PUBLIC_PATHS = [
   '/api/nori/asin-stock',
   // Nori GWS Bot rules lookup + run log (/api/nori/gws-bot, /api/nori/gws-bot/log) — same Bearer auth.
   '/api/nori/gws-bot',
+  // Nori owner DM read/reply — same Bearer auth (NORI_RESULT_KEY).
+  '/api/nori/chat',
   // Maximus CS Beta ingest/draft/feedback — Bearer auth (MAXIMUS_CS_BETA_KEY).
   '/api/maximus/cs-beta',
 ]
