@@ -232,6 +232,99 @@ def prepare_device(udid):
         return False, str(e)
 
 
+# ── Auto-provision on plug-in (Wi-Fi → skip setup → install app → launch) ─────
+# Mirrors the PhoneCheck station flow for SUPERVISED devices. Requires Apple
+# Configurator (cfgutil) + a device supervised with your identity, and an
+# ENTERPRISE-signed test app IPA (App Store / ad-hoc won't install on arbitrary
+# devices). Config keys in agent_config.json:
+#   "autoProvision": true,
+#   "wifiSsid": "...", "wifiPassword": "...",
+#   "testAppIpa": "/path/to/OpenLineDiag.ipa",
+#   "testAppBundleId": "us.openline.diag"
+def _full_config():
+    try:
+        with open(CONFIG_PATH) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _wifi_profile_xml(ssid, password):
+    """A minimal supervised Wi-Fi .mobileconfig (WPA2 personal)."""
+    import uuid as _uuid
+    puid, cuid = str(_uuid.uuid4()), str(_uuid.uuid4())
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>PayloadContent</key><array><dict>
+    <key>PayloadType</key><string>com.apple.wifi.managed</string>
+    <key>PayloadVersion</key><integer>1</integer>
+    <key>PayloadIdentifier</key><string>us.openline.wifi.{puid}</string>
+    <key>PayloadUUID</key><string>{puid}</string>
+    <key>PayloadDisplayName</key><string>Open Line Test Wi-Fi</string>
+    <key>SSID_STR</key><string>{ssid}</string>
+    <key>AutoJoin</key><true/>
+    <key>EncryptionType</key><string>WPA2</string>
+    <key>Password</key><string>{password}</string>
+  </dict></array>
+  <key>PayloadDisplayName</key><string>Open Line Diagnostics Wi-Fi</string>
+  <key>PayloadIdentifier</key><string>us.openline.diag.wifi</string>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadUUID</key><string>{cuid}</string>
+  <key>PayloadVersion</key><integer>1</integer>
+</dict></plist>"""
+
+
+def _run(cmd, timeout=600):
+    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
+    return proc.returncode == 0, (proc.stdout + "\n" + proc.stderr).strip()
+
+
+def _launch_app(bundle_id):
+    """Best-effort app launch over USB. Requires Developer Mode + a mounted
+    Developer Disk Image; if unavailable the freshly-installed app simply waits on
+    the home screen for the tech to tap it."""
+    try:
+        ok, out = _run(f"pymobiledevice3 developer dvt launch {bundle_id}", timeout=60)
+        print(f"  {'✓ launched app' if ok else '• app installed (tap to launch)'}")
+        return ok
+    except Exception:
+        print("  • app installed (tap to launch)")
+        return False
+
+
+def provision_device(udid):
+    """Wi-Fi → skip Setup Assistant → install test app → launch."""
+    if shutil.which("cfgutil") is None:
+        print("  (skip provision: cfgutil not installed — Apple Configurator Automation Tools)")
+        return
+    cfg = _full_config()
+    # 1) Wi-Fi profile so the device gets online for the test app.
+    ssid, pw = (cfg.get("wifiSsid") or "").strip(), (cfg.get("wifiPassword") or "")
+    if ssid:
+        try:
+            path = os.path.join(os.path.dirname(CONFIG_PATH), "_wifi.mobileconfig")
+            with open(path, "w") as f:
+                f.write(_wifi_profile_xml(ssid, pw))
+            ok, out = _run(f'cfgutil install-profile "{path}"')
+            print(f"  {'✓ Wi-Fi profile installed' if ok else '✗ Wi-Fi profile failed: ' + out[:200]}")
+        except Exception as e:
+            print(f"  (Wi-Fi profile error: {e})")
+    # 2) Skip Setup Assistant → home screen (supervise + prepare).
+    prepare_device(udid)
+    # 3) Install the enterprise-signed test app.
+    ipa = (cfg.get("testAppIpa") or "").strip()
+    if ipa and os.path.exists(ipa):
+        ok, out = _run(f'cfgutil install-app "{ipa}"')
+        print(f"  {'✓ test app installed' if ok else '✗ app install failed: ' + out[:200]}")
+    elif ipa:
+        print(f"  (test app IPA not found at {ipa})")
+    # 4) Launch it (best-effort).
+    bundle = (cfg.get("testAppBundleId") or "").strip()
+    if bundle:
+        _launch_app(bundle)
+
+
 def handle_commands(site, token, current_udid=None):
     cmd = claim_command(site, token)
     if not cmd:
@@ -274,6 +367,11 @@ def main():
                 print(f"Device connected: {udid} — scanning …")
                 raw = scan_device(udid)
                 post_scan(site, token, raw)
+                # Auto-provision for functional testing (Wi-Fi + skip setup +
+                # install + launch the test app) when enabled in config.
+                if _full_config().get("autoProvision"):
+                    print("  → auto-provisioning for functional test …")
+                    provision_device(udid)
             seen = current
             # Pick up any web-queued commands (e.g. "Skip Setup" → cfgutil prepare).
             handle_commands(site, token, next(iter(current)) if current else None)

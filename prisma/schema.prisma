@@ -3534,6 +3534,32 @@ model DeviceAgentCommand {
   @@map("device_agent_commands")
 }
 
+// Results of an on-device functional test run (the iPhone test app posts these
+// after the station auto-installs + launches it). Keyed by serial/IMEI so it
+// merges with the USB DeviceDiagnostic scan + SICKW into one device report.
+model DeviceTestResult {
+  id              String   @id @default(cuid())
+  udid            String?
+  serialNumber    String?
+  imei            String?
+  platform        String   @default("ios") // ios | android
+  appVersion      String?
+  overallStatus   String   @default("INCOMPLETE") // PASS | FAIL | INCOMPLETE
+  passCount       Int      @default(0)
+  failCount       Int      @default(0)
+  skipCount       Int      @default(0)
+  // Array of { key, label, status: 'pass'|'fail'|'skip', detail? } — one per test.
+  results         Json
+  scannedByUserId String?
+  inventorySerialId String?
+  createdAt       DateTime @default(now())
+
+  @@index([serialNumber])
+  @@index([imei])
+  @@index([createdAt])
+  @@map("device_test_results")
+}
+
 // ─── Email (Gmail) accounts ──────────────────────────────────────────────────
 // Connected Google mailboxes for the in-app email client. OAuth tokens are
 // stored encrypted (see @/lib/crypto). One row per linked address.
