@@ -8,7 +8,7 @@
     { "path": "/api/cron/sync-fba-refunds", "schedule": "0 */6 * * *" },
     { "path": "/api/cron/sync-fba-returns", "schedule": "0 8 * * *" },
     { "path": "/api/cron/sync-commissions", "schedule": "10 */6 * * *" },
-    { "path": "/api/cron/reconcile-qty", "schedule": "0 0 * * *" },
+    { "path": "/api/cron/reconcile-qty", "schedule": "3,23,43 * * * *" },
     { "path": "/api/cron/sync-fba-inventory", "schedule": "20 */6 * * *" },
     { "path": "/api/cron/sync-replacements", "schedule": "30 */6 * * *" },
     { "path": "/api/cron/sync-fba-orders", "schedule": "7,22,37,52 * * * *" },

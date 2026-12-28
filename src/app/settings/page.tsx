@@ -90,7 +90,7 @@ interface AmazonAccount {
   createdAt: string
 }
 
-type Section = 'amazon' | 'shipstation' | 'warehouses' | 'ups' | 'ups-buy-shipping' | 'fedex' | 'veeqo' | 'backmarket' | 'rma-settings' | 'store-settings' | 'users' | 'printer' | 'sickw' | 'grades' | 'cost-codes' | 'security' | 'top-nav' | 'desktop-app'
+type Section = 'amazon' | 'shipstation' | 'warehouses' | 'ups' | 'ups-buy-shipping' | 'fedex' | 'veeqo' | 'backmarket' | 'rma-settings' | 'store-settings' | 'users' | 'printer' | 'sickw' | 'grades' | 'cost-codes' | 'security' | 'top-nav' | 'desktop-app' | 'reconcile-stock'
 
 // ─── Amazon Accounts Section ──────────────────────────────────────────────────
 
@@ -3383,6 +3383,14 @@ const HUB_GROUPS: HubGroup[] = [
         title: 'Two-Factor Auth',
         description: 'Enable TOTP two-factor authentication using Google Authenticator or Authy for added account security.',
       },
+      {
+        id: 'reconcile-stock',
+        icon: RefreshCw,
+        iconBg: 'bg-cyan-50',
+        iconColor: 'text-cyan-600',
+        title: 'Reconcile Stock',
+        description: 'Rebuild sellable quantities from the serial ledger — fixes in-stock units that show as unsellable (e.g. after unserializing an order).',
+      },
     ],
   },
 ]
@@ -3495,10 +3503,66 @@ function SettingsContent() {
             {activeSection === 'security'       && <TwoFactorSection />}
             {activeSection === 'printer'        && <PrinterSettingsSection />}
             {activeSection === 'desktop-app'    && <DesktopAppSection />}
+            {activeSection === 'reconcile-stock' && <ReconcileStockSection />}
           </div>
         )}
 
       </div>
+    </div>
+  )
+}
+
+// ─── Reconcile Stock Section ──────────────────────────────────────────────────
+function ReconcileStockSection() {
+  const [busy, setBusy] = useState<'check' | 'fix' | null>(null)
+  const [result, setResult] = useState<{ checked: number; mismatches: unknown[]; fixed: number; created: number; staleReservationsDeleted: number; staleAssignmentsDeleted: number; duplicatesDeleted: number } | null>(null)
+  const [dryRun, setDryRun] = useState<boolean>(true)
+  const [err, setErr] = useState<string | null>(null)
+
+  async function run(fix: boolean) {
+    setBusy(fix ? 'fix' : 'check'); setErr(null)
+    try {
+      const res = fix
+        ? await fetch('/api/admin/reconcile-qty', { method: 'POST' })
+        : await fetch('/api/admin/reconcile-qty?dryRun=true')
+      const d = await res.json()
+      if (!res.ok) throw new Error(d.error ?? 'Failed')
+      setResult(d); setDryRun(!fix)
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Failed') }
+    finally { setBusy(null) }
+  }
+
+  return (
+    <div className="max-w-xl space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold text-gray-900">Reconcile Stock</h2>
+        <p className="text-sm text-gray-500 mt-0.5">
+          Rebuilds each product/location/grade sellable quantity from the serial ledger (the source of truth),
+          clears stale reservations from shipped/cancelled orders, and collapses duplicate rows. Runs automatically
+          every 20 minutes; use this to fix it right now.
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <button onClick={() => run(false)} disabled={!!busy}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 text-gray-700 text-sm font-medium px-4 py-2 hover:bg-gray-50 disabled:opacity-50">
+          {busy === 'check' ? 'Checking…' : 'Check for drift'}
+        </button>
+        <button onClick={() => run(true)} disabled={!!busy}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-amazon-blue text-white text-sm font-semibold px-4 py-2 hover:bg-blue-700 disabled:opacity-50">
+          {busy === 'fix' ? 'Reconciling…' : 'Reconcile now'}
+        </button>
+      </div>
+      {err && <p className="text-sm text-red-600">{err}</p>}
+      {result && (
+        <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700 space-y-1">
+          <div>{dryRun ? 'Drift found' : 'Reconciled'}: <span className="font-semibold">{result.mismatches.length}</span> mismatched bucket(s) across {result.checked} checked.</div>
+          {!dryRun && (
+            <div className="text-xs text-gray-500">
+              Fixed {result.fixed}, created {result.created}, cleared {result.staleReservationsDeleted} stale reservation(s) + {result.staleAssignmentsDeleted} assignment(s), collapsed {result.duplicatesDeleted} duplicate row(s).
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
