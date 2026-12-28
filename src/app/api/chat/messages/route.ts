@@ -12,6 +12,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { canChat, getOrCreateConversation, getAccessibleConversation } from '@/lib/chat'
+import { notifyNoriChat } from '@/lib/nori'
+import { shouldNotifyNoriChat } from '@/lib/nori-chat'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -126,6 +128,25 @@ export async function POST(req: NextRequest) {
     },
   })
   await prisma.chatConversation.update({ where: { id: conversationId }, data: { lastMessageAt: now } })
+
+  // Await the webhook so Vercel finishes the call before freezing the isolate.
+  // Failures never break message sending.
+  try {
+    if (await shouldNotifyNoriChat(me.dbId, conversationId)) {
+      await notifyNoriChat({
+        messageId: msg.id,
+        conversationId,
+        senderId: me.dbId,
+        senderName: me.name,
+        body: msg.body,
+        fileUrl: msg.fileUrl,
+        fileName: msg.fileName,
+        createdAt: msg.createdAt.toISOString(),
+      })
+    }
+  } catch (err) {
+    console.error('[nori-chat] DM detection failed', err)
+  }
 
   return NextResponse.json({
     id: msg.id, senderId: me.dbId, senderName: me.name, mine: true, kind: 'MESSAGE',
