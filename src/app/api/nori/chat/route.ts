@@ -16,6 +16,7 @@ import { getOrCreateConversation, normalizePair } from '@/lib/chat'
 import { getNoriChatUsers } from '@/lib/nori-chat'
 import { sendPushToUser } from '@/lib/push'
 import { chatPushPayload } from '@/lib/chat-push'
+import { shouldSkipChatPush } from '@/lib/chat-active'
 
 export const dynamic = 'force-dynamic'
 
@@ -152,13 +153,16 @@ export async function POST(req: NextRequest) {
   })
 
   // Await so Vercel finishes Web Push before freezing the isolate. Failures
-  // never change the HTTP 200 reply.
+  // never change the HTTP 200 reply. Skip when the owner has chat open and
+  // visible (fresh chatActiveAt) so iOS does not get a duplicate banner.
   try {
-    await sendPushToUser(owner.id, chatPushPayload({
-      title: nori.name || 'Nori',
-      body,
-      conversationId,
-    }))
+    if (!(await shouldSkipChatPush(owner.id))) {
+      await sendPushToUser(owner.id, chatPushPayload({
+        title: nori.name || 'Nori',
+        body,
+        conversationId,
+      }))
+    }
   } catch (err) {
     console.error('[nori-chat] web push failed', err)
   }

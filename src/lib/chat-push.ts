@@ -7,6 +7,7 @@
 import { prisma } from '@/lib/prisma'
 import { sendPushToUser, type PushPayload } from '@/lib/push'
 import { noriChatUserEmail } from '@/lib/nori-chat'
+import { chatActiveRecipientIds } from '@/lib/chat-active'
 
 export const CHAT_PUSH_PREVIEW_MAX = 140
 export const DEFAULT_CHAT_APP_URL = 'https://openlinemobility.vercel.app'
@@ -127,5 +128,9 @@ export async function notifyChatMessagePush(opts: {
     conversationId: opts.conversationId,
   })
 
-  await Promise.allSettled(recipientIds.map(userId => sendPushToUser(userId, payload)))
+  const activeIds = await chatActiveRecipientIds(recipientIds)
+  const toNotify = recipientIds.filter(id => !activeIds.has(id))
+  if (!toNotify.length) return
+
+  await Promise.allSettled(toNotify.map(userId => sendPushToUser(userId, payload)))
 }

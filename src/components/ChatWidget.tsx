@@ -17,7 +17,7 @@ import {
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 import { ChatMessageReactions } from '@/components/ChatMessageReactions'
 import { applyOptimisticReaction, type ChatReactionEmoji, type ChatReactionSummary } from '@/lib/chat-reactions'
-import { postChatVisibility } from '@/lib/chat-visibility-client'
+import { useChatActivePresence } from '@/lib/chat-presence-client'
 import { useAuth } from '@/context/AuthContext'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
@@ -89,8 +89,6 @@ export default function ChatWidget() {
   const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode
   const meIdRef = useRef<string | null>(null)
   const pendingReactions = useRef<Set<string>>(new Set())
-  const conversationIdRef = useRef<string | null>(null)
-  conversationIdRef.current = conversationId
 
   const alert = alertQueue[0] ?? null
 
@@ -118,22 +116,9 @@ export default function ChatWidget() {
     if (s === 'enabled') enablePush().then(setPushState).catch(() => {})
   }, [isInternal])
 
-  // Tell the SW whether chat is open so it can suppress chat pushes while visible.
-  useEffect(() => {
-    if (!isInternal) return
-    const notify = () => {
-      const chatOpen = open && document.visibilityState === 'visible'
-      postChatVisibility(chatOpen, chatOpen ? conversationIdRef.current : null)
-    }
-    notify()
-    document.addEventListener('visibilitychange', notify)
-    navigator.serviceWorker?.addEventListener('controllerchange', notify)
-    return () => {
-      document.removeEventListener('visibilitychange', notify)
-      navigator.serviceWorker?.removeEventListener('controllerchange', notify)
-      postChatVisibility(false, null)
-    }
-  }, [isInternal, open, conversationId])
+  // Heartbeat chatActiveAt while the widget is open and visible so the server
+  // can skip chat Web Push. Clears immediately on hide / close / unmount.
+  useChatActivePresence(isInternal && open)
 
   // ── Roster / unread / nudge poll (always, every 4s) ───────────────────────
   const pollRoster = useCallback(async () => {
