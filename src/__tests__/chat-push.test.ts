@@ -100,7 +100,11 @@ beforeEach(() => {
   mockPrisma.chatMessage.groupBy.mockResolvedValue([])
   mockPrisma.chatMessage.count.mockResolvedValue(0)
   mockPrisma.chatParticipant.findMany.mockResolvedValue([])
-  mockPrisma.user.findMany.mockResolvedValue([])
+  mockPrisma.user.findMany.mockImplementation(async (args?: { where?: { id?: { in?: string[] } } }) => {
+    const ids = args?.where?.id?.in
+    if (ids) return ids.map(id => ({ id, chatActiveAt: null }))
+    return []
+  })
 })
 
 describe('formatChatPushPreview', () => {

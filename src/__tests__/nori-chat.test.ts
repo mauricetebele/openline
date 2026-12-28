@@ -5,7 +5,7 @@
 import { NextRequest } from 'next/server'
 
 const mockPrisma = {
-  user: { findMany: jest.fn() },
+  user: { findMany: jest.fn(), findUnique: jest.fn() },
   chatConversation: { findUnique: jest.fn(), update: jest.fn(), upsert: jest.fn() },
   chatMessage: { findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
 }
@@ -97,6 +97,7 @@ beforeEach(() => {
   delete process.env.NORI_CHAT_USER_EMAIL
   delete process.env.NORI_CHAT_OWNER_EMAIL
   mockPrisma.user.findMany.mockResolvedValue([OWNER, NORI])
+  mockPrisma.user.findUnique.mockResolvedValue({ chatActiveAt: null })
   mockPrisma.chatConversation.findUnique.mockResolvedValue(dmConvo())
   mockPrisma.chatConversation.update.mockResolvedValue({})
   mockPrisma.chatConversation.upsert.mockResolvedValue({ id: DM_ID })

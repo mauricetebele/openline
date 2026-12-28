@@ -16,7 +16,7 @@ import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 import { ChatMessageBody } from '@/components/ChatMessageBody'
 import { ChatMessageReactions } from '@/components/ChatMessageReactions'
 import { applyOptimisticReaction, type ChatReactionEmoji, type ChatReactionSummary } from '@/lib/chat-reactions'
-import { postChatVisibility } from '@/lib/chat-visibility-client'
+import { useChatActivePresence } from '@/lib/chat-presence-client'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
 interface GroupRow { id: string; title: string; members: { id: string; name: string }[]; lastMessageAt: string | null; unread: number }
@@ -74,8 +74,6 @@ export default function MobileChat() {
   const meIdRef = useRef<string | null>(null)
   const myNameRef = useRef('You')
   const pendingReactions = useRef<Set<string>>(new Set())
-  const conversationIdRef = useRef<string | null>(null)
-  conversationIdRef.current = conversationId
 
   const alert = alertQueue[0] ?? null
   const activeUser = activeId && !isGroupKey(activeId) ? (roster.find(u => u.id === activeId) ?? null) : null
@@ -117,21 +115,9 @@ export default function MobileChat() {
     if (s === 'enabled') enablePush().then(setPushState).catch(() => {})
   }, [])
 
-  // Dedicated /m/chat page: report open/visible so chat pushes can be suppressed.
-  useEffect(() => {
-    const notify = () => {
-      const chatOpen = document.visibilityState === 'visible'
-      postChatVisibility(chatOpen, chatOpen ? conversationIdRef.current : null)
-    }
-    notify()
-    document.addEventListener('visibilitychange', notify)
-    navigator.serviceWorker?.addEventListener('controllerchange', notify)
-    return () => {
-      document.removeEventListener('visibilitychange', notify)
-      navigator.serviceWorker?.removeEventListener('controllerchange', notify)
-      postChatVisibility(false, null)
-    }
-  }, [conversationId])
+  // Dedicated /m/chat page: heartbeat chatActiveAt while visible so the server
+  // can skip chat Web Push. Clears immediately on hide / leave / unmount.
+  useChatActivePresence(true)
 
   const loadConversation = useCallback(async (key: string, opts?: { around?: string; q?: string; silent?: boolean }) => {
     if (!opts?.silent) setLoadingMsgs(true)
