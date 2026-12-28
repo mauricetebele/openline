@@ -32,6 +32,8 @@ export interface PushPayload {
   url?: string
   tag?: string
   requireInteraction?: boolean
+  kind?: 'chat' | 'nudge'
+  conversationId?: string
 }
 
 export async function sendPushToUser(

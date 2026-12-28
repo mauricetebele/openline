@@ -30,6 +30,7 @@ model User {
   chatConversations1   ChatConversation[]     @relation("ChatUser1")
   chatConversations2   ChatConversation[]     @relation("ChatUser2")
   chatMessagesSent     ChatMessage[]
+  chatMessageReactions ChatMessageReaction[]
   serialHistoryEvents  SerialHistory[]
   clientLocationAccess ClientLocationAccess[]
   companyName          String?
@@ -2932,9 +2933,26 @@ model ChatMessage {
   fileMimeType   String?
   readAt         DateTime?
   createdAt      DateTime         @default(now())
+  reactions      ChatMessageReaction[]
 
   @@index([conversationId, createdAt])
   @@map("chat_messages")
+}
+
+// One thumbs-up or thumbs-down per user per message. Switching emoji updates
+// the same row (@@unique([messageId, userId])); toggling the same emoji deletes it.
+model ChatMessageReaction {
+  id        String      @id @default(cuid())
+  messageId String
+  message   ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String // '👍' | '👎' — validated in the reaction API
+  createdAt DateTime    @default(now())
+
+  @@unique([messageId, userId])
+  @@index([messageId])
+  @@map("chat_message_reactions")
 }
 
 // ─── Free Replacements ──────────────────────────────────────────────────────

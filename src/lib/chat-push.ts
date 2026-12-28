@@ -45,6 +45,8 @@ export function chatPushPayload(opts: {
     body: formatChatPushPreview(opts.body, opts.fileName),
     url: chatAppUrl(),
     tag: chatPushTag(opts.conversationId),
+    kind: 'chat',
+    conversationId: opts.conversationId,
   }
 }
 

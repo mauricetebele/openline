@@ -3,6 +3,58 @@
 // an internal user still gets a "Request Immediate Attention" nudge when the tab
 // is backgrounded or the browser is closed. Keep this side-effect-only (event
 // listeners); do not import app code here — it runs in the SW global scope.
+// Chat-visibility tracking + suppression mirrors src/lib/chat-push-suppress.ts.
+
+const chatVisibilityByClient = new Map()
+
+function isChatPush(data) {
+  if (data && data.kind === 'chat') return true
+  return !!(data && typeof data.tag === 'string' && data.tag.indexOf('olm-chat-') === 0)
+}
+
+function isNudgePush(data) {
+  if (!data) return false
+  if (data.kind === 'nudge') return true
+  return data.tag === 'olm-nudge'
+}
+
+function isDedicatedChatPath(url) {
+  try {
+    const path = new URL(url).pathname
+    return path === '/chat' || path.indexOf('/chat/') === 0 || path === '/m/chat' || path.indexOf('/m/chat/') === 0
+  } catch {
+    return false
+  }
+}
+
+function shouldSuppressChatNotification(data, clients) {
+  if (!isChatPush(data) || isNudgePush(data)) return false
+  for (const client of clients) {
+    if (client.visibilityState !== 'visible') continue
+    const tracked = chatVisibilityByClient.get(client.id)
+    if (tracked && tracked.open) {
+      const pushConvo = data.conversationId
+      const openConvo = tracked.conversationId
+      if (pushConvo && openConvo) {
+        if (openConvo === pushConvo || tracked.open) return true
+      }
+      return true
+    }
+    if (isDedicatedChatPath(client.url)) return true
+  }
+  return false
+}
+
+self.addEventListener('message', (event) => {
+  const data = event.data || {}
+  if (data.type !== 'CHAT_VISIBILITY') return
+  const clientId = event.source && event.source.id
+  if (!clientId) return
+  chatVisibilityByClient.set(clientId, {
+    open: !!data.open,
+    conversationId: data.conversationId || null,
+  })
+})
 
 self.addEventListener('push', (event) => {
   let data = {}
@@ -24,7 +76,13 @@ self.addEventListener('push', (event) => {
     data: { url: data.url || '/' },
   }
 
-  event.waitUntil(self.registration.showNotification(title, options))
+  event.waitUntil((async () => {
+    if (isChatPush(data) && !isNudgePush(data)) {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      if (shouldSuppressChatNotification(data, clients)) return
+    }
+    await self.registration.showNotification(title, options)
+  })())
 })
 
 self.addEventListener('notificationclick', (event) => {
