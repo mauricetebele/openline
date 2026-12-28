@@ -15,6 +15,7 @@ import { canChat, getOrCreateConversation, getAccessibleConversation } from '@/l
 import { notifyNoriChat } from '@/lib/nori'
 import { shouldNotifyNoriChat } from '@/lib/nori-chat'
 import { maybeDispatchMaximusChatWebhook } from '@/lib/maximus-chat'
+import { notifyChatMessagePush } from '@/lib/chat-push'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -129,6 +130,21 @@ export async function POST(req: NextRequest) {
     },
   })
   await prisma.chatConversation.update({ where: { id: conversationId }, data: { lastMessageAt: now } })
+
+  // Best-effort Web Push to every other participant. Awaited so Vercel does not
+  // freeze the isolate first; failures never affect message sending.
+  try {
+    await notifyChatMessagePush({
+      conversationId,
+      senderId: me.dbId,
+      senderName: me.name,
+      body: msg.body,
+      fileName: msg.fileName,
+      fallbackToUserId: b.toUserId,
+    })
+  } catch (err) {
+    console.error('[chat] web push failed', err)
+  }
 
   // Await the webhook so Vercel finishes the call before freezing the isolate.
   // Failures never break message sending.

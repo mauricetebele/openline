@@ -23,6 +23,11 @@ export function noriChatUserEmail(): string {
   return readChatEmail('NORI_CHAT_USER_EMAIL', DEFAULT_NORI_CHAT_USER_EMAIL)
 }
 
+/** Nori is a bot with no presence heartbeat, so chat always shows it online. */
+export function isNoriChatUserEmail(email: string | null | undefined): boolean {
+  return !!email && email.trim().toLowerCase() === noriChatUserEmail()
+}
+
 /** Owner's chat login email (NORI_CHAT_OWNER_EMAIL, default maurice@openline.us). */
 export function noriChatOwnerEmail(): string {
   return readChatEmail('NORI_CHAT_OWNER_EMAIL', DEFAULT_NORI_CHAT_OWNER_EMAIL)

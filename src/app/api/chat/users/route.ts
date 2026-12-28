@@ -10,6 +10,7 @@ import { $Enums } from '@prisma/client'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { canChat, CHAT_ROLES, PRESENCE_WINDOW_MS } from '@/lib/chat'
+import { isNoriChatUserEmail } from '@/lib/nori-chat'
 
 const CHAT_ROLE_ENUM = CHAT_ROLES as $Enums.UserRole[]
 
@@ -50,7 +51,7 @@ export async function GET() {
     id: u.id,
     name: u.name,
     email: u.email,
-    online: !!u.lastSeenAt && now - u.lastSeenAt.getTime() < PRESENCE_WINDOW_MS,
+    online: isNoriChatUserEmail(u.email) || (!!u.lastSeenAt && now - u.lastSeenAt.getTime() < PRESENCE_WINDOW_MS),
     lastSeenAt: u.lastSeenAt?.toISOString() ?? null,
     unread: unreadBySender.get(u.id) ?? 0,
     nudgeAt: nudgeBySender.get(u.id) ?? null,

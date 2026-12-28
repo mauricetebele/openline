@@ -12,11 +12,15 @@ const mockPrisma = {
 
 jest.mock('@/lib/prisma', () => ({ prisma: mockPrisma }))
 
+const sendPushToUser = jest.fn()
+jest.mock('@/lib/push', () => ({ sendPushToUser: (...args: unknown[]) => sendPushToUser(...args) }))
+
 import {
   DEFAULT_NORI_CHAT_OWNER_EMAIL,
   DEFAULT_NORI_CHAT_USER_EMAIL,
   getNoriChatUsers,
   isDmBetween,
+  isNoriChatUserEmail,
   noriChatOwnerEmail,
   noriChatUserEmail,
   shouldNotifyNoriChat,
@@ -105,6 +109,8 @@ beforeEach(() => {
     createdAt: new Date('2026-12-28T12:01:00.000Z'),
   })
   mockPrisma.chatMessage.updateMany.mockResolvedValue({ count: 2 })
+  sendPushToUser.mockResolvedValue({ sent: 1, failed: 0 })
+  delete process.env.NEXT_PUBLIC_APP_URL
 })
 
 afterEach(() => {
@@ -123,6 +129,13 @@ describe('nori-chat email helpers', () => {
     process.env.NORI_CHAT_OWNER_EMAIL = ' Owner@OpenLine.US '
     expect(noriChatUserEmail()).toBe('bot@openline.us')
     expect(noriChatOwnerEmail()).toBe('owner@openline.us')
+  })
+
+  it('treats the Nori chat email as always-online identity', () => {
+    expect(isNoriChatUserEmail('nori@openline.us')).toBe(true)
+    expect(isNoriChatUserEmail('  Nori@OpenLine.US  ')).toBe(true)
+    expect(isNoriChatUserEmail('maurice@openline.us')).toBe(false)
+    expect(isNoriChatUserEmail(null)).toBe(false)
   })
 })
 
@@ -409,6 +422,32 @@ describe('POST /api/nori/chat', () => {
       where: { conversationId: DM_ID, senderId: OWNER.id, readAt: null },
       data: { readAt: expect.any(Date) },
     })
+    expect(sendPushToUser).toHaveBeenCalledWith(OWNER.id, {
+      title: 'Nori',
+      body: 'on it',
+      url: 'https://openlinemobility.vercel.app',
+      tag: `olm-chat-${DM_ID}`,
+    })
+  })
+
+  it('sends a Web Push to the owner and still returns 200 if push throws', async () => {
+    sendPushToUser.mockRejectedValue(new Error('push service down'))
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
+
+    const res = await POST(authReq('http://localhost/api/nori/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'still delivered' }),
+    }))
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({ ok: true, markedRead: 2 })
+    expect(sendPushToUser).toHaveBeenCalledWith(OWNER.id, expect.objectContaining({
+      title: 'Nori',
+      body: 'still delivered',
+      tag: `olm-chat-${DM_ID}`,
+    }))
+    expect(errorSpy).toHaveBeenCalled()
+    errorSpy.mockRestore()
   })
 
   it('skips marking owner messages read when markRead is false', async () => {
