@@ -312,3 +312,13 @@ html.dark ::-webkit-scrollbar             { width: 6px; height: 6px; }
 html.dark ::-webkit-scrollbar-track      { background: #0F172A; }
 html.dark ::-webkit-scrollbar-thumb      { background: #334155; border-radius: 3px; }
 html.dark ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+/* ── Maximus "rewriting" badge — a pen that writes back and forth ──────────── */
+@keyframes penWrite {
+  0%   { transform: translateX(-1.5px) rotate(-8deg); }
+  25%  { transform: translateX(1.5px)  rotate(6deg); }
+  50%  { transform: translateX(-1px)   rotate(-4deg); }
+  75%  { transform: translateX(1.5px)  rotate(8deg); }
+  100% { transform: translateX(-1.5px) rotate(-8deg); }
+}
+.animate-pen-write { animation: penWrite 0.7s ease-in-out infinite; transform-origin: bottom left; }

@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
   AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, Ban,
+  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, Ban, PenLine,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 import CsBetaBuyerMessage from './CsBetaBuyerMessage'
@@ -620,7 +620,8 @@ function ThreadListRow({
       </div>
       <div className="mt-0.5 flex items-center gap-2 min-w-0">
         <span className="text-xs text-gray-600 dark:text-gray-300 truncate min-w-0">{subject}</span>
-        <span className={clsx('ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>
+        {rewriting && <RewritingBadge className="ml-auto" />}
+        <span className={clsx('shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', rewriting ? '' : 'ml-auto', STATUS_CLASS[t.status])}>
           {STATUS_LABEL[t.status]}
         </span>
       </div>
@@ -636,9 +637,18 @@ function ThreadListRow({
         )}
         {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold shrink-0">SAMPLE</span>}
         {t.hasActiveEscalation && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-800 font-semibold shrink-0">Escalated</span>}
-        {rewriting && <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 font-semibold shrink-0">Rewriting</span>}
       </div>
     </button>
+  )
+}
+
+/** "Rewriting…" pill with a pen that writes back and forth while Maximus rewrites. */
+function RewritingBadge({ className }: { className?: string }) {
+  return (
+    <span className={clsx('inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200 font-semibold shrink-0', className)}>
+      <PenLine size={11} className="animate-pen-write" />
+      Rewriting…
+    </span>
   )
 }
 
@@ -1221,6 +1231,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
             <h2 className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 border-b border-violet-100 dark:border-violet-900/40 text-sm font-bold text-gray-800 dark:text-gray-100 bg-violet-50/60 dark:bg-violet-900/10">
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300"><Sparkles size={14} /></span>
               Maximus&rsquo; Proposed Response
+              {(rewritePending || rewriteBusy) && <RewritingBadge />}
               {t.confidence != null && (
                 <span className={clsx('ml-auto text-[10px] px-1.5 py-0.5 rounded-full font-semibold', t.confidence >= 80 ? 'bg-green-100 text-green-800' : t.confidence >= 60 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800')}>
                   {t.confidence}% confidence
@@ -1230,8 +1241,8 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
             <div className="px-3.5 py-3 space-y-3">
               {t.confidenceReason && <p className="text-[11px] text-gray-500 break-words">{t.confidenceReason}</p>}
               {(rewritePending || rewriteBusy) && (
-                <div className="flex items-start gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900 break-words">
-                  <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />
+                <div className="flex items-start gap-2 rounded-md border border-violet-200 bg-violet-50 dark:bg-violet-900/20 dark:border-violet-800/60 px-3 py-2 text-xs text-violet-900 dark:text-violet-200 break-words">
+                  <PenLine size={14} className="mt-0.5 shrink-0 animate-pen-write text-violet-600 dark:text-violet-300" />
                   <span className="min-w-0">Maximus is rewriting this response. The updated draft will appear here automatically.</span>
                 </div>
               )}
