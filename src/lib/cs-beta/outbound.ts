@@ -22,7 +22,11 @@ export async function sendCsBetaThreadEmail(opts: {
     return { ok: false, status: 409, error: mailbox.reason || 'The sending mailbox is not connected.' }
   }
 
-  const subject = opts.subject?.startsWith('Re:') ? opts.subject : `Re: ${opts.subject || 'Amazon buyer message'}`
+  // Replies get a "Re:" prefix; a brand-new outbound (no thread/in-reply-to)
+  // keeps its subject exactly as given.
+  const isReply = !!(opts.inReplyTo || opts.gmailThreadId)
+  const rawSubject = opts.subject || 'Amazon buyer message'
+  const subject = !isReply ? rawSubject : (rawSubject.startsWith('Re:') ? rawSubject : `Re: ${rawSubject}`)
   const from = mailbox.displayName ? `${encodeHeader(mailbox.displayName)} <${mailbox.email}>` : mailbox.email
   const mime = buildCsBetaReplyMime({
     from,
