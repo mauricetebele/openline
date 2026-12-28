@@ -144,6 +144,8 @@ describe('POST /api/chat/messages Web Push', () => {
       body: 'hello there',
       url: 'https://openlinemobility.vercel.app',
       tag: `olm-chat-${DM_ID}`,
+      kind: 'chat',
+      conversationId: DM_ID,
     })
   })
 

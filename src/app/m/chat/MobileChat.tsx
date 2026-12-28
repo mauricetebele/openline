@@ -13,10 +13,13 @@ import {
   MessageSquare, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, ArrowLeft, Users, Plus, Check,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
+import { ChatMessageReactions } from '@/components/ChatMessageReactions'
+import { applyOptimisticReaction, type ChatReactionEmoji, type ChatReactionSummary } from '@/lib/chat-reactions'
+import { postChatVisibility } from '@/lib/chat-visibility-client'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
 interface GroupRow { id: string; title: string; members: { id: string; name: string }[]; lastMessageAt: string | null; unread: number }
-interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string }
+interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; reactions?: ChatReactionSummary[] }
 
 const GROUP_PREFIX = 'g:'
 const isGroupKey = (k: string) => k.startsWith(GROUP_PREFIX)
@@ -51,6 +54,7 @@ export default function MobileChat() {
   const [groupPick, setGroupPick] = useState<Set<string>>(new Set())
   const [savingGroup, setSavingGroup] = useState(false)
   const [messages, setMessages] = useState<ChatMsg[]>([])
+  const [conversationId, setConversationId] = useState<string | null>(null)
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -66,6 +70,10 @@ export default function MobileChat() {
   const activeIdRef = useRef<string | null>(null); activeIdRef.current = activeId
   const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode
   const meIdRef = useRef<string | null>(null)
+  const myNameRef = useRef('You')
+  const pendingReactions = useRef<Set<string>>(new Set())
+  const conversationIdRef = useRef<string | null>(null)
+  conversationIdRef.current = conversationId
 
   const alert = alertQueue[0] ?? null
   const activeUser = activeId && !isGroupKey(activeId) ? (roster.find(u => u.id === activeId) ?? null) : null
@@ -107,6 +115,22 @@ export default function MobileChat() {
     if (s === 'enabled') enablePush().then(setPushState).catch(() => {})
   }, [])
 
+  // Dedicated /m/chat page: report open/visible so chat pushes can be suppressed.
+  useEffect(() => {
+    const notify = () => {
+      const chatOpen = document.visibilityState === 'visible'
+      postChatVisibility(chatOpen, chatOpen ? conversationIdRef.current : null)
+    }
+    notify()
+    document.addEventListener('visibilitychange', notify)
+    navigator.serviceWorker?.addEventListener('controllerchange', notify)
+    return () => {
+      document.removeEventListener('visibilitychange', notify)
+      navigator.serviceWorker?.removeEventListener('controllerchange', notify)
+      postChatVisibility(false, null)
+    }
+  }, [conversationId])
+
   const loadConversation = useCallback(async (key: string, opts?: { around?: string; q?: string; silent?: boolean }) => {
     if (!opts?.silent) setLoadingMsgs(true)
     const group = isGroupKey(key)
@@ -117,8 +141,15 @@ export default function MobileChat() {
       if (opts?.around) p.set('around', opts.around)
       const r = await fetch(`/api/chat/messages?${p}`, { cache: 'no-store' })
       if (r.ok) {
-        const d = await r.json() as { messages: ChatMsg[] }
-        setMessages(d.messages)
+        const d = await r.json() as { messages: ChatMsg[]; conversationId?: string }
+        if (d.conversationId) setConversationId(d.conversationId)
+        const mine = d.messages.find(m => m.mine)
+        if (mine?.senderName) myNameRef.current = mine.senderName
+        setMessages(prev => d.messages.map(m => {
+          if (!pendingReactions.current.has(m.id)) return { ...m, reactions: m.reactions ?? [] }
+          const local = prev.find(p => p.id === m.id)
+          return { ...m, reactions: local?.reactions ?? m.reactions ?? [] }
+        }))
         if (!opts?.q && !opts?.around) {
           if (!group) {
             const peerNudge = [...d.messages].reverse().find(m => m.kind === 'NUDGE' && !m.mine && m.readAt === null)
@@ -132,6 +163,7 @@ export default function MobileChat() {
 
   function openConversation(key: string) {
     setActiveId(key); setSearch(''); setViewMode('latest'); setMessages([])
+    setConversationId(isGroupKey(key) ? groupIdOf(key) : null)
     loadConversation(key)
     setAlertQueue(q => q.filter(a => a.fromId !== key))
   }
@@ -184,11 +216,35 @@ export default function MobileChat() {
       })
       if (r.ok) {
         const m = await r.json() as ChatMsg
-        setMessages(prev => [...prev, m])
+        if (m.senderName) myNameRef.current = m.senderName
+        setMessages(prev => [...prev, { ...m, reactions: m.reactions ?? [] }])
         setText(''); if (fileRef.current) fileRef.current.value = ''
         setViewMode('latest')
       }
     } finally { setSending(false) }
+  }
+
+  async function reactToMessage(messageId: string, emoji: ChatReactionEmoji) {
+    pendingReactions.current.add(messageId)
+    setMessages(prev => prev.map(m => m.id === messageId
+      ? { ...m, reactions: applyOptimisticReaction(m.reactions ?? [], emoji, myNameRef.current) }
+      : m))
+    try {
+      const r = await fetch(`/api/chat/messages/${messageId}/reaction`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emoji }),
+      })
+      if (r.ok) {
+        const d = await r.json() as { reactions: ChatReactionSummary[] }
+        setMessages(prev => prev.map(m => m.id === messageId ? { ...m, reactions: d.reactions } : m))
+      } else if (activeIdRef.current) {
+        loadConversation(activeIdRef.current, { silent: true })
+      }
+    } catch {
+      if (activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    } finally {
+      pendingReactions.current.delete(messageId)
+    }
   }
 
   async function sendNudge() {
@@ -242,7 +298,7 @@ export default function MobileChat() {
       {/* HEADER */}
       <header className="bg-amazon-blue text-white px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 flex items-center gap-2 shrink-0">
         {activeId ? (
-          <button onClick={() => { setActiveId(null); setMessages([]) }} className="p-1 -ml-1 active:bg-white/15 rounded"><ChevronLeft size={22} /></button>
+          <button onClick={() => { setActiveId(null); setMessages([]); setConversationId(null) }} className="p-1 -ml-1 active:bg-white/15 rounded"><ChevronLeft size={22} /></button>
         ) : (
           <Link href="/m" className="p-1 -ml-1 active:bg-white/15 rounded"><ArrowLeft size={20} /></Link>
         )}
@@ -340,15 +396,18 @@ export default function MobileChat() {
                 <div key={m.id} className="flex justify-center"><span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-full px-2.5 py-1"><Zap size={11} className="fill-red-400 text-red-600" /> {m.mine ? 'You requested immediate attention' : 'Requested your immediate attention'}</span></div>
               ) : (
                 <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
-                  <div className={clsx('max-w-[80%] rounded-2xl px-3.5 py-2 text-[15px]', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}>
-                    {activeGroup && !m.mine && <div className="text-[11px] font-semibold text-indigo-500 mb-0.5">{m.senderName}</div>}
-                    {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
-                    {m.fileUrl && (
-                      <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-sm underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
-                        <Paperclip size={13} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
-                      </a>
-                    )}
-                    <div className={clsx('text-[10px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}</div>
+                  <div className={clsx('max-w-[80%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
+                    <div className={clsx('rounded-2xl px-3.5 py-2 text-[15px]', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}>
+                      {activeGroup && !m.mine && <div className="text-[11px] font-semibold text-indigo-500 mb-0.5">{m.senderName}</div>}
+                      {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
+                      {m.fileUrl && (
+                        <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-sm underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
+                          <Paperclip size={13} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
+                        </a>
+                      )}
+                      <div className={clsx('text-[10px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}</div>
+                    </div>
+                    <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} />
                   </div>
                 </div>
               ))}

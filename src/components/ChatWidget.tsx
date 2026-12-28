@@ -15,10 +15,14 @@ import {
   MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
+import { ChatMessageReactions } from '@/components/ChatMessageReactions'
+import { applyOptimisticReaction, type ChatReactionEmoji, type ChatReactionSummary } from '@/lib/chat-reactions'
+import { postChatVisibility } from '@/lib/chat-visibility-client'
+import { useAuth } from '@/context/AuthContext'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
 interface GroupRow { id: string; title: string; members: { id: string; name: string }[]; lastMessageAt: string | null; unread: number }
-interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string }
+interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; reactions?: ChatReactionSummary[] }
 
 // Active conversation key: a userId for a DM, or "g:<conversationId>" for a group.
 const GROUP_PREFIX = 'g:'
@@ -50,6 +54,7 @@ function beep() {
 export default function ChatWidget() {
   // Open/unread/pop state is shared with the docked TopNav button via context.
   const { isInternal, open, setOpen, setUnread, bumpPop } = useChatDock()
+  const { user } = useAuth()
 
   const [roster, setRoster] = useState<RosterUser[]>([])
   const [groups, setGroups] = useState<GroupRow[]>([])
@@ -60,6 +65,7 @@ export default function ChatWidget() {
   const [groupPick, setGroupPick] = useState<Set<string>>(new Set())
   const [savingGroup, setSavingGroup] = useState(false)
   const [messages, setMessages] = useState<ChatMsg[]>([])
+  const [conversationId, setConversationId] = useState<string | null>(null)
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -82,6 +88,9 @@ export default function ChatWidget() {
   activeIdRef.current = activeId
   const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode
   const meIdRef = useRef<string | null>(null)
+  const pendingReactions = useRef<Set<string>>(new Set())
+  const conversationIdRef = useRef<string | null>(null)
+  conversationIdRef.current = conversationId
 
   const alert = alertQueue[0] ?? null
 
@@ -108,6 +117,23 @@ export default function ChatWidget() {
     // Already granted → re-register silently (keeps the server subscription fresh).
     if (s === 'enabled') enablePush().then(setPushState).catch(() => {})
   }, [isInternal])
+
+  // Tell the SW whether chat is open so it can suppress chat pushes while visible.
+  useEffect(() => {
+    if (!isInternal) return
+    const notify = () => {
+      const chatOpen = open && document.visibilityState === 'visible'
+      postChatVisibility(chatOpen, chatOpen ? conversationIdRef.current : null)
+    }
+    notify()
+    document.addEventListener('visibilitychange', notify)
+    navigator.serviceWorker?.addEventListener('controllerchange', notify)
+    return () => {
+      document.removeEventListener('visibilitychange', notify)
+      navigator.serviceWorker?.removeEventListener('controllerchange', notify)
+      postChatVisibility(false, null)
+    }
+  }, [isInternal, open, conversationId])
 
   // ── Roster / unread / nudge poll (always, every 4s) ───────────────────────
   const pollRoster = useCallback(async () => {
@@ -150,8 +176,13 @@ export default function ChatWidget() {
       if (opts?.around) p.set('around', opts.around)
       const r = await fetch(`/api/chat/messages?${p}`, { cache: 'no-store' })
       if (r.ok) {
-        const d = await r.json() as { messages: ChatMsg[] }
-        setMessages(d.messages)
+        const d = await r.json() as { messages: ChatMsg[]; conversationId?: string }
+        if (d.conversationId) setConversationId(d.conversationId)
+        setMessages(prev => d.messages.map(m => {
+          if (!pendingReactions.current.has(m.id)) return { ...m, reactions: m.reactions ?? [] }
+          const local = prev.find(p => p.id === m.id)
+          return { ...m, reactions: local?.reactions ?? m.reactions ?? [] }
+        }))
         if (!opts?.q && !opts?.around) {
           // A NUDGE that lands while this (DM) thread is open still fires its
           // alert — detect it before the mark-read below clears its unread state.
@@ -168,6 +199,7 @@ export default function ChatWidget() {
 
   function openConversation(userId: string) {
     setActiveId(userId); setSearch(''); setViewMode('latest'); setMessages([])
+    setConversationId(isGroupKey(userId) ? groupIdOf(userId) : null)
     setOpen(true)
     loadConversation(userId)
     setAlertQueue(q => q.filter(a => a.fromId !== userId))
@@ -206,11 +238,35 @@ export default function ChatWidget() {
       })
       if (r.ok) {
         const m = await r.json() as ChatMsg
-        setMessages(prev => [...prev, m])
+        setMessages(prev => [...prev, { ...m, reactions: m.reactions ?? [] }])
         setText(''); if (fileRef.current) fileRef.current.value = ''
         setViewMode('latest')
       }
     } finally { setSending(false) }
+  }
+
+  async function reactToMessage(messageId: string, emoji: ChatReactionEmoji) {
+    const myName = user?.name || 'You'
+    pendingReactions.current.add(messageId)
+    setMessages(prev => prev.map(m => m.id === messageId
+      ? { ...m, reactions: applyOptimisticReaction(m.reactions ?? [], emoji, myName) }
+      : m))
+    try {
+      const r = await fetch(`/api/chat/messages/${messageId}/reaction`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emoji }),
+      })
+      if (r.ok) {
+        const d = await r.json() as { reactions: ChatReactionSummary[] }
+        setMessages(prev => prev.map(m => m.id === messageId ? { ...m, reactions: d.reactions } : m))
+      } else if (activeIdRef.current) {
+        loadConversation(activeIdRef.current, { silent: true })
+      }
+    } catch {
+      if (activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    } finally {
+      pendingReactions.current.delete(messageId)
+    }
   }
 
   async function sendNudge() {
@@ -291,7 +347,7 @@ export default function ChatWidget() {
             {/* Header */}
             <div className="flex items-center gap-2 px-3 py-2.5 bg-amazon-blue text-white shrink-0">
               {activeId ? (
-                <button onClick={() => { setActiveId(null); setMessages([]) }} className="hover:bg-white/15 rounded p-0.5"><ChevronLeft size={18} /></button>
+                <button onClick={() => { setActiveId(null); setMessages([]); setConversationId(null) }} className="hover:bg-white/15 rounded p-0.5"><ChevronLeft size={18} /></button>
               ) : <MessageSquare size={16} />}
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-semibold truncate">{activeGroup ? activeGroup.title : activeUser ? activeUser.name : 'Team Chat'}</div>
@@ -387,15 +443,18 @@ export default function ChatWidget() {
                       <div key={m.id} className="flex justify-center"><span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-full px-2 py-0.5"><Zap size={10} className="fill-red-400 text-red-600" /> {m.mine ? 'You requested immediate attention' : 'Requested your immediate attention'}</span></div>
                     ) : (
                       <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
-                        <div className={clsx('max-w-[78%] rounded-2xl px-3 py-1.5 text-sm', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-sm')}>
-                          {activeGroup && !m.mine && <div className="text-[10px] font-semibold text-indigo-500 dark:text-indigo-400 mb-0.5">{m.senderName}</div>}
-                          {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
-                          {m.fileUrl && (
-                            <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-xs underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
-                              <Paperclip size={12} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
-                            </a>
-                          )}
-                          <div className={clsx('text-[9px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}</div>
+                        <div className={clsx('max-w-[78%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
+                          <div className={clsx('rounded-2xl px-3 py-1.5 text-sm', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-sm')}>
+                            {activeGroup && !m.mine && <div className="text-[10px] font-semibold text-indigo-500 dark:text-indigo-400 mb-0.5">{m.senderName}</div>}
+                            {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
+                            {m.fileUrl && (
+                              <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-xs underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
+                                <Paperclip size={12} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
+                              </a>
+                            )}
+                            <div className={clsx('text-[9px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}</div>
+                          </div>
+                          <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} />
                         </div>
                       </div>
                     ))}

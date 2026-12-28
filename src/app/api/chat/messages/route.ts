@@ -16,6 +16,7 @@ import { notifyNoriChat } from '@/lib/nori'
 import { shouldNotifyNoriChat } from '@/lib/nori-chat'
 import { maybeDispatchMaximusChatWebhook } from '@/lib/maximus-chat'
 import { notifyChatMessagePush } from '@/lib/chat-push'
+import { summarizeChatReactions } from '@/lib/chat-reactions'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -51,7 +52,10 @@ export async function GET(req: NextRequest) {
     rows = await prisma.chatMessage.findMany({
       where: { ...base, body: { contains: q, mode: 'insensitive' } },
       orderBy: { createdAt: 'desc' }, take: limit,
-      include: { sender: { select: { id: true, name: true } } },
+      include: {
+        sender: { select: { id: true, name: true } },
+        reactions: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
+      },
     })
     rows.reverse()
   } else if (around) {
@@ -59,13 +63,19 @@ export async function GET(req: NextRequest) {
     rows = await prisma.chatMessage.findMany({
       where: { ...base, createdAt: { gte: from } },
       orderBy: { createdAt: 'asc' }, take: limit,
-      include: { sender: { select: { id: true, name: true } } },
+      include: {
+        sender: { select: { id: true, name: true } },
+        reactions: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
+      },
     })
   } else {
     rows = await prisma.chatMessage.findMany({
       where: before ? { ...base, createdAt: { lt: new Date(before) } } : base,
       orderBy: { createdAt: 'desc' }, take: limit,
-      include: { sender: { select: { id: true, name: true } } },
+      include: {
+        sender: { select: { id: true, name: true } },
+        reactions: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
+      },
     })
     rows.reverse()
   }
@@ -75,11 +85,13 @@ export async function GET(req: NextRequest) {
     : false
 
   return NextResponse.json({
+    conversationId,
     messages: rows.map(m => ({
       id: m.id, senderId: m.senderId, senderName: m.sender.name, mine: m.senderId === me.dbId,
       kind: m.kind, body: m.body,
       fileName: m.fileName, fileUrl: m.fileUrl, fileSize: m.fileSize, fileMimeType: m.fileMimeType,
       readAt: m.readAt?.toISOString() ?? null, createdAt: m.createdAt.toISOString(),
+      reactions: summarizeChatReactions(m.reactions ?? [], me.dbId),
     })),
     hasOlder,
   })
@@ -180,5 +192,6 @@ export async function POST(req: NextRequest) {
     id: msg.id, senderId: me.dbId, senderName: me.name, mine: true, kind: 'MESSAGE',
     body: msg.body, fileName: msg.fileName, fileUrl: msg.fileUrl, fileSize: msg.fileSize, fileMimeType: msg.fileMimeType,
     readAt: null, createdAt: msg.createdAt.toISOString(),
+    reactions: [],
   })
 }

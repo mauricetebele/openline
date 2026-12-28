@@ -427,6 +427,8 @@ describe('POST /api/nori/chat', () => {
       body: 'on it',
       url: 'https://openlinemobility.vercel.app',
       tag: `olm-chat-${DM_ID}`,
+      kind: 'chat',
+      conversationId: DM_ID,
     })
   })
 
