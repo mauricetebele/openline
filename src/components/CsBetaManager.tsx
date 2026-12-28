@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 import CsBetaBuyerMessage from './CsBetaBuyerMessage'
+import CsBetaNewOutboundModal from './CsBetaNewOutboundModal'
 import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 import { useAuth } from '@/context/AuthContext'
 import { parseEscalationNote } from '@/lib/cs-beta/escalation'
@@ -244,6 +245,7 @@ export default function CsBetaManager({
   const [ingestBusy, setIngestBusy] = useState(false)
   const [ingestNotice, setIngestNotice] = useState<string | null>(null)
   const [ingestError, setIngestError] = useState<string | null>(null)
+  const [showOutbound, setShowOutbound] = useState(false)
   const [tab, setTab] = useState<'threads' | 'guidelines'>('threads')
   const ingestTimers = useRef<number[]>([])
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -435,6 +437,14 @@ export default function CsBetaManager({
             </span>
             <button
               type="button"
+              onClick={() => setShowOutbound(true)}
+              title="Start a new message to a buyer by order number"
+              className={clsx('flex-1 lg:flex-none h-11 lg:h-8 px-3 lg:px-2.5 rounded-md border border-amazon-blue text-amazon-blue bg-white dark:bg-transparent text-sm lg:text-xs font-medium hover:bg-blue-50 dark:hover:bg-blue-900/20 inline-flex items-center justify-center gap-1.5', TOUCH_BTN)}
+            >
+              <MessageSquare size={16} /> Message a buyer
+            </button>
+            <button
+              type="button"
               onClick={ingestNow}
               disabled={ingestBusy}
               className={clsx('flex-1 lg:flex-none h-11 lg:h-8 px-3 lg:px-2.5 rounded-md bg-amazon-blue text-white text-sm lg:text-xs font-medium hover:bg-blue-700 disabled:opacity-50 inline-flex items-center justify-center gap-1.5', TOUCH_BTN)}
@@ -442,6 +452,12 @@ export default function CsBetaManager({
               {ingestBusy ? <Loader2 size={16} className="animate-spin" /> : <Inbox size={16} />}
               {ingestBusy ? 'Ingesting…' : 'Ingest Messages'}
             </button>
+            {showOutbound && (
+              <CsBetaNewOutboundModal
+                onClose={() => setShowOutbound(false)}
+                onSent={(threadId) => { setShowOutbound(false); setSelectedId(threadId); writeThreadParam(threadId, 'push'); loadList() }}
+              />
+            )}
             <button
               type="button"
               onClick={() => { loadList(); loadGuidelines() }}

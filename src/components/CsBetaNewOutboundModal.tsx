@@ -1,0 +1,114 @@
+'use client'
+
+import { useState } from 'react'
+import { X, Search, Loader2, Send, Mail, User as UserIcon } from 'lucide-react'
+
+interface Contact { amazonOrderId: string; email: string; buyerName: string | null; threadId: string | null; source: 'thread' | 'amazon' }
+
+/**
+ * Start a new outbound buyer message from Maximus by entering an order number.
+ * Looks up the buyer's masked Amazon relay address, then sends via the Maximus
+ * mailbox (creating/attaching a CS thread).
+ */
+export default function CsBetaNewOutboundModal({ onClose, onSent }: { onClose: () => void; onSent: (threadId: string) => void }) {
+  const [orderId, setOrderId] = useState('')
+  const [looking, setLooking] = useState(false)
+  const [contact, setContact] = useState<Contact | null>(null)
+  const [subject, setSubject] = useState('')
+  const [body, setBody] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function lookup() {
+    const id = orderId.trim()
+    if (!id || looking) return
+    setLooking(true); setError(null); setContact(null)
+    try {
+      const r = await fetch(`/api/cs-beta/outbound?orderId=${encodeURIComponent(id)}`, { cache: 'no-store' })
+      const d = await r.json()
+      if (!r.ok) { setError(d.error || 'Could not find the buyer for this order.'); return }
+      setContact(d as Contact)
+      setSubject(`Regarding your order ${d.amazonOrderId}`)
+    } catch { setError('Lookup failed. Try again.') }
+    finally { setLooking(false) }
+  }
+
+  async function send() {
+    if (!contact || !body.trim() || sending) return
+    setSending(true); setError(null)
+    try {
+      const r = await fetch('/api/cs-beta/outbound', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: orderId.trim(), subject: subject.trim() || undefined, body: body.trim() }),
+      })
+      const d = await r.json()
+      if (!r.ok) { setError(d.error || 'Could not send the message.'); return }
+      onSent(d.threadId)
+    } catch { setError('Send failed. Try again.') }
+    finally { setSending(false) }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[1000] bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-gray-900 shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+          <Mail size={16} className="text-indigo-500" />
+          <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">Message a buyer</h2>
+          <button onClick={onClose} className="ml-auto p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400"><X size={16} /></button>
+        </div>
+
+        <div className="p-4 space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">Order number</label>
+            <div className="flex gap-2">
+              <input
+                value={orderId}
+                onChange={e => { setOrderId(e.target.value); setContact(null) }}
+                onKeyDown={e => { if (e.key === 'Enter') lookup() }}
+                placeholder="OLM-47725 or 112-5770650-4189014"
+                className="flex-1 text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 outline-none focus:ring-1 focus:ring-amazon-blue" />
+              <button onClick={lookup} disabled={!orderId.trim() || looking}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 px-3 text-sm font-medium text-gray-700 dark:text-gray-200 disabled:opacity-50">
+                {looking ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />} Look up
+              </button>
+            </div>
+          </div>
+
+          {contact && (
+            <div className="rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 text-xs space-y-1">
+              <div className="flex items-center gap-1.5 text-gray-700 dark:text-gray-200"><UserIcon size={12} /> <span className="font-semibold">{contact.buyerName || 'Buyer'}</span></div>
+              <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400"><Mail size={12} /> <span className="font-mono break-all">{contact.email}</span></div>
+              <div className="text-[11px] text-gray-400">{contact.source === 'thread' ? 'From an existing conversation' : 'From Amazon order record'}{contact.threadId ? ' · continues the existing thread' : ''}</div>
+            </div>
+          )}
+
+          {contact && (
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">Subject</label>
+                <input value={subject} onChange={e => setSubject(e.target.value)}
+                  className="w-full text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 outline-none focus:ring-1 focus:ring-amazon-blue" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">Message</label>
+                <textarea value={body} onChange={e => setBody(e.target.value)} rows={6}
+                  placeholder="Write your message to the buyer…"
+                  className="w-full text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 outline-none focus:ring-1 focus:ring-amazon-blue resize-none" />
+              </div>
+            </>
+          )}
+
+          {error && <p className="text-xs text-red-600">{error}</p>}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-gray-100 dark:border-gray-800">
+          <button onClick={onClose} className="text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-300">Cancel</button>
+          <button onClick={send} disabled={!contact || !body.trim() || sending}
+            className="inline-flex items-center gap-1.5 text-sm font-semibold px-4 py-1.5 rounded-lg bg-amazon-blue text-white disabled:opacity-40">
+            {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Send message
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
