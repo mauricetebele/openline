@@ -13,8 +13,6 @@ import { getFmiService, parseFmiStatus } from '@/lib/sickw/fmi'
 import { runSickwCheck } from '@/lib/sickw/check'
 import { SpApiClient } from './sp-api'
 import { syncReturnBuyerNotes } from './sync-return-buyer-notes'
-import { startCsBetaOutbound } from '@/lib/cs-beta/start-outbound'
-import { generateICloudLetter, icloudLetterSubject } from '@/lib/alerts/icloud-letter'
 
 const gunzipAsync = promisify(gunzip)
 
@@ -392,22 +390,9 @@ export async function autoCheckNewReturns(
           },
         })
         alertsCreated++
-
-        // Auto-email the buyer the iCloud letter via Maximus. Best-effort — a
-        // send failure (e.g. messaging closed / mailbox down) must not break the
-        // returns sync. Runs once per return (only unchecked returns reach here).
-        try {
-          const sent = await startCsBetaOutbound({
-            orderInput: ret.orderId,
-            subject: icloudLetterSubject(ret.orderId),
-            body: generateICloudLetter(buyerFirstName, title),
-            reportedBy: 'maximus-auto-icloud',
-          })
-          if (!sent.ok) console.warn(`[autoCheckNewReturns] iCloud letter not sent for ${ret.orderId}: ${sent.error}`)
-          else console.log(`[autoCheckNewReturns] iCloud letter sent to buyer for order ${ret.orderId}`)
-        } catch (e) {
-          console.error(`[autoCheckNewReturns] iCloud letter send error for ${ret.orderId}:`, e instanceof Error ? e.message : e)
-        }
+        // NOTE: We do NOT auto-email the buyer. Amazon prohibits proactive/
+        // unsolicited buyer-seller messages, so the iCloud letter is sent manually
+        // (or by a future Seller Central bot) — the alert above is the signal to act.
       }
     } catch (err) {
       console.error(`[autoCheckNewReturns] SICKW check failed for serial ${serial}:`, err)
