@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { X, Search, Loader2, Send, Mail, User as UserIcon } from 'lucide-react'
 
-interface Contact { amazonOrderId: string; email: string; buyerName: string | null; threadId: string | null; source: 'thread' | 'amazon' }
+interface Contact { amazonOrderId: string; email: string; buyerName: string | null; threadId: string | null; source: 'thread' | 'shipstation' }
 
 /**
  * Start a new outbound buyer message from Maximus by entering an order number.
@@ -78,7 +78,7 @@ export default function CsBetaNewOutboundModal({ onClose, onSent }: { onClose: (
             <div className="rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 text-xs space-y-1">
               <div className="flex items-center gap-1.5 text-gray-700 dark:text-gray-200"><UserIcon size={12} /> <span className="font-semibold">{contact.buyerName || 'Buyer'}</span></div>
               <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400"><Mail size={12} /> <span className="font-mono break-all">{contact.email}</span></div>
-              <div className="text-[11px] text-gray-400">{contact.source === 'thread' ? 'From an existing conversation' : 'From Amazon order record'}{contact.threadId ? ' · continues the existing thread' : ''}</div>
+              <div className="text-[11px] text-gray-400">{contact.source === 'thread' ? 'From an existing conversation' : 'From ShipStation order record'}{contact.threadId ? ' · continues the existing thread' : ''}</div>
             </div>
           )}
 

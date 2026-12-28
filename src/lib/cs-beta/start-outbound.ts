@@ -7,12 +7,13 @@
  * send + logging reuses the normal CS Beta follow-up path (Maximus mailbox).
  */
 import { prisma } from '@/lib/prisma'
-import { SpApiClient } from '@/lib/amazon/sp-api'
+import { decrypt } from '@/lib/crypto'
+import { ShipStationClient } from '@/lib/shipstation/client'
 import { sendCsBetaFollowUp } from './follow-up'
 import type { CsBetaAttachment } from './attachments'
 
 type Resolved =
-  | { ok: true; amazonOrderId: string; accountId: string; email: string; buyerName: string | null; threadId: string | null; source: 'thread' | 'amazon' }
+  | { ok: true; amazonOrderId: string; accountId: string; email: string; buyerName: string | null; threadId: string | null; source: 'thread' | 'shipstation' }
   | { ok: false; status: number; error: string }
 
 async function findOrder(input: string): Promise<{ amazonOrderId: string | null; accountId: string; buyerName: string | null } | null> {
@@ -40,21 +41,28 @@ export async function resolveBuyerContact(input: string): Promise<Resolved> {
     return { ok: true, amazonOrderId, accountId, email: thread.replyToAddress, buyerName: thread.buyerName ?? order.buyerName, threadId: thread.id, source: 'thread' }
   }
 
-  // 2) Otherwise fetch the order's masked buyer email from SP-API (PII via RDT).
+  // 2) Otherwise pull the buyer's Amazon relay address from ShipStation, which
+  //    stores it as the order's customerEmail (we don't have the SP-API PII role
+  //    to read BuyerInfo.BuyerEmail for buyers who never messaged us).
   try {
-    const client = new SpApiClient(accountId)
-    const path = `/orders/v0/orders/${amazonOrderId}`
-    const rdt = await client.getRestrictedDataToken([{ method: 'GET', path, dataElements: ['buyerInfo'] }])
-    const res = await client.getWithRDT<{ payload?: { BuyerInfo?: { BuyerEmail?: string; BuyerName?: string } } }>(path, rdt)
-    const email = res.payload?.BuyerInfo?.BuyerEmail
-    if (email) {
-      return { ok: true, amazonOrderId, accountId, email, buyerName: res.payload?.BuyerInfo?.BuyerName ?? order.buyerName, threadId: null, source: 'amazon' }
+    const ssAccount = await prisma.shipStationAccount.findFirst({
+      where: { isActive: true },
+      orderBy: { createdAt: 'asc' },
+      select: { apiKeyEnc: true, apiSecretEnc: true },
+    })
+    if (ssAccount) {
+      const ss = new ShipStationClient(decrypt(ssAccount.apiKeyEnc), ssAccount.apiSecretEnc ? decrypt(ssAccount.apiSecretEnc) : '')
+      const ssOrder = await ss.findOrderByNumber(amazonOrderId)
+      const email = ssOrder?.customerEmail?.trim()
+      if (email) {
+        return { ok: true, amazonOrderId, accountId, email, buyerName: ssOrder?.shipTo?.name ?? order.buyerName, threadId: null, source: 'shipstation' }
+      }
     }
   } catch (err) {
-    console.error('[cs-beta/start-outbound] buyerInfo lookup failed:', err instanceof Error ? err.message : err)
+    console.error('[cs-beta/start-outbound] ShipStation email lookup failed:', err instanceof Error ? err.message : err)
   }
 
-  return { ok: false, status: 409, error: 'No buyer messaging address is available for this order. Amazon only exposes the relay address while messaging is open (recent orders, or a buyer who has messaged).' }
+  return { ok: false, status: 409, error: 'No buyer messaging address is available for this order — ShipStation has no email on the order yet. Try again after the order has synced into ShipStation.' }
 }
 
 export async function startCsBetaOutbound(opts: {

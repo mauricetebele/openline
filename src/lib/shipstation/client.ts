@@ -112,6 +112,8 @@ export interface SSOrder {
   orderStatus: string
   shipByDate?: string | null
   shipTo: SSAddress
+  /** Amazon buyer-relay address (…@marketplace.amazon.com) for Amazon orders. */
+  customerEmail?: string | null
 }
 
 /** Minimal shape returned by GET /shipments (each = a purchased label) */
