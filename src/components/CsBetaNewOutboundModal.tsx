@@ -1,22 +1,25 @@
 'use client'
 
-import { useState } from 'react'
-import { X, Search, Loader2, Send, Mail, User as UserIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { X, Search, Loader2, Send, Mail, User as UserIcon, CheckCircle2 } from 'lucide-react'
 
 interface Contact { amazonOrderId: string; email: string; buyerName: string | null; threadId: string | null; source: 'thread' | 'shipstation' }
 
 /**
- * Start a new outbound buyer message from Maximus by entering an order number.
- * Looks up the buyer's masked Amazon relay address, then sends via the Maximus
- * mailbox (creating/attaching a CS thread).
+ * Start a new outbound buyer message by order number. Looks up the buyer's
+ * masked Amazon relay address (existing thread → ShipStation), then sends via the
+ * Maximus mailbox. Pass `initialOrderId` to pre-fill + auto-look-up (e.g. the
+ * "Message Buyer" button on an order view). `onSent` is optional — when omitted,
+ * the modal shows a success confirmation instead of handing off to a caller.
  */
-export default function CsBetaNewOutboundModal({ onClose, onSent }: { onClose: () => void; onSent: (threadId: string) => void }) {
-  const [orderId, setOrderId] = useState('')
+export default function CsBetaNewOutboundModal({ onClose, onSent, initialOrderId }: { onClose: () => void; onSent?: (threadId: string) => void; initialOrderId?: string }) {
+  const [orderId, setOrderId] = useState(initialOrderId ?? '')
   const [looking, setLooking] = useState(false)
   const [contact, setContact] = useState<Contact | null>(null)
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [sending, setSending] = useState(false)
+  const [sentTo, setSentTo] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   async function lookup() {
@@ -33,6 +36,12 @@ export default function CsBetaNewOutboundModal({ onClose, onSent }: { onClose: (
     finally { setLooking(false) }
   }
 
+  // Pre-filled (from an order view) → look up the buyer automatically.
+  useEffect(() => {
+    if (initialOrderId) lookup()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   async function send() {
     if (!contact || !body.trim() || sending) return
     setSending(true); setError(null)
@@ -43,7 +52,8 @@ export default function CsBetaNewOutboundModal({ onClose, onSent }: { onClose: (
       })
       const d = await r.json()
       if (!r.ok) { setError(d.error || 'Could not send the message.'); return }
-      onSent(d.threadId)
+      if (onSent) onSent(d.threadId)
+      else setSentTo(d.email || contact.email)
     } catch { setError('Send failed. Try again.') }
     finally { setSending(false) }
   }
@@ -58,6 +68,13 @@ export default function CsBetaNewOutboundModal({ onClose, onSent }: { onClose: (
         </div>
 
         <div className="p-4 space-y-3">
+          {sentTo ? (
+            <div className="flex flex-col items-center text-center py-5 gap-2">
+              <CheckCircle2 size={36} className="text-emerald-500" />
+              <div className="text-sm font-semibold text-gray-900 dark:text-gray-100">Message sent to the buyer</div>
+              <div className="text-xs text-gray-500 break-all">to <span className="font-mono">{sentTo}</span></div>
+            </div>
+          ) : (<>
           <div>
             <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">Order number</label>
             <div className="flex gap-2">
@@ -99,14 +116,19 @@ export default function CsBetaNewOutboundModal({ onClose, onSent }: { onClose: (
           )}
 
           {error && <p className="text-xs text-red-600">{error}</p>}
+          </>)}
         </div>
 
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-gray-100 dark:border-gray-800">
-          <button onClick={onClose} className="text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-300">Cancel</button>
-          <button onClick={send} disabled={!contact || !body.trim() || sending}
-            className="inline-flex items-center gap-1.5 text-sm font-semibold px-4 py-1.5 rounded-lg bg-amazon-blue text-white disabled:opacity-40">
-            {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Send message
-          </button>
+          {sentTo ? (
+            <button onClick={onClose} className="text-sm font-semibold px-4 py-1.5 rounded-lg bg-amazon-blue text-white">Done</button>
+          ) : (<>
+            <button onClick={onClose} className="text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-300">Cancel</button>
+            <button onClick={send} disabled={!contact || !body.trim() || sending}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold px-4 py-1.5 rounded-lg bg-amazon-blue text-white disabled:opacity-40">
+              {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Send message
+            </button>
+          </>)}
         </div>
       </div>
     </div>

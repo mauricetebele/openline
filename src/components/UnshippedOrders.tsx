@@ -5,7 +5,7 @@ import {
   Download, Link2, CheckCircle2, Truck, Settings, FlaskConical, ClipboardCheck,
   MapPin, Printer, RotateCcw, Hash, XCircle, ExternalLink, Phone, FileText, Eye,
   AlertTriangle, Pencil, Tag, History, ChevronDown, ChevronUp, Ban, ShieldCheck, ScanLine, Clock, GripVertical,
-  Loader2, Scale, Leaf, Plus, Upload, Trash2, Layers, MoreHorizontal, Zap,
+  Loader2, Scale, Leaf, Plus, Upload, Trash2, Layers, MoreHorizontal, Zap, MessageSquare,
 } from 'lucide-react'
 import { detectCarrier, trackingUrl } from '@/lib/tracking-utils'
 import { clsx } from 'clsx'
@@ -20,6 +20,7 @@ import ShipByItemModal from '@/components/ShipByItemModal'
 import WholesaleShippingLabelModal from '@/components/WholesaleShippingLabelModal'
 import SickwCheckButton from '@/components/SickwCheckButton'
 import OrderCsThread from '@/components/OrderCsThread'
+import CsBetaNewOutboundModal from '@/components/CsBetaNewOutboundModal'
 import { AutoProcessBatchSummary, AutoProcessRunCard, AutoProcessedBadge } from '@/components/AutoProcessBatchSummary'
 import type { AutoProcessRunBrief } from '@/lib/auto-process/run-types'
 import { canHaveUploadedLabels } from '@/lib/labels/eligibility'
@@ -2993,6 +2994,7 @@ function OrderDetailModal({
   })
   const [syncingSS, setSyncingSS] = useState(false)
   const [syncMsg, setSyncMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+  const [showMessageBuyer, setShowMessageBuyer] = useState(false)
 
   // Local items state (so SKU edits are reflected instantly in the modal)
   const [localItems, setLocalItems] = useState(order.items)
@@ -3319,6 +3321,18 @@ function OrderDetailModal({
                   </div>
                 </div>
               </SectionCard>
+
+              {/* Message the buyer (Amazon orders) */}
+              {order.orderSource === 'amazon' && order.amazonOrderId && (
+                <button
+                  onClick={() => setShowMessageBuyer(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amazon-blue text-amazon-blue bg-white text-xs font-semibold px-3 py-1.5 hover:bg-blue-50">
+                  <MessageSquare size={14} /> Message Buyer
+                </button>
+              )}
+              {showMessageBuyer && (
+                <CsBetaNewOutboundModal initialOrderId={order.amazonOrderId} onClose={() => setShowMessageBuyer(false)} />
+              )}
 
               {/* CUSTOMER SERVICE — expandable Maximus back-and-forth */}
               <OrderCsThread orderId={order.id} amazonOrderId={order.amazonOrderId} />

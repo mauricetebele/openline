@@ -7,20 +7,22 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
-import { canAccessCsBeta } from '@/lib/cs-beta/access'
 import { resolveBuyerContact, startCsBetaOutbound } from '@/lib/cs-beta/start-outbound'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-function rolesOf(user: { role: string; secondaryRoles?: string[] | null }): string[] {
-  return [user.role, ...(user.secondaryRoles ?? [])]
+// Internal staff who can view orders can message a buyer (the "Message Buyer"
+// button lives on every Amazon order view, not just Maximus).
+const OUTBOUND_ROLES = ['ADMIN', 'EMPLOYEE', 'MARKETPLACE_CS']
+function canAccessCsBeta(user: { role: string; secondaryRoles?: string[] | null }): boolean {
+  return [user.role, ...(user.secondaryRoles ?? [])].some(r => OUTBOUND_ROLES.includes(r))
 }
 
 export async function GET(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!canAccessCsBeta(rolesOf(user))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!canAccessCsBeta(user)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
   const orderId = req.nextUrl.searchParams.get('orderId')?.trim()
   if (!orderId) return NextResponse.json({ error: 'orderId required' }, { status: 400 })
@@ -39,7 +41,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!canAccessCsBeta(rolesOf(user))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!canAccessCsBeta(user)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
   const { orderId, subject, body } = (await req.json().catch(() => ({}))) as { orderId?: string; subject?: string; body?: string }
   if (!orderId?.trim()) return NextResponse.json({ error: 'orderId required' }, { status: 400 })

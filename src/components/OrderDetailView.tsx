@@ -3,7 +3,7 @@ import { useState, useEffect, Fragment } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   ArrowLeft, Package, MapPin, Truck, Hash, FileText, Printer,
-  CheckCircle2, AlertCircle, AlertTriangle, Loader2, RotateCcw, Landmark, Smartphone, ChevronRight, Download, ExternalLink, X,
+  CheckCircle2, AlertCircle, AlertTriangle, Loader2, RotateCcw, Landmark, Smartphone, ChevronRight, Download, ExternalLink, X, MessageSquare,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { generateOrderInvoicePDF } from '@/lib/generate-order-invoice'
@@ -11,6 +11,7 @@ import CreateReturnModal from './CreateMarketplaceReturnModal'
 import CreateReplacementOrderModal from './CreateReplacementOrderModal'
 import SickwCheckButton from './SickwCheckButton'
 import OrderCsThread from './OrderCsThread'
+import CsBetaNewOutboundModal from './CsBetaNewOutboundModal'
 import type { OrderSearchResult } from './CreateMarketplaceReturnModal'
 
 // ─── Badge maps ────────────────────────────────────────────────────────────────
@@ -542,6 +543,7 @@ export default function OrderDetailView({ orderId, embedded, onBack }: { orderId
   const [expandedChecks, setExpandedChecks] = useState<Set<string>>(new Set())
   const [showReplacementModal, setShowReplacementModal] = useState(false)
   const [showRefundModal, setShowRefundModal] = useState(false)
+  const [showMessageBuyer, setShowMessageBuyer] = useState(false)
   const [trackingBusy, setTrackingBusy] = useState<string | null>(null)
   const [pullingReturns, setPullingReturns] = useState(false)
   const [notesDraft, setNotesDraft] = useState('')
@@ -951,6 +953,18 @@ export default function OrderDetailView({ orderId, embedded, onBack }: { orderId
               <p className="text-xs text-gray-400 italic">No address on file</p>
             )}
           </Section>
+
+          {/* Message the buyer (Amazon orders) */}
+          {order.orderSource === 'amazon' && order.amazonOrderId && (
+            <button
+              onClick={() => setShowMessageBuyer(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amazon-blue text-amazon-blue bg-white dark:bg-transparent text-xs font-semibold px-3 py-1.5 hover:bg-blue-50 dark:hover:bg-blue-900/20">
+              <MessageSquare size={14} /> Message Buyer
+            </button>
+          )}
+          {showMessageBuyer && (
+            <CsBetaNewOutboundModal initialOrderId={order.amazonOrderId} onClose={() => setShowMessageBuyer(false)} />
+          )}
 
           {/* Customer Service back-and-forth (Maximus) — expandable */}
           <OrderCsThread orderId={order.id} amazonOrderId={order.amazonOrderId} />
