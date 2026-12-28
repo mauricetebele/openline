@@ -229,7 +229,7 @@ export default function CsBetaManager({
   const isAdmin = user?.role === 'ADMIN' || (user?.secondaryRoles ?? []).includes('ADMIN')
   const resolvedAlertsHref = alertsHref === undefined ? (isAdmin ? '/cs-beta/alerts' : null) : alertsHref
   const [alertCount, setAlertCount] = useState(0)
-  const [filter, setFilter] = useState<'ALL' | Status>('ALL')
+  const [filter, setFilter] = useState<'ALL' | Status>('NEEDS_REVIEW')
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [threads, setThreads] = useState<ThreadRow[]>([])
@@ -251,11 +251,24 @@ export default function CsBetaManager({
   const loadedOnce = useRef(false)
   const loadedFilter = useRef(filter)
   const unfilteredFilter = useRef<'ALL' | Status | null>(null)
+  const prevSearchEmpty = useRef(true)
 
   useEffect(() => {
     const handle = window.setTimeout(() => setDebouncedSearch(search.trim()), SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(handle)
   }, [search])
+
+  // When a search is initiated (search goes from empty → typed), broaden the
+  // list from "Needs review" to "All" so the search spans every thread.
+  useEffect(() => {
+    const nowEmpty = !search.trim()
+    if (prevSearchEmpty.current && !nowEmpty && filter !== 'ALL') {
+      setFilter('ALL')
+      setUnfilteredThreads([])
+      unfilteredFilter.current = null
+    }
+    prevSearchEmpty.current = nowEmpty
+  }, [search, filter])
 
   const loadList = useCallback((opts?: { silent?: boolean }) => {
     const requestId = ++listRequestId.current
