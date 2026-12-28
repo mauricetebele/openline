@@ -14,6 +14,8 @@ import { prisma } from '@/lib/prisma'
 import { checkNoriResultAuth } from '@/lib/nori-auth'
 import { getOrCreateConversation, normalizePair } from '@/lib/chat'
 import { getNoriChatUsers } from '@/lib/nori-chat'
+import { sendPushToUser } from '@/lib/push'
+import { chatPushPayload } from '@/lib/chat-push'
 
 export const dynamic = 'force-dynamic'
 
@@ -148,6 +150,18 @@ export async function POST(req: NextRequest) {
     where: { id: conversationId },
     data: { lastMessageAt: now },
   })
+
+  // Await so Vercel finishes Web Push before freezing the isolate. Failures
+  // never change the HTTP 200 reply.
+  try {
+    await sendPushToUser(owner.id, chatPushPayload({
+      title: nori.name || 'Nori',
+      body,
+      conversationId,
+    }))
+  } catch (err) {
+    console.error('[nori-chat] web push failed', err)
+  }
 
   let markedRead = 0
   if (markRead) {
