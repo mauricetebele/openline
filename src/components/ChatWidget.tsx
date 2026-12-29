@@ -528,7 +528,7 @@ export default function ChatWidget() {
                                   <Paperclip size={12} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
                                 </a>
                               )}
-                              <div className={clsx('text-[9px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}{m.editedAt && <span className="ml-1 italic">(edited)</span>}</div>
+                              <div className={clsx('text-[9px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}{m.editedAt && <span className="ml-1 italic">· Edited</span>}</div>
                             </div>
                           )}
                           {!m.deleted && editingId !== m.id && (

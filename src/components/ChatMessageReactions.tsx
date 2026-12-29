@@ -24,7 +24,7 @@ export function ChatMessageReactions({
         const row = reactions.find(r => r.emoji === emoji)
         const mine = !!row?.mine
         const count = row?.count ?? 0
-        const empty = count === 0 && !mine
+        const empty = count === 0
         return (
           <button
             key={emoji}

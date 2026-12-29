@@ -461,7 +461,7 @@ export default function MobileChat({ backHref = '/m', wide = false }: { backHref
                             <Paperclip size={13} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
                           </a>
                         )}
-                        <div className={clsx('text-[10px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}{m.editedAt && <span className="ml-1 italic">(edited)</span>}</div>
+                        <div className={clsx('text-[10px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}{m.editedAt && <span className="ml-1 italic">· Edited</span>}</div>
                       </div>
                     )}
                     {m.mine && !m.deleted && m.kind === 'MESSAGE' && editingId !== m.id && (
