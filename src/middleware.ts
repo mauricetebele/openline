@@ -29,6 +29,9 @@ const PUBLIC_PATHS = [
   '/api/maximus/cs-beta',
   // Maximus 1:1 Team Chat DM with Murray — same Bearer auth (MAXIMUS_CS_BETA_KEY).
   '/api/maximus/chat',
+  // eBay Marketplace Account Deletion/Closure challenge + notifications.
+  // eBay calls this unauthenticated; the route verifies the challenge hash.
+  '/api/ebay/account-deletion',
 ]
 
 function isCsBetaAlertsPath(pathname: string): boolean {
