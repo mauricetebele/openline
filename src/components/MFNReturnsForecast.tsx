@@ -498,7 +498,7 @@ export default function MFNReturnsForecast() {
                   <thead>
                     <tr className="text-left text-[11px] uppercase tracking-wider text-gray-400 border-b dark:border-gray-800">
                       <th className="px-5 py-2.5 font-medium">Order #</th>
-                      <th className="px-3 py-2.5 font-medium" title="Units received back into inventory on a return / total units on the order">Units</th>
+                      <th className="px-3 py-2.5 font-medium" title="Units received back into inventory on a return / total units on the order">Returned</th>
                       <th className="px-4 py-2.5 font-medium">Item Returned</th>
                       <th className="px-4 py-2.5 font-medium">Reason for Return</th>
                       <th className="px-4 py-2.5 font-medium">Return Tracking #</th>
