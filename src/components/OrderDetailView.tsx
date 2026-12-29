@@ -932,7 +932,7 @@ export default function OrderDetailView({ orderId, embedded, onBack }: { orderId
         </div>
 
         {/* Main content */}
-        <div className="flex-1 space-y-4">
+        <div className="flex-1 min-w-0 space-y-4">
 
           {/* Ship To */}
           <Section title="Ship To" icon={<MapPin size={12} />}>
