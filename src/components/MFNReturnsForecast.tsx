@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { format, parseISO } from 'date-fns'
 import {
   RefreshCcw, Loader2, Package, ExternalLink, TrendingUp, AlertTriangle,
-  Truck, CalendarDays, ArrowLeft, Inbox,
+  Truck, CalendarDays, ArrowLeft, Inbox, CheckCircle2,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import Link from 'next/link'
@@ -20,6 +20,7 @@ interface ForecastReturn {
   estimatedDelivery: string | null
   value: number | null
   isOverdue: boolean
+  processed: boolean
 }
 interface ForecastDay {
   date: string
@@ -348,17 +349,24 @@ export default function MFNReturnsForecast() {
                             <span className="line-clamp-2">{r.reason ?? <span className="text-gray-400">—</span>}</span>
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
-                            {r.trackingNumber ? (
-                              r.trackingUrl ? (
-                                <a href={r.trackingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-xs text-blue-600 dark:text-blue-400 hover:underline">
-                                  {r.carrier && <span className="text-[10px] font-sans font-semibold text-gray-400 uppercase">{r.carrier}</span>}
-                                  {r.trackingNumber}
-                                  <ExternalLink size={11} />
-                                </a>
-                              ) : (
-                                <span className="font-mono text-xs text-gray-500">{r.trackingNumber}</span>
-                              )
-                            ) : <span className="text-gray-400">—</span>}
+                            <span className="inline-flex items-center gap-1.5">
+                              {r.trackingNumber ? (
+                                r.trackingUrl ? (
+                                  <a href={r.trackingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-xs text-blue-600 dark:text-blue-400 hover:underline">
+                                    {r.carrier && <span className="text-[10px] font-sans font-semibold text-gray-400 uppercase">{r.carrier}</span>}
+                                    {r.trackingNumber}
+                                    <ExternalLink size={11} />
+                                  </a>
+                                ) : (
+                                  <span className="font-mono text-xs text-gray-500">{r.trackingNumber}</span>
+                                )
+                              ) : <span className="text-gray-400">—</span>}
+                              {r.processed && (
+                                <span title="Processed by returns staff in Process Returns" className="inline-flex items-center text-emerald-500">
+                                  <CheckCircle2 size={14} />
+                                </span>
+                              )}
+                            </span>
                           </td>
                           <td className="px-5 py-3 whitespace-nowrap">
                             <span className={clsx('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium', si.cls)}>

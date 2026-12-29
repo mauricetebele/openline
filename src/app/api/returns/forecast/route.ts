@@ -43,6 +43,7 @@ interface ForecastReturn {
   estimatedDelivery: string | null
   value: number | null
   isOverdue: boolean
+  processed: boolean   // a returns-staff Process Returns record exists for this tracking #
 }
 
 interface ForecastDay {
@@ -92,6 +93,21 @@ async function buildForecast(days: number): Promise<{ generatedAt: string; days:
     orderBy: { estimatedDelivery: 'asc' },
   })
 
+  // Which of these tracking numbers have already been logged by returns staff in
+  // Process Returns (completed, non-draft records)? Case-insensitive match.
+  const trackings = Array.from(new Set(rows.map(r => r.trackingNumber).filter((t): t is string => !!t)))
+  let processedTrackings = new Set<string>()
+  if (trackings.length) {
+    const pr = await prisma.processReturn.findMany({
+      where: {
+        completed: true,
+        OR: trackings.map(t => ({ trackingNumber: { equals: t, mode: 'insensitive' as const } })),
+      },
+      select: { trackingNumber: true },
+    })
+    processedTrackings = new Set(pr.map(p => p.trackingNumber.trim().toUpperCase()))
+  }
+
   const buckets: ForecastDay[] = Array.from({ length: days }, (_, i) => ({
     date: new Date(todayUtc + i * DAY_MS).toISOString().slice(0, 10),
     dayIndex: i,
@@ -122,6 +138,7 @@ async function buildForecast(days: number): Promise<{ generatedAt: string; days:
       estimatedDelivery: ed.toISOString(),
       value: val,
       isOverdue,
+      processed: tn ? processedTrackings.has(tn.trim().toUpperCase()) : false,
     })
     buckets[idx].count += 1
     if (val != null) buckets[idx].totalValue += val
