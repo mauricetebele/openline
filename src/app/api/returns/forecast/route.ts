@@ -87,11 +87,6 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
   const windowStart = todayUtc + offset * DAY_MS // inclusive lower bound; offset is a per-DAY shift
   const windowEnd = windowStart + days * DAY_MS  // exclusive upper bound (window stays `days` wide)
   const isCurrent = offset === 0
-  // If the window reaches into the past at all, pull already-delivered returns
-  // too — past days should show what actually landed (retrospective), while
-  // today/future days show only inbound (not-yet-delivered) returns. That
-  // delivered-vs-inbound decision is made per day in the bucket loop below.
-  const includesPast = windowStart < todayUtc
 
   // For the current window we also pull recently-overdue (past estimate, not
   // delivered) returns and fold them into day 0; older than the grace window is
@@ -105,11 +100,16 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
   // on their estimate; delivered returns match on their real delivery date (only
   // pulled when the window reaches into the past).
   const estCond = { deliveredAt: null, estimatedDelivery: { gte: new Date(queryFloor), lt: new Date(windowEnd) } }
+  // Delivered returns bucket on their actual delivery date. Always include them
+  // for any day in the window — including ones delivered TODAY, which belong on
+  // the Today column (they don't vanish just because tracking flipped to
+  // delivered). Future windows match none (delivery dates are never in the
+  // future), so this is a no-op there.
   const delCond = { deliveredAt: { gte: new Date(windowStart), lt: new Date(windowEnd) } }
   const rows = await prisma.mFNReturn.findMany({
     where: {
       trackingNumber: { not: null },
-      OR: includesPast ? [delCond, estCond] : [estCond],
+      OR: [delCond, estCond],
     },
     select: {
       id: true, orderId: true, title: true, sku: true, asin: true,
@@ -185,10 +185,6 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
       else continue
     }
     if (idx >= days) continue
-    // Delivered returns only belong on PAST days (what actually landed). On
-    // today/future buckets they're done — don't clutter the inbound forecast.
-    const bucketDay = windowStart + idx * DAY_MS
-    if (r.deliveredAt && bucketDay >= todayUtc) continue
     const tn = r.trackingNumber
     const key = tn ? tn.trim().toUpperCase() : null
     const carrier = r.returnCarrier || (tn ? detectCarrier(tn) : null)
