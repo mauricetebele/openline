@@ -45,7 +45,7 @@ interface ForecastReturn {
   value: number | null
   isOverdue: boolean
   processed: boolean       // a returns-staff Process Returns record exists for this tracking #
-  unitsReturned: number    // units logged/received by returns staff for this tracking
+  unitsReturned: number    // units being returned on the order (Amazon return quantity)
   unitsOrdered: number     // total units on the original order
 }
 
@@ -113,20 +113,15 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
   // Process Returns (completed, non-draft records)? Case-insensitive match.
   const trackings = Array.from(new Set(rows.map(r => r.trackingNumber).filter((t): t is string => !!t)))
   const processedTrackings = new Set<string>()
-  const unitsByTracking = new Map<string, number>() // tracking(upper) → units logged by staff
   if (trackings.length) {
     const pr = await prisma.processReturn.findMany({
       where: {
         completed: true,
         OR: trackings.map(t => ({ trackingNumber: { equals: t, mode: 'insensitive' as const } })),
       },
-      select: { trackingNumber: true, _count: { select: { units: true } } },
+      select: { trackingNumber: true },
     })
-    for (const p of pr) {
-      const key = p.trackingNumber.trim().toUpperCase()
-      processedTrackings.add(key)
-      unitsByTracking.set(key, (unitsByTracking.get(key) ?? 0) + p._count.units)
-    }
+    for (const p of pr) processedTrackings.add(p.trackingNumber.trim().toUpperCase())
   }
 
   const buckets: ForecastDay[] = Array.from({ length: days }, (_, i) => ({
@@ -160,7 +155,7 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
     const val = returnValue(r)
     const isOverdue = !r.deliveredAt && !!r.estimatedDelivery && utcMidnight(r.estimatedDelivery) < todayUtc
     const unitsOrdered = r.orderQuantity ?? r.quantity ?? 1
-    const unitsReturned = key ? (unitsByTracking.get(key) ?? 0) : 0
+    const unitsReturned = r.quantity ?? r.orderQuantity ?? 1
     buckets[idx].returns.push({
       id: r.id,
       orderId: r.orderId,

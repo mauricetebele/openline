@@ -498,7 +498,7 @@ export default function MFNReturnsForecast() {
                   <thead>
                     <tr className="text-left text-[11px] uppercase tracking-wider text-gray-400 border-b dark:border-gray-800">
                       <th className="px-5 py-2.5 font-medium">Order #</th>
-                      <th className="px-3 py-2.5 font-medium" title="Units received by returns staff / total units on the order">Units</th>
+                      <th className="px-3 py-2.5 font-medium" title="Units being returned / total units on the order">Units</th>
                       <th className="px-4 py-2.5 font-medium">Item Returned</th>
                       <th className="px-4 py-2.5 font-medium">Reason for Return</th>
                       <th className="px-4 py-2.5 font-medium">Return Tracking #</th>
@@ -539,7 +539,7 @@ export default function MFNReturnsForecast() {
                           </td>
                           <td className="px-3 py-3 whitespace-nowrap">
                             <span
-                              title={`${r.unitsReturned} of ${r.unitsOrdered} unit${r.unitsOrdered === 1 ? '' : 's'} received in Process Returns`}
+                              title={`${r.unitsReturned} of ${r.unitsOrdered} unit${r.unitsOrdered === 1 ? '' : 's'} on the order being returned`}
                               className={clsx('inline-flex items-center justify-center min-w-[2.75rem] px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums', unitCls)}
                             >
                               {r.unitsReturned}/{r.unitsOrdered}
