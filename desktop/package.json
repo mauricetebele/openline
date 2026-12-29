@@ -1,6 +1,6 @@
 {
   "name": "openline-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Open Line desktop app — standalone team chat plus Request Immediate Attention nudges, even when you're not on the site.",
   "author": "Open Line Mobility",
   "main": "src/main.js",

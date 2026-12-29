@@ -6,7 +6,7 @@
 // (mirrors the web widget's alert mode) — so a teammate can reach the user even
 // when they're not on the site at all.
 
-const { app, Tray, Menu, BrowserWindow, Notification, shell, ipcMain, nativeImage } = require('electron')
+const { app, Tray, Menu, BrowserWindow, Notification, shell, ipcMain, nativeImage, dialog } = require('electron')
 const path = require('path')
 const fs = require('fs')
 
@@ -89,26 +89,93 @@ function baseUrl() {
 // Native, standalone chat window — loads the full-screen /chat app in its own
 // persistent session so the user stays logged in across restarts. This is the
 // standalone chat experience; the user doesn't need a browser on the site.
+function loadChat() {
+  if (chatWin && !chatWin.isDestroyed()) chatWin.loadURL(`${baseUrl()}/chat`)
+}
+function showChatError(desc, url) {
+  if (!chatWin || chatWin.isDestroyed()) return
+  const search = `?msg=${encodeURIComponent(desc || 'Could not load')}&url=${encodeURIComponent(url || baseUrl())}`
+  chatWin.loadFile(path.join(__dirname, '..', 'renderer', 'error.html'), { search })
+  chatWin.show()
+}
 function openChat() {
   if (chatWin && !chatWin.isDestroyed()) { chatWin.show(); chatWin.focus(); return }
   chatWin = new BrowserWindow({
     width: 480, height: 780, minWidth: 360, minHeight: 480,
-    title: 'Open Line Chat', icon: ICON, backgroundColor: '#111827',
-    webPreferences: { partition: 'persist:openline', contextIsolation: true, spellcheck: true },
+    title: 'Open Line Chat', icon: ICON, backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), partition: 'persist:openline', contextIsolation: true, spellcheck: true },
   })
   chatWin.setMenuBarVisibility(false)
-  chatWin.loadURL(`${baseUrl()}/chat`)
+  loadChat()
   // Keep the app alive in the tray: hide on close unless the user is quitting.
   chatWin.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); chatWin.hide() } })
   chatWin.on('closed', () => { chatWin = null })
-  // Attachments / off-site links open in the system browser; same-origin stays in-app.
+  // Never leave a blank/black void — show an actionable error page on load failure.
+  chatWin.webContents.on('did-fail-load', (_e, code, desc, failedUrl, isMainFrame) => {
+    if (!isMainFrame || code === -3) return // -3 = user aborted; ignore
+    showChatError(desc, failedUrl)
+  })
+  chatWin.webContents.on('render-process-gone', () => { loadChat() })
+  // Same-origin + auth popups stay in-app; attachments / off-site links go to the browser.
   chatWin.webContents.setWindowOpenHandler(({ url }) => {
     try {
-      if (new URL(url).origin !== new URL(baseUrl()).origin) { shell.openExternal(url); return { action: 'deny' } }
+      const u = new URL(url)
+      const base = new URL(baseUrl())
+      const authHost = /(google\.com|firebaseapp\.com|gstatic\.com|openline)/i.test(u.host)
+      if (u.origin === base.origin || authHost) return { action: 'allow' }
     } catch { /* */ }
-    return { action: 'allow' }
+    shell.openExternal(url)
+    return { action: 'deny' }
   })
   if (alertWin) alertWin.close()
+}
+
+// ── Updater: download + run the latest installer from the server ──────────────
+function compareVersions(a, b) {
+  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0)
+  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0)
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) > (pb[i] || 0)) return 1; if ((pa[i] || 0) < (pb[i] || 0)) return -1 }
+  return 0
+}
+async function checkForUpdates(interactive) {
+  const plat = process.platform === 'darwin' ? 'mac' : 'win'
+  try {
+    const res = await fetch(`${baseUrl()}/api/desktop/version?platform=${plat}`, { cache: 'no-store' })
+    if (!res.ok) { if (interactive) dialog.showMessageBox({ message: 'Could not check for updates right now.' }); return }
+    const d = await res.json()
+    const latest = String(d.version || '')
+    const current = app.getVersion()
+    if (!latest || !d.url) { if (interactive) dialog.showMessageBox({ message: 'No update information available yet.' }); return }
+    if (compareVersions(latest, current) <= 0) {
+      if (interactive) dialog.showMessageBox({ message: `You're up to date (v${current}).` })
+      return
+    }
+    const choice = await dialog.showMessageBox({
+      type: 'info', buttons: ['Download & Install', 'Later'], defaultId: 0, cancelId: 1,
+      title: 'Update available',
+      message: `A new version of Open Line (v${latest}) is available.`,
+      detail: `You have v${current}. Download and install it now? The app will close to finish installing.`,
+    })
+    if (choice.response !== 0) return
+    await downloadAndRun(d.url, plat)
+  } catch {
+    if (interactive) dialog.showMessageBox({ message: 'Could not check for updates (are you offline?).' })
+  }
+}
+async function downloadAndRun(url, plat) {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error('download failed')
+    const buf = Buffer.from(await res.arrayBuffer())
+    const ext = plat === 'mac' ? '.dmg' : '.exe'
+    const file = path.join(app.getPath('temp'), `OpenLine-Update-${Date.now()}${ext}`)
+    fs.writeFileSync(file, buf)
+    await shell.openPath(file) // Windows: runs the installer; Mac: opens the .dmg
+    app.isQuitting = true
+    setTimeout(() => app.quit(), 1500)
+  } catch {
+    dialog.showMessageBox({ message: 'The update download failed. You can download it manually from Settings → Desktop Chat App.' })
+  }
 }
 
 function openApp() {
@@ -162,7 +229,9 @@ function updateTray() {
     { label: connected ? `● ${statusLabel}` : 'Not connected', enabled: false },
     { type: 'separator' },
     { label: 'Open Chat', click: () => openChat() },
+    { label: 'Reload Chat', click: () => { openChat(); loadChat() } },
     { label: 'Open in browser', click: () => openApp() },
+    { label: 'Check for Updates…', click: () => checkForUpdates(true) },
     { label: connected ? 'Re-pair this computer…' : 'Connect this computer…', click: () => openPairWindow() },
     {
       label: 'Start on login',
@@ -203,6 +272,18 @@ ipcMain.handle('pair', async (_e, { token, appUrl }) => {
 ipcMain.handle('getDefaultUrl', () => config.appUrl || DEFAULT_APP_URL)
 ipcMain.on('alert-open', () => openChat())
 ipcMain.on('alert-dismiss', () => { if (alertWin) alertWin.close() })
+// From the chat error page:
+ipcMain.on('chat-reload', () => loadChat())
+ipcMain.on('chat-open-external', () => shell.openExternal(baseUrl()))
+ipcMain.handle('chat-set-url', (_e, url) => {
+  const base = String(url || '').trim().replace(/\/+$/, '')
+  if (!/^https?:\/\//i.test(base)) return { ok: false }
+  config = { ...config, appUrl: base }
+  saveConfig(config)
+  loadChat()
+  return { ok: true }
+})
+ipcMain.on('check-updates', () => checkForUpdates(true))
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 app.on('second-instance', () => openChat())
@@ -214,6 +295,8 @@ app.whenReady().then(() => {
   createTray()
   openChat() // open the chat window on launch — this is a chat app first
   if (config.token) { startPolling() } else { setStatus('Not paired for nudges') }
+  // Silently check for a newer installer shortly after launch.
+  setTimeout(() => checkForUpdates(false), 8000)
 })
 
 // Re-open the chat window when the dock icon is clicked (macOS).

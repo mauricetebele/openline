@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />
+  <title>Open Line Chat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, 'Segoe UI', system-ui, sans-serif; background: #f8fafc; color: #0f172a; height: 100vh; display: flex; align-items: center; justify-content: center; }
+    .card { max-width: 360px; width: 100%; padding: 28px 24px; text-align: center; }
+    .logo { width: 48px; height: 48px; border-radius: 12px; background: linear-gradient(135deg,#1B5EA6,#C1342C); margin: 0 auto 16px; }
+    h1 { font-size: 17px; margin: 0 0 6px; }
+    p { font-size: 13px; color: #64748b; margin: 0 0 4px; line-height: 1.5; }
+    .url { font-size: 11px; color: #94a3b8; word-break: break-all; margin: 8px 0 18px; }
+    button { display: block; width: 100%; margin: 8px 0 0; padding: 10px 14px; font-size: 14px; font-weight: 600; border-radius: 10px; border: 1px solid transparent; cursor: pointer; }
+    .primary { background: #1B5EA6; color: #fff; }
+    .secondary { background: #fff; border-color: #cbd5e1; color: #0f172a; }
+    .row { display: flex; gap: 8px; margin-top: 18px; }
+    .row input { flex: 1; padding: 9px 10px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 8px; }
+    .row button { margin: 0; width: auto; padding: 9px 12px; }
+    .hint { font-size: 11px; color: #94a3b8; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo"></div>
+    <h1>Can't reach Open Line Chat</h1>
+    <p id="msg">The chat couldn't load.</p>
+    <p class="url" id="url"></p>
+    <button class="primary" id="retry">Retry</button>
+    <button class="secondary" id="browser">Open in your browser instead</button>
+    <div class="row">
+      <input id="server" placeholder="https://app.openline.us" />
+      <button class="secondary" id="save">Use</button>
+    </div>
+    <div class="hint">If your team uses a different address, set it above.</div>
+  </div>
+  <script>
+    const q = new URLSearchParams(location.search)
+    document.getElementById('msg').textContent = q.get('msg') || 'The chat couldn’t load.'
+    const url = q.get('url') || ''
+    document.getElementById('url').textContent = url
+    document.getElementById('server').value = url.replace(/\/chat.*$/, '') || ''
+    document.getElementById('retry').onclick = () => window.olm.chatReload()
+    document.getElementById('browser').onclick = () => window.olm.chatOpenExternal()
+    document.getElementById('save').onclick = async () => {
+      const v = document.getElementById('server').value.trim()
+      if (v) await window.olm.chatSetUrl(v)
+    }
+  </script>
+</body>
+</html>
