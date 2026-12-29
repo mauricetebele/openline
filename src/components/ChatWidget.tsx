@@ -508,7 +508,7 @@ export default function ChatWidget() {
                               <textarea
                                 value={editDraft}
                                 onChange={e => setEditDraft(e.target.value)}
-                                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(m.id) } if (e.key === 'Escape') cancelEdit() }}
+                                onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(m.id) } if (e.key === 'Escape') cancelEdit() }}
                                 rows={2}
                                 autoFocus
                                 className="w-full resize-y text-sm rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 outline-none focus:ring-1 focus:ring-amazon-blue"
@@ -544,7 +544,7 @@ export default function ChatWidget() {
                   <div className="flex items-end gap-1.5">
                     <button onClick={() => fileRef.current?.click()} title="Attach a file" className="shrink-0 p-2 rounded-lg text-gray-400 hover:text-amazon-blue hover:bg-gray-100 dark:hover:bg-gray-800"><Paperclip size={16} /></button>
                     <input ref={fileRef} type="file" className="hidden" onChange={() => { if (fileRef.current?.files?.length) send() }} />
-                    <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} rows={3} placeholder="Message… (Enter to send, Shift+Enter for a new line)" className="flex-1 resize-y min-h-[72px] max-h-56 text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 outline-none focus:ring-1 focus:ring-amazon-blue" />
+                    <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send() } }} rows={3} placeholder="Message… (Ctrl+Enter to send, Enter for a new line)" className="flex-1 resize-y min-h-[72px] max-h-56 text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1.5 outline-none focus:ring-1 focus:ring-amazon-blue" />
                     <button onClick={send} disabled={sending || (!text.trim())} title="Send" className="shrink-0 p-2 rounded-lg bg-amazon-blue text-white hover:bg-blue-700 disabled:opacity-40">{sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}</button>
                   </div>
                   {!activeGroup && (
