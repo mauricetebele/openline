@@ -4,11 +4,22 @@
  * plus per-tab counts.
  */
 import { NextRequest, NextResponse } from 'next/server'
-import { Prisma } from '@prisma/client'
+import { Prisma, SerialEventType } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 
 export const dynamic = 'force-dynamic'
+
+// serial_history events that mean a sold unit was RECEIVED BACK into inventory on
+// a customer return. Same signal the MFN Returns Forecast uses, so the "units
+// received on a return" count matches across pages. A return can be received
+// this way without a MarketplaceRMA record or a Process Returns entry.
+const RETURN_RECEIPT_EVENTS: SerialEventType[] = [
+  SerialEventType.MP_RMA_RETURN,
+  SerialEventType.FBA_RETURN,
+  SerialEventType.WHOLESALE_RMA_RETURN,
+  SerialEventType.LEGACY_RMA_RECEIPT,
+]
 
 const TAB_STATUS: Record<string, string> = {
   not_reviewed: 'NOT_REVIEWED',
@@ -61,12 +72,29 @@ export async function GET(req: NextRequest) {
     ? await prisma.order.findMany({
         where: { amazonOrderId: { in: orderIds }, orderSource: 'amazon' },
         select: {
-          amazonOrderId: true, fulfillmentChannel: true,
+          id: true, amazonOrderId: true, fulfillmentChannel: true,
           items: { select: { quantityOrdered: true } },
-          marketplaceRMAs: { select: { status: true, items: { select: { quantityReturned: true } } } },
         },
       })
     : []
+
+  // Units received back into inventory on a return, per order — counted from
+  // serial_history return-receipt events on serials sold under the order (keyed
+  // by the order's internal id). Matches the MFN Returns Forecast's definition.
+  const internalToAmazon = new Map(orders.map(o => [o.id, o.amazonOrderId!]))
+  const receivedByOrder = new Map<string, Set<string>>() // amazonOrderId → received serial ids
+  if (orders.length > 0) {
+    const recs = await prisma.serialHistory.findMany({
+      where: { orderId: { in: orders.map(o => o.id) }, eventType: { in: RETURN_RECEIPT_EVENTS } },
+      select: { orderId: true, inventorySerialId: true },
+    })
+    for (const rec of recs) {
+      const amz = rec.orderId ? internalToAmazon.get(rec.orderId) : null
+      if (!amz || !rec.inventorySerialId) continue
+      if (!receivedByOrder.has(amz)) receivedByOrder.set(amz, new Set())
+      receivedByOrder.get(amz)!.add(rec.inventorySerialId)
+    }
+  }
 
   // Seller-initiated refunds issued via our system, summed per Amazon order
   // (exclude rejected ones so the total reflects refunds that actually went out).
@@ -129,9 +157,8 @@ export async function GET(req: NextRequest) {
   for (const o of orders) {
     const channel = o.fulfillmentChannel === 'AFN' ? 'FBA' : o.fulfillmentChannel === 'MFN' ? 'MFN' : null
     const unitsSold = o.items.reduce((s, it) => s + (it.quantityOrdered ?? 0), 0)
-    const unitsReceived = o.marketplaceRMAs
-      .filter(rma => rma.status === 'RECEIVED')
-      .reduce((s, rma) => s + rma.items.reduce((a, it) => a + Number(it.quantityReturned ?? 0), 0), 0)
+    const received = receivedByOrder.get(o.amazonOrderId)?.size ?? 0
+    const unitsReceived = unitsSold > 0 ? Math.min(unitsSold, received) : received
     statByOrder.set(o.amazonOrderId, { channel, unitsSold, unitsReceived })
   }
 
