@@ -428,7 +428,7 @@ export default function MobileChat() {
             <div className="flex items-end gap-1.5">
               <button onClick={() => fileRef.current?.click()} className="shrink-0 p-2.5 rounded-lg text-gray-400 active:bg-gray-100"><Paperclip size={20} /></button>
               <input ref={fileRef} type="file" className="hidden" onChange={() => { if (fileRef.current?.files?.length) send() }} />
-              <textarea value={text} onChange={e => setText(e.target.value)} rows={1} placeholder="Message…" className="flex-1 resize-none max-h-28 text-[15px] rounded-2xl border border-gray-300 bg-white px-3.5 py-2 outline-none focus:ring-1 focus:ring-amazon-blue" />
+              <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Message…" className="flex-1 resize-none min-h-[52px] max-h-44 text-[15px] rounded-2xl border border-gray-300 bg-white px-3.5 py-2 outline-none focus:ring-1 focus:ring-amazon-blue" />
               <button onClick={send} disabled={sending || !text.trim()} className="shrink-0 p-2.5 rounded-full bg-amazon-blue text-white active:bg-blue-700 disabled:opacity-40">{sending ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}</button>
             </div>
             {!activeGroup && (
