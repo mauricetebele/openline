@@ -46,7 +46,7 @@ function beep() {
   } catch { /* */ }
 }
 
-export default function MobileChat() {
+export default function MobileChat({ backHref = '/m', wide = false }: { backHref?: string; wide?: boolean } = {}) {
   const [roster, setRoster] = useState<RosterUser[]>([])
   const [groups, setGroups] = useState<GroupRow[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -309,7 +309,7 @@ export default function MobileChat() {
   }
 
   return (
-    <div className="flex flex-col h-[100dvh] bg-gray-50">
+    <div className={clsx('flex flex-col h-[100dvh] bg-gray-50', wide && 'md:max-w-4xl md:mx-auto md:shadow-xl md:border-x md:border-gray-200')}>
       <style>{`@keyframes mchatStrobe{0%,100%{background:rgba(220,38,38,.95)}50%{background:rgba(250,204,21,.95)}}@keyframes mchatShake{0%,100%{transform:translate(0,0)}25%{transform:translate(-6px,3px)}50%{transform:translate(6px,-3px)}75%{transform:translate(-4px,3px)}}`}</style>
 
       {/* ALERT MODE */}
@@ -333,7 +333,7 @@ export default function MobileChat() {
         {activeId ? (
           <button onClick={() => { setActiveId(null); setMessages([]); setConversationId(null) }} className="p-1 -ml-1 active:bg-white/15 rounded"><ChevronLeft size={22} /></button>
         ) : (
-          <Link href="/m" className="p-1 -ml-1 active:bg-white/15 rounded"><ArrowLeft size={20} /></Link>
+          <Link href={backHref} className="p-1 -ml-1 active:bg-white/15 rounded"><ArrowLeft size={20} /></Link>
         )}
         <div className="flex-1 min-w-0">
           <div className="text-base font-bold truncate flex items-center gap-2">

@@ -7,17 +7,24 @@ export function ChatMessageReactions({
   reactions,
   alignEnd,
   onToggle,
+  revealOnHover = false,
 }: {
   reactions: ChatReactionSummary[]
   alignEnd: boolean
   onToggle: (emoji: ChatReactionEmoji) => void
+  // When true, the empty (zero-count) react buttons stay hidden until the
+  // message row (a `group`) is hovered — reactions that already have a count
+  // remain visible. Used on desktop; mobile keeps them always visible.
+  revealOnHover?: boolean
 }) {
+  const hasAny = reactions.some(r => (r.count ?? 0) > 0)
   return (
-    <div className={clsx('mt-0.5 flex flex-wrap items-center gap-1', alignEnd ? 'justify-end' : 'justify-start')}>
+    <div className={clsx('flex flex-wrap items-center gap-1', hasAny ? 'mt-0.5' : '', alignEnd ? 'justify-end' : 'justify-start')}>
       {(['👍', '👎'] as const).map(emoji => {
         const row = reactions.find(r => r.emoji === emoji)
         const mine = !!row?.mine
         const count = row?.count ?? 0
+        const empty = count === 0 && !mine
         return (
           <button
             key={emoji}
@@ -27,7 +34,9 @@ export function ChatMessageReactions({
             aria-pressed={mine}
             onClick={() => onToggle(emoji)}
             className={clsx(
-              'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[11px] leading-none transition-colors',
+              'items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[11px] leading-none transition-colors',
+              // Hide empty buttons until hover (desktop only); collapse their space.
+              revealOnHover && empty ? 'hidden group-hover:inline-flex focus-visible:inline-flex' : 'inline-flex',
               mine
                 ? 'border-amazon-blue bg-blue-50 text-amazon-blue dark:bg-blue-900/40 dark:text-blue-200'
                 : count > 0

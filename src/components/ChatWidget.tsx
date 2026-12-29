@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import { useChatDock } from '@/context/ChatContext'
 import {
-  MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check, Pencil, Trash2,
+  MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check, Pencil, Trash2, Maximize2,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 import { ChatMessageBody } from '@/components/ChatMessageBody'
@@ -400,6 +400,7 @@ export default function ChatWidget() {
                 {activeUser && <div className="text-[10px] text-white/70 flex items-center gap-1"><Circle size={7} className={activeUser.online ? 'fill-emerald-400 text-emerald-400' : 'fill-gray-400 text-gray-400'} />{activeUser.online ? 'Active now' : activeUser.lastSeenAt ? `Last seen ${fmtTime(activeUser.lastSeenAt)}` : 'Offline'}</div>}
                 {activeGroup && <div className="text-[10px] text-white/70 truncate">{activeGroup.members.length} members · {activeGroup.members.map(m => m.name.split(' ')[0]).join(', ')}</div>}
               </div>
+              <a href="/chat" target="_blank" rel="noopener noreferrer" title="Open full-screen chat in a new tab" className="hover:bg-white/15 rounded p-0.5"><Maximize2 size={15} /></a>
               <button onClick={() => setOpen(false)} title="Close (redock to nav)" className="hover:bg-white/15 rounded p-0.5"><X size={16} /></button>
             </div>
 
@@ -531,7 +532,7 @@ export default function ChatWidget() {
                             </div>
                           )}
                           {!m.deleted && editingId !== m.id && (
-                            <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} />
+                            <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} revealOnHover />
                           )}
                         </div>
                       </div>
