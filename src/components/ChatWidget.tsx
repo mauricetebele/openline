@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import { useChatDock } from '@/context/ChatContext'
 import {
-  MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check, Pencil, Trash2, Maximize2,
+  MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check, Pencil, Trash2, Maximize2, Reply,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 import { ChatMessageBody } from '@/components/ChatMessageBody'
@@ -23,7 +23,12 @@ import { useAuth } from '@/context/AuthContext'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
 interface GroupRow { id: string; title: string; members: { id: string; name: string }[]; lastMessageAt: string | null; unread: number }
-interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; reactions?: ChatReactionSummary[] }
+interface ChatReplyPreview { id: string; senderName: string; snippet: string; deleted: boolean }
+interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; replyTo?: ChatReplyPreview | null; reactions?: ChatReactionSummary[] }
+
+const EDIT_WINDOW_MS = 5 * 60 * 1000
+function withinEditWindow(createdAt: string) { return Date.now() - new Date(createdAt).getTime() < EDIT_WINDOW_MS }
+function replySnippet(m: ChatMsg): string { return m.deleted ? 'Unsent message' : (m.body ?? (m.fileName ? `📎 ${m.fileName}` : '')).slice(0, 140) }
 
 // Active conversation key: a userId for a DM, or "g:<conversationId>" for a group.
 const GROUP_PREFIX = 'g:'
@@ -72,6 +77,7 @@ export default function ChatWidget() {
   const [sending, setSending] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
+  const [replyTarget, setReplyTarget] = useState<{ id: string; senderName: string; snippet: string } | null>(null)
   const [search, setSearch] = useState('')
   const [viewMode, setViewMode] = useState<'latest' | 'search' | 'date'>('latest')
   // Queue of pending nudge alerts (head is shown full-screen). Queued so two people
@@ -244,13 +250,14 @@ export default function ChatWidget() {
       const dest = isGroupKey(activeId) ? { conversationId: groupIdOf(activeId) } : { toUserId: activeId }
       const r = await fetch('/api/chat/messages', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...dest, body: text.trim() || undefined, file: filePayload }),
+        body: JSON.stringify({ ...dest, body: text.trim() || undefined, file: filePayload, replyToId: replyTarget?.id }),
       })
       if (r.ok) {
         const m = await r.json() as ChatMsg
         nearBottomRef.current = true // my own send should scroll into view
         setMessages(prev => [...prev, { ...m, reactions: m.reactions ?? [] }])
         setText(''); if (fileRef.current) fileRef.current.value = ''
+        setReplyTarget(null)
         setViewMode('latest')
       }
     } finally { setSending(false) }
@@ -492,10 +499,15 @@ export default function ChatWidget() {
                       <div key={m.id} className="flex justify-center"><span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-full px-2 py-0.5"><Zap size={10} className="fill-red-400 text-red-600" /> {m.mine ? 'You requested immediate attention' : 'Requested your immediate attention'}</span></div>
                     ) : (
                       <div key={m.id} className={clsx('group flex items-center gap-1', m.mine ? 'justify-end' : 'justify-start')}>
-                        {m.mine && !m.deleted && m.kind === 'MESSAGE' && editingId !== m.id && (
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
-                            <button onClick={() => startEdit(m)} title="Edit message" className="p-1 rounded text-gray-400 hover:text-amazon-blue hover:bg-gray-100 dark:hover:bg-gray-800"><Pencil size={12} /></button>
-                            <button onClick={() => unsendMessage(m.id)} title="Unsend message" className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-gray-100 dark:hover:bg-gray-800"><Trash2 size={12} /></button>
+                        {!m.deleted && editingId !== m.id && (
+                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0 order-first">
+                            <button onClick={() => setReplyTarget({ id: m.id, senderName: m.mine ? 'yourself' : m.senderName, snippet: replySnippet(m) })} title="Reply" className="p-1 rounded text-gray-400 hover:text-amazon-blue hover:bg-gray-100 dark:hover:bg-gray-800"><Reply size={13} /></button>
+                            {m.mine && m.kind === 'MESSAGE' && withinEditWindow(m.createdAt) && (
+                              <>
+                                <button onClick={() => startEdit(m)} title="Edit (within 5 min)" className="p-1 rounded text-gray-400 hover:text-amazon-blue hover:bg-gray-100 dark:hover:bg-gray-800"><Pencil size={12} /></button>
+                                <button onClick={() => unsendMessage(m.id)} title="Unsend (within 5 min)" className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-gray-100 dark:hover:bg-gray-800"><Trash2 size={12} /></button>
+                              </>
+                            )}
                           </div>
                         )}
                         <div className={clsx('max-w-[78%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
@@ -522,6 +534,12 @@ export default function ChatWidget() {
                             <div className={clsx('rounded-2xl px-3 py-1.5 text-sm select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-sm')}
                               style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}>
                               {activeGroup && !m.mine && <div className="text-[10px] font-semibold text-indigo-500 dark:text-indigo-400 mb-0.5">{m.senderName}</div>}
+                              {m.replyTo && (
+                                <div className={clsx('mb-1 rounded-md px-2 py-1 text-[11px] border-l-2', m.mine ? 'bg-white/15 border-white/60' : 'bg-gray-100 dark:bg-gray-700/50 border-amazon-blue')}>
+                                  <div className={clsx('font-semibold', m.mine ? 'text-white/90' : 'text-amazon-blue')}>{m.replyTo.senderName}</div>
+                                  <div className={clsx('truncate', m.mine ? 'text-white/80' : 'text-gray-600 dark:text-gray-300', m.replyTo.deleted && 'italic')}>{m.replyTo.snippet || (m.replyTo.deleted ? 'Unsent message' : '')}</div>
+                                </div>
+                              )}
                               {m.body && <ChatMessageBody text={m.body} mine={m.mine} />}
                               {m.fileUrl && (
                                 <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-xs underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
@@ -541,6 +559,16 @@ export default function ChatWidget() {
 
                 {/* Composer */}
                 <div className="border-t border-gray-100 dark:border-gray-800 p-2 shrink-0">
+                  {replyTarget && (
+                    <div className="flex items-center gap-2 mb-1.5 px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 border-l-2 border-amazon-blue">
+                      <Reply size={13} className="shrink-0 text-amazon-blue" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-semibold text-amazon-blue">Replying to {replyTarget.senderName}</div>
+                        <div className="text-[11px] text-gray-500 dark:text-gray-400 truncate">{replyTarget.snippet || '…'}</div>
+                      </div>
+                      <button onClick={() => setReplyTarget(null)} className="shrink-0 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"><X size={14} /></button>
+                    </div>
+                  )}
                   <div className="flex items-end gap-1.5">
                     <button onClick={() => fileRef.current?.click()} title="Attach a file" className="shrink-0 p-2 rounded-lg text-gray-400 hover:text-amazon-blue hover:bg-gray-100 dark:hover:bg-gray-800"><Paperclip size={16} /></button>
                     <input ref={fileRef} type="file" className="hidden" onChange={() => { if (fileRef.current?.files?.length) send() }} />

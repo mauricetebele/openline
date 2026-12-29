@@ -2934,6 +2934,9 @@ model ChatMessage {
   readAt         DateTime?
   editedAt       DateTime?
   deletedAt      DateTime? // unsent by the sender; row kept as a tombstone
+  replyToId      String? // WhatsApp-style quote/reply to another message
+  replyTo        ChatMessage?  @relation("ChatReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies        ChatMessage[] @relation("ChatReplies")
   createdAt      DateTime         @default(now())
   reactions      ChatMessageReaction[]
 

@@ -23,6 +23,16 @@ export const maxDuration = 30
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024
 
+// Quoted preview of the message being replied to (WhatsApp-style).
+const replyToSelect = {
+  select: { id: true, senderId: true, body: true, fileName: true, deletedAt: true, sender: { select: { name: true } } },
+} as const
+function serializeReplyTo(r: { id: string; senderId: string; body: string | null; fileName: string | null; deletedAt: Date | null; sender: { name: string | null } } | null) {
+  if (!r) return null
+  const snippet = r.deletedAt ? 'Unsent message' : (r.body ?? (r.fileName ? `📎 ${r.fileName}` : ''))
+  return { id: r.id, senderName: r.sender?.name ?? 'Someone', snippet: snippet.slice(0, 140), deleted: r.deletedAt != null }
+}
+
 export async function GET(req: NextRequest) {
   const me = await getAuthUser()
   if (!me) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -55,6 +65,7 @@ export async function GET(req: NextRequest) {
       include: {
         sender: { select: { id: true, name: true } },
         reactions: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
+        replyTo: replyToSelect,
       },
     })
     rows.reverse()
@@ -66,6 +77,7 @@ export async function GET(req: NextRequest) {
       include: {
         sender: { select: { id: true, name: true } },
         reactions: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
+        replyTo: replyToSelect,
       },
     })
   } else {
@@ -75,6 +87,7 @@ export async function GET(req: NextRequest) {
       include: {
         sender: { select: { id: true, name: true } },
         reactions: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
+        replyTo: replyToSelect,
       },
     })
     rows.reverse()
@@ -92,6 +105,7 @@ export async function GET(req: NextRequest) {
       fileName: m.fileName, fileUrl: m.fileUrl, fileSize: m.fileSize, fileMimeType: m.fileMimeType,
       readAt: m.readAt?.toISOString() ?? null, createdAt: m.createdAt.toISOString(),
       editedAt: m.editedAt?.toISOString() ?? null, deleted: m.deletedAt != null,
+      replyTo: serializeReplyTo(m.replyTo ?? null),
       reactions: summarizeChatReactions(m.reactions ?? [], me.dbId),
     })),
     hasOlder,
@@ -107,6 +121,7 @@ export async function POST(req: NextRequest) {
     toUserId?: string
     conversationId?: string
     body?: string
+    replyToId?: string
     file?: { name: string; contentType: string; dataBase64: string; size?: number }
   }
   if (!b.toUserId && !b.conversationId) return NextResponse.json({ error: 'toUserId or conversationId required' }, { status: 400 })
@@ -135,12 +150,24 @@ export async function POST(req: NextRequest) {
     fileFields = { fileName: safeName, fileUrl: blob.url, fileSize: buf.length, fileMimeType: b.file.contentType || 'application/octet-stream' }
   }
 
+  // Validate the quoted message belongs to this same conversation.
+  let replyToId: string | null = null
+  if (b.replyToId) {
+    const parent = await prisma.chatMessage.findFirst({
+      where: { id: b.replyToId, conversationId },
+      select: { id: true },
+    })
+    replyToId = parent?.id ?? null
+  }
+
   const now = new Date()
   const msg = await prisma.chatMessage.create({
     data: {
       conversationId, senderId: me.dbId, kind: 'MESSAGE', body: body || null,
+      ...(replyToId ? { replyToId } : {}),
       ...(fileFields ?? {}),
     },
+    include: { replyTo: replyToSelect },
   })
   await prisma.chatConversation.update({ where: { id: conversationId }, data: { lastMessageAt: now } })
 
@@ -194,6 +221,7 @@ export async function POST(req: NextRequest) {
     body: msg.body, fileName: msg.fileName, fileUrl: msg.fileUrl, fileSize: msg.fileSize, fileMimeType: msg.fileMimeType,
     readAt: null, createdAt: msg.createdAt.toISOString(),
     editedAt: null, deleted: false,
+    replyTo: serializeReplyTo(msg.replyTo ?? null),
     reactions: [],
   })
 }
