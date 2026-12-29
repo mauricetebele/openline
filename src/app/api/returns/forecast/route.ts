@@ -70,8 +70,8 @@ function returnValue(r: { returnValue: Prisma.Decimal | null; orderAmount: Prism
 
 async function buildForecast(days: number, offset: number): Promise<{ generatedAt: string; todayDate: string; offset: number; days: ForecastDay[]; totalInbound: number }> {
   const todayUtc = utcMidnight(new Date())
-  const windowStart = todayUtc + offset * days * DAY_MS // inclusive lower bound of the visible window
-  const windowEnd = windowStart + days * DAY_MS         // exclusive upper bound
+  const windowStart = todayUtc + offset * DAY_MS // inclusive lower bound; offset is a per-DAY shift
+  const windowEnd = windowStart + days * DAY_MS  // exclusive upper bound (window stays `days` wide)
   const isCurrent = offset === 0
   // A past window (ends on/before today) shows what was scheduled to land,
   // including already-delivered returns, so staff can review arrivals. The
@@ -168,7 +168,7 @@ export async function GET(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const days = Math.min(14, Math.max(1, Number(req.nextUrl.searchParams.get('days') ?? '7')))
-  const offset = Math.min(52, Math.max(-52, Math.trunc(Number(req.nextUrl.searchParams.get('offset') ?? '0')) || 0))
+  const offset = Math.min(400, Math.max(-400, Math.trunc(Number(req.nextUrl.searchParams.get('offset') ?? '0')) || 0))
   try {
     return NextResponse.json(await buildForecast(days, offset))
   } catch (e) {
@@ -181,7 +181,7 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const body = (await req.json().catch(() => ({}))) as { days?: number; offset?: number }
   const days = Math.min(14, Math.max(1, Number(body.days ?? 7)))
-  const offset = Math.min(52, Math.max(-52, Math.trunc(Number(body.offset ?? 0)) || 0))
+  const offset = Math.min(400, Math.max(-400, Math.trunc(Number(body.offset ?? 0)) || 0))
 
   // Refresh plan, in priority order so the returns the user is actually looking
   // at always get re-pulled first (a batch of brand-new never-tracked returns
@@ -192,7 +192,7 @@ export async function POST(req: NextRequest) {
   //             estimate yet, to discover their first delivery date.
   const BATCH = 80
   const todayUtc = utcMidnight(new Date())
-  const windowStart = todayUtc + offset * days * DAY_MS
+  const windowStart = todayUtc + offset * DAY_MS
   const windowEnd = windowStart + days * DAY_MS
   const floor = offset === 0 ? todayUtc - OVERDUE_GRACE_DAYS * DAY_MS : windowStart
 

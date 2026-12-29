@@ -172,7 +172,9 @@ export default function MFNReturnsForecast() {
   const rangeLabel = days.length
     ? `${format(parseISO(days[0].date), 'MMM d')} – ${format(parseISO(days[days.length - 1].date), 'MMM d')}`
     : ''
-  const windowTitle = offset === 0 ? 'This week' : offset < 0 ? `${Math.abs(offset) * DAYS} days ago` : `In ${offset * DAYS} days`
+  const windowTitle = offset === 0
+    ? 'Starting today'
+    : `shifted ${Math.abs(offset)} day${Math.abs(offset) === 1 ? '' : 's'} ${offset < 0 ? 'back' : 'forward'}`
 
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-gray-50/60 dark:bg-gray-950">
@@ -194,28 +196,10 @@ export default function MFNReturnsForecast() {
           </div>
         </div>
 
-        {/* Window navigation */}
-        <div className="flex items-center gap-1 ml-2 rounded-lg border dark:border-gray-700 p-0.5">
-          <button
-            onClick={() => setOffset(o => o - 1)}
-            disabled={loading || refreshing}
-            title="Previous 7 days"
-            className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40 transition-colors"
-          >
-            <ChevronLeft size={16} />
-          </button>
-          <div className="px-2 text-center leading-tight min-w-[120px]">
-            <div className="text-xs font-semibold text-gray-700 dark:text-gray-200">{rangeLabel || '—'}</div>
-            <div className="text-[10px] text-gray-400">{windowTitle}</div>
-          </div>
-          <button
-            onClick={() => setOffset(o => o + 1)}
-            disabled={loading || refreshing}
-            title="Next 7 days"
-            className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40 transition-colors"
-          >
-            <ChevronRight size={16} />
-          </button>
+        {/* Current window range (navigation arrows flank the chart below) */}
+        <div className="ml-2 text-center leading-tight">
+          <div className="text-xs font-semibold text-gray-700 dark:text-gray-200">{rangeLabel || '—'}</div>
+          <div className="text-[10px] text-gray-400">{windowTitle}</div>
         </div>
         {offset !== 0 && (
           <button
@@ -259,9 +243,20 @@ export default function MFNReturnsForecast() {
         <StatCard icon={<AlertTriangle size={15} />} label="Overdue in transit" value={loading ? '—' : String(overdue)} accent={overdue > 0 ? 'amber' : 'gray'} />
       </div>
 
-      {/* Chart */}
-      <div className="px-6 pt-4">
-        <div className="rounded-2xl border bg-white dark:bg-gray-900 dark:border-gray-800 p-4 shadow-sm">
+      {/* Chart with day-shift arrows on either side */}
+      <div className="px-4 sm:px-6 pt-4">
+        <div className="flex items-stretch gap-1 sm:gap-2">
+          <button
+            onClick={() => setOffset(o => o - 1)}
+            disabled={loading || refreshing}
+            title="Shift back one day"
+            aria-label="Shift back one day"
+            className="group shrink-0 w-9 sm:w-12 flex items-center justify-center rounded-2xl border bg-white dark:bg-gray-900 dark:border-gray-800 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:border-indigo-300 dark:hover:border-indigo-600 hover:bg-indigo-50/50 dark:hover:bg-indigo-500/10 disabled:opacity-30 disabled:hover:bg-white dark:disabled:hover:bg-gray-900 transition-colors shadow-sm"
+          >
+            <ChevronLeft size={30} className="group-active:-translate-x-0.5 transition-transform" />
+          </button>
+
+          <div className="flex-1 min-w-0 rounded-2xl border bg-white dark:bg-gray-900 dark:border-gray-800 p-4 shadow-sm">
           {loading ? (
             <div className="h-[280px] flex items-center justify-center text-gray-400">
               <Loader2 className="animate-spin" size={22} />
@@ -344,6 +339,17 @@ export default function MFNReturnsForecast() {
           {!loading && totalWindow > 0 && (
             <p className="text-center text-[11px] text-gray-400 mt-1">Click any day to see the returns scheduled to arrive</p>
           )}
+          </div>
+
+          <button
+            onClick={() => setOffset(o => o + 1)}
+            disabled={loading || refreshing}
+            title="Shift forward one day"
+            aria-label="Shift forward one day"
+            className="group shrink-0 w-9 sm:w-12 flex items-center justify-center rounded-2xl border bg-white dark:bg-gray-900 dark:border-gray-800 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:border-indigo-300 dark:hover:border-indigo-600 hover:bg-indigo-50/50 dark:hover:bg-indigo-500/10 disabled:opacity-30 disabled:hover:bg-white dark:disabled:hover:bg-gray-900 transition-colors shadow-sm"
+          >
+            <ChevronRight size={30} className="group-active:translate-x-0.5 transition-transform" />
+          </button>
         </div>
       </div>
 
