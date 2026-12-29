@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
-  MessageSquare, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, ArrowLeft, Users, Plus, Check,
+  MessageSquare, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, ArrowLeft, Users, Plus, Check, Pencil, Trash2,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 import { ChatMessageBody } from '@/components/ChatMessageBody'
@@ -20,7 +20,7 @@ import { postChatVisibility } from '@/lib/chat-visibility-client'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
 interface GroupRow { id: string; title: string; members: { id: string; name: string }[]; lastMessageAt: string | null; unread: number }
-interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; reactions?: ChatReactionSummary[] }
+interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; reactions?: ChatReactionSummary[] }
 
 const GROUP_PREFIX = 'g:'
 const isGroupKey = (k: string) => k.startsWith(GROUP_PREFIX)
@@ -55,6 +55,8 @@ export default function MobileChat() {
   const [groupPick, setGroupPick] = useState<Set<string>>(new Set())
   const [savingGroup, setSavingGroup] = useState(false)
   const [messages, setMessages] = useState<ChatMsg[]>([])
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState('')
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [text, setText] = useState('')
@@ -253,6 +255,31 @@ export default function MobileChat() {
     }
   }
 
+  function startEdit(m: ChatMsg) { setEditingId(m.id); setEditDraft(m.body ?? '') }
+  function cancelEdit() { setEditingId(null); setEditDraft('') }
+  async function saveEdit(id: string) {
+    const body = editDraft.trim()
+    if (!body) return
+    setMessages(prev => prev.map(m => m.id === id ? { ...m, body, editedAt: new Date().toISOString() } : m))
+    setEditingId(null); setEditDraft('')
+    try {
+      const r = await fetch(`/api/chat/messages/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }) })
+      if (!r.ok && activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    } catch {
+      if (activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    }
+  }
+  async function unsendMessage(id: string) {
+    if (!window.confirm('Unsend this message? It will be removed for everyone.')) return
+    setMessages(prev => prev.map(m => m.id === id ? { ...m, deleted: true, body: null, fileUrl: null, fileName: null } : m))
+    try {
+      const r = await fetch(`/api/chat/messages/${id}`, { method: 'DELETE' })
+      if (!r.ok && activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    } catch {
+      if (activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    }
+  }
+
   async function sendNudge() {
     if (!activeId || isGroupKey(activeId)) return
     const to = activeId
@@ -406,18 +433,46 @@ export default function MobileChat() {
               ) : (
                 <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
                   <div className={clsx('max-w-[80%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
-                    <div className={clsx('rounded-2xl px-3.5 py-2 text-[15px] select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}
-                      style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}>
-                      {activeGroup && !m.mine && <div className="text-[11px] font-semibold text-indigo-500 mb-0.5">{m.senderName}</div>}
-                      {m.body && <ChatMessageBody text={m.body} mine={m.mine} />}
-                      {m.fileUrl && (
-                        <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-sm underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
-                          <Paperclip size={13} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
-                        </a>
-                      )}
-                      <div className={clsx('text-[10px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}</div>
-                    </div>
-                    <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} />
+                    {m.deleted ? (
+                      <div className="rounded-2xl px-3.5 py-2 text-[15px] italic text-gray-400 border border-dashed border-gray-300">
+                        {m.mine ? 'You unsent a message' : 'This message was unsent'}
+                      </div>
+                    ) : editingId === m.id ? (
+                      <div className={clsx('rounded-2xl p-2 w-full min-w-[220px]', m.mine ? 'bg-amazon-blue/10' : 'bg-gray-100')}>
+                        <textarea
+                          value={editDraft}
+                          onChange={e => setEditDraft(e.target.value)}
+                          rows={2}
+                          autoFocus
+                          className="w-full resize-y text-[15px] rounded-md border border-gray-300 bg-white px-2 py-1 outline-none focus:ring-1 focus:ring-amazon-blue"
+                        />
+                        <div className="flex items-center justify-end gap-2 mt-1.5">
+                          <button onClick={cancelEdit} className="text-xs px-2.5 py-1 rounded text-gray-500">Cancel</button>
+                          <button onClick={() => saveEdit(m.id)} disabled={!editDraft.trim()} className="text-xs px-2.5 py-1 rounded bg-amazon-blue text-white disabled:opacity-40">Save</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className={clsx('rounded-2xl px-3.5 py-2 text-[15px] select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}
+                        style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}>
+                        {activeGroup && !m.mine && <div className="text-[11px] font-semibold text-indigo-500 mb-0.5">{m.senderName}</div>}
+                        {m.body && <ChatMessageBody text={m.body} mine={m.mine} />}
+                        {m.fileUrl && (
+                          <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-sm underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
+                            <Paperclip size={13} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
+                          </a>
+                        )}
+                        <div className={clsx('text-[10px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}{m.editedAt && <span className="ml-1 italic">(edited)</span>}</div>
+                      </div>
+                    )}
+                    {m.mine && !m.deleted && m.kind === 'MESSAGE' && editingId !== m.id && (
+                      <div className="flex items-center gap-3 mt-0.5 px-1">
+                        <button onClick={() => startEdit(m)} className="inline-flex items-center gap-1 text-[11px] text-gray-400 active:text-amazon-blue"><Pencil size={11} /> Edit</button>
+                        <button onClick={() => unsendMessage(m.id)} className="inline-flex items-center gap-1 text-[11px] text-gray-400 active:text-red-600"><Trash2 size={11} /> Unsend</button>
+                      </div>
+                    )}
+                    {!m.deleted && editingId !== m.id && (
+                      <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} />
+                    )}
                   </div>
                 </div>
               ))}

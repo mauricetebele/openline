@@ -91,6 +91,7 @@ export async function GET(req: NextRequest) {
       kind: m.kind, body: m.body,
       fileName: m.fileName, fileUrl: m.fileUrl, fileSize: m.fileSize, fileMimeType: m.fileMimeType,
       readAt: m.readAt?.toISOString() ?? null, createdAt: m.createdAt.toISOString(),
+      editedAt: m.editedAt?.toISOString() ?? null, deleted: m.deletedAt != null,
       reactions: summarizeChatReactions(m.reactions ?? [], me.dbId),
     })),
     hasOlder,
@@ -192,6 +193,7 @@ export async function POST(req: NextRequest) {
     id: msg.id, senderId: me.dbId, senderName: me.name, mine: true, kind: 'MESSAGE',
     body: msg.body, fileName: msg.fileName, fileUrl: msg.fileUrl, fileSize: msg.fileSize, fileMimeType: msg.fileMimeType,
     readAt: null, createdAt: msg.createdAt.toISOString(),
+    editedAt: null, deleted: false,
     reactions: [],
   })
 }

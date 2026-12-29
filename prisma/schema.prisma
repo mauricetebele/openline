@@ -2932,6 +2932,8 @@ model ChatMessage {
   fileSize       Int?
   fileMimeType   String?
   readAt         DateTime?
+  editedAt       DateTime?
+  deletedAt      DateTime? // unsent by the sender; row kept as a tombstone
   createdAt      DateTime         @default(now())
   reactions      ChatMessageReaction[]
 

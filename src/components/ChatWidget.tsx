@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import { useChatDock } from '@/context/ChatContext'
 import {
-  MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check,
+  MessageSquare, X, Search, CalendarDays, Paperclip, Send, Zap, ChevronLeft, Circle, Loader2, BellRing, Users, Plus, Check, Pencil, Trash2,
 } from 'lucide-react'
 import { currentPushState, enablePush, type PushState } from '@/lib/push-client'
 import { ChatMessageBody } from '@/components/ChatMessageBody'
@@ -23,7 +23,7 @@ import { useAuth } from '@/context/AuthContext'
 
 interface RosterUser { id: string; name: string; email: string; online: boolean; lastSeenAt: string | null; unread: number; nudgeAt: string | null }
 interface GroupRow { id: string; title: string; members: { id: string; name: string }[]; lastMessageAt: string | null; unread: number }
-interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; reactions?: ChatReactionSummary[] }
+interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; reactions?: ChatReactionSummary[] }
 
 // Active conversation key: a userId for a DM, or "g:<conversationId>" for a group.
 const GROUP_PREFIX = 'g:'
@@ -70,6 +70,8 @@ export default function ChatWidget() {
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState('')
   const [search, setSearch] = useState('')
   const [viewMode, setViewMode] = useState<'latest' | 'search' | 'date'>('latest')
   // Queue of pending nudge alerts (head is shown full-screen). Queued so two people
@@ -278,6 +280,41 @@ export default function ChatWidget() {
     }
   }
 
+  function startEdit(m: ChatMsg) {
+    setEditingId(m.id)
+    setEditDraft(m.body ?? '')
+  }
+  function cancelEdit() {
+    setEditingId(null)
+    setEditDraft('')
+  }
+  async function saveEdit(id: string) {
+    const body = editDraft.trim()
+    if (!body) return
+    setMessages(prev => prev.map(m => m.id === id ? { ...m, body, editedAt: new Date().toISOString() } : m))
+    setEditingId(null)
+    setEditDraft('')
+    try {
+      const r = await fetch(`/api/chat/messages/${id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body }),
+      })
+      if (!r.ok && activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    } catch {
+      if (activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    }
+  }
+  async function unsendMessage(id: string) {
+    if (!window.confirm('Unsend this message? It will be removed for everyone.')) return
+    setMessages(prev => prev.map(m => m.id === id ? { ...m, deleted: true, body: null, fileUrl: null, fileName: null } : m))
+    try {
+      const r = await fetch(`/api/chat/messages/${id}`, { method: 'DELETE' })
+      if (!r.ok && activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    } catch {
+      if (activeIdRef.current) loadConversation(activeIdRef.current, { silent: true })
+    }
+  }
+
   async function sendNudge() {
     if (!activeId || isGroupKey(activeId)) return
     const to = activeId
@@ -453,20 +490,49 @@ export default function ChatWidget() {
                     : messages.map(m => m.kind === 'NUDGE' ? (
                       <div key={m.id} className="flex justify-center"><span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-full px-2 py-0.5"><Zap size={10} className="fill-red-400 text-red-600" /> {m.mine ? 'You requested immediate attention' : 'Requested your immediate attention'}</span></div>
                     ) : (
-                      <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
-                        <div className={clsx('max-w-[78%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
-                          <div className={clsx('rounded-2xl px-3 py-1.5 text-sm select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-sm')}
-                            style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}>
-                            {activeGroup && !m.mine && <div className="text-[10px] font-semibold text-indigo-500 dark:text-indigo-400 mb-0.5">{m.senderName}</div>}
-                            {m.body && <ChatMessageBody text={m.body} mine={m.mine} />}
-                            {m.fileUrl && (
-                              <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-xs underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
-                                <Paperclip size={12} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
-                              </a>
-                            )}
-                            <div className={clsx('text-[9px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}</div>
+                      <div key={m.id} className={clsx('group flex items-center gap-1', m.mine ? 'justify-end' : 'justify-start')}>
+                        {m.mine && !m.deleted && m.kind === 'MESSAGE' && editingId !== m.id && (
+                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                            <button onClick={() => startEdit(m)} title="Edit message" className="p-1 rounded text-gray-400 hover:text-amazon-blue hover:bg-gray-100 dark:hover:bg-gray-800"><Pencil size={12} /></button>
+                            <button onClick={() => unsendMessage(m.id)} title="Unsend message" className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-gray-100 dark:hover:bg-gray-800"><Trash2 size={12} /></button>
                           </div>
-                          <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} />
+                        )}
+                        <div className={clsx('max-w-[78%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
+                          {m.deleted ? (
+                            <div className="rounded-2xl px-3 py-1.5 text-sm italic text-gray-400 border border-dashed border-gray-300 dark:border-gray-700">
+                              {m.mine ? 'You unsent a message' : 'This message was unsent'}
+                            </div>
+                          ) : editingId === m.id ? (
+                            <div className={clsx('rounded-2xl p-2 w-full min-w-[200px]', m.mine ? 'bg-amazon-blue/10 dark:bg-amazon-blue/20' : 'bg-gray-100 dark:bg-gray-800')}>
+                              <textarea
+                                value={editDraft}
+                                onChange={e => setEditDraft(e.target.value)}
+                                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(m.id) } if (e.key === 'Escape') cancelEdit() }}
+                                rows={2}
+                                autoFocus
+                                className="w-full resize-y text-sm rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 outline-none focus:ring-1 focus:ring-amazon-blue"
+                              />
+                              <div className="flex items-center justify-end gap-1.5 mt-1">
+                                <button onClick={cancelEdit} className="text-[11px] px-2 py-0.5 rounded text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700">Cancel</button>
+                                <button onClick={() => saveEdit(m.id)} disabled={!editDraft.trim()} className="text-[11px] px-2 py-0.5 rounded bg-amazon-blue text-white disabled:opacity-40">Save</button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className={clsx('rounded-2xl px-3 py-1.5 text-sm select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-sm')}
+                              style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}>
+                              {activeGroup && !m.mine && <div className="text-[10px] font-semibold text-indigo-500 dark:text-indigo-400 mb-0.5">{m.senderName}</div>}
+                              {m.body && <ChatMessageBody text={m.body} mine={m.mine} />}
+                              {m.fileUrl && (
+                                <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className={clsx('mt-1 flex items-center gap-1.5 text-xs underline', m.mine ? 'text-white/90' : 'text-amazon-blue')}>
+                                  <Paperclip size={12} /> {m.fileName}{m.fileSize ? ` · ${fmtSize(m.fileSize)}` : ''}
+                                </a>
+                              )}
+                              <div className={clsx('text-[9px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}{m.editedAt && <span className="ml-1 italic">(edited)</span>}</div>
+                            </div>
+                          )}
+                          {!m.deleted && editingId !== m.id && (
+                            <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} />
+                          )}
                         </div>
                       </div>
                     ))}
