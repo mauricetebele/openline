@@ -1,10 +1,11 @@
 'use client'
 import { useState, useEffect, useRef } from 'react'
+import Link from 'next/link'
 import { format, formatDistanceToNowStrict } from 'date-fns'
 import {
   Search, RefreshCcw, ExternalLink, Loader2, Filter, CheckCircle, XCircle,
   Package, Truck, Calendar, DollarSign, Smartphone, ChevronLeft, ChevronRight,
-  AlertTriangle, Clock, MessageSquare,
+  AlertTriangle, Clock, MessageSquare, TrendingUp,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { getFmiService, parseFmiStatus, FMI_ICLOUD_ON_OFF } from '@/lib/sickw/fmi'
@@ -498,6 +499,15 @@ export default function MFNReturnsManager() {
           </div>
 
           <div className="flex-1" />
+
+          <Link
+            href="/returns/forecast"
+            className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg font-medium text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-colors"
+            title="Forecast of inbound returns expected to arrive at the warehouse over the next 7 days"
+          >
+            <TrendingUp size={13} />
+            Forecast
+          </Link>
 
           {/* Bulk tracking */}
           {bulkTracking ? (
