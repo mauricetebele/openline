@@ -215,6 +215,7 @@ const NAV_ITEMS: NavTopItem[] = [
       { href: '/cron-status',        label: 'Cron Status',        icon: Activity },
       { href: '/nori',               label: 'Nori',               icon: Bot },
       { href: '/gws-bot',            label: 'GWS Bot',            icon: ShoppingBasket },
+      { href: '/renewed-asin-lookup', label: 'Renewed ASIN Lookup', icon: Search },
     ],
   },
   {
