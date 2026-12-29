@@ -431,7 +431,7 @@ export default function MobileChat({ backHref = '/m', wide = false }: { backHref
               : messages.map(m => m.kind === 'NUDGE' ? (
                 <div key={m.id} className="flex justify-center"><span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-full px-2.5 py-1"><Zap size={11} className="fill-red-400 text-red-600" /> {m.mine ? 'You requested immediate attention' : 'Requested your immediate attention'}</span></div>
               ) : (
-                <div key={m.id} className={clsx('flex', m.mine ? 'justify-end' : 'justify-start')}>
+                <div key={m.id} className={clsx('group flex', m.mine ? 'justify-end' : 'justify-start')}>
                   <div className={clsx('max-w-[80%] flex flex-col', m.mine ? 'items-end' : 'items-start')}>
                     {m.deleted ? (
                       <div className="rounded-2xl px-3.5 py-2 text-[15px] italic text-gray-400 border border-dashed border-gray-300">
@@ -471,7 +471,7 @@ export default function MobileChat({ backHref = '/m', wide = false }: { backHref
                       </div>
                     )}
                     {!m.deleted && editingId !== m.id && (
-                      <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} />
+                      <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} revealOnHover={wide} />
                     )}
                   </div>
                 </div>
