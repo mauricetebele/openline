@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { clsx } from 'clsx'
 import {
   AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
-  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, Ban, PenLine,
+  RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, Ban, PenLine, Lock, LockOpen,
 } from 'lucide-react'
 import OrderDetailView from './OrderDetailView'
 import CsBetaBuyerMessage from './CsBetaBuyerMessage'
@@ -41,6 +41,8 @@ interface ThreadRow {
   messageType?: CsBetaMessageType | string | null
   angryCustomer?: boolean
   amazonNoResponseNeededUrl?: string | null
+  adminOnly?: boolean
+  takenOverByLabel?: string | null
   // summary stays on the list payload so client search can still match inquiry text
 }
 interface Message {
@@ -606,7 +608,7 @@ export default function CsBetaManager({
             mobileDetail ? 'h-full border-0 rounded-none' : 'border rounded-lg',
           )}>
             {selectedId
-              ? <ThreadDetail key={selectedId} id={selectedId} onChanged={loadList} onBack={closeThread} />
+              ? <ThreadDetail key={selectedId} id={selectedId} isAdmin={isAdmin} onChanged={loadList} onBack={closeThread} />
               : <div className="h-full flex items-center justify-center text-sm text-gray-400 px-4 text-center">Select a thread to review the buyer conversation.</div>}
           </div>
         </div>
@@ -679,6 +681,7 @@ function ThreadListRow({
         )}
         {t.isSample && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold shrink-0">SAMPLE</span>}
         {t.hasActiveEscalation && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-800 font-semibold shrink-0">Escalated</span>}
+        {t.adminOnly && <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300 font-semibold shrink-0"><Lock size={9} /> Admin Only</span>}
       </div>
     </button>
   )
@@ -716,7 +719,7 @@ function Stat({ label, desktopLabel, value }: { label: string; desktopLabel?: st
   )
 }
 
-function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => void; onBack: () => void }) {
+function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin: boolean; onChanged: () => void; onBack: () => void }) {
   const [data, setData] = useState<{ thread: {
     id: string; amazonOrderId: string | null; buyerAlias: string; buyerName: string | null
     replyToAddress: string; subject: string | null; status: Status; summary: string | null
@@ -730,6 +733,8 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     activeEscalation: { id: string; note: string; escalatedByName: string; escalatedByEmail: string; createdAt: string } | null
     amazonNoResponseNeededUrl: string | null
     showProposedResponse?: boolean
+    adminOnly?: boolean
+    takenOverByLabel?: string | null
   }; orderContext: OrderContext; mailbox: MailboxStatus } | null>(null)
   const [loading, setLoading] = useState(true)
   const [decision, setDecision] = useState<Decision>('APPROVE_AS_IS')
@@ -774,6 +779,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
   const [noResponseBusy, setNoResponseBusy] = useState(false)
   const [noResponseNotice, setNoResponseNotice] = useState<string | null>(null)
   const [noResponseError, setNoResponseError] = useState<string | null>(null)
+  const [takeoverBusy, setTakeoverBusy] = useState(false)
 
   const applyThread = useCallback((d: NonNullable<typeof data>, opts?: { syncEditor?: boolean }) => {
     setData(d)
@@ -1089,8 +1095,26 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
     }
   }
 
+  async function toggleTakeover(active: boolean) {
+    setTakeoverBusy(true)
+    try {
+      const res = await fetch(`/api/cs-beta/${id}/takeover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active }),
+      })
+      if (!res.ok) return
+      load({ silent: true, syncEditor: false })
+      onChanged()
+    } finally {
+      setTakeoverBusy(false)
+    }
+  }
+
   if (loading || !data) return <div className="h-full flex items-center justify-center text-gray-400"><Loader2 className="animate-spin" size={18} /></div>
   const t = data.thread
+  const adminOnly = t.adminOnly ?? false
+  const respondLocked = adminOnly && !isAdmin   // non-admins cannot respond while under takeover
   const o = data.orderContext
   const buyerLabel = t.buyerName || t.buyerAlias
   const amazonNoResponseNeededUrl = t.amazonNoResponseNeededUrl ?? latestAmazonNoResponseNeededUrl(t.messages)
@@ -1107,6 +1131,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-sm font-semibold text-gray-900 dark:text-white truncate">{buyerLabel}</span>
               <span className={clsx('shrink-0 text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
+              {adminOnly && <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300 font-semibold"><Lock size={9} /> Admin Only</span>}
             </div>
             <div className="text-[11px] font-mono text-gray-500 break-all">{t.amazonOrderId ?? 'No order number'}</div>
           </div>
@@ -1129,35 +1154,72 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
           <span className="text-sm font-bold font-mono text-gray-900 dark:text-white">No order number</span>
         )}
         <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0', STATUS_CLASS[t.status])}>{STATUS_LABEL[t.status]}</span>
+        {adminOnly && (
+          <span
+            title={t.takenOverByLabel ? `Admin takeover by ${t.takenOverByLabel} — only an admin can respond to this buyer` : 'Admin takeover — only an admin can respond to this buyer'}
+            className="shrink-0 inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300 font-semibold"
+          >
+            <Lock size={10} /> Admin Only
+          </span>
+        )}
         <span className="text-xs text-gray-500 truncate min-w-0">{buyerLabel}</span>
-        <button
-          type="button"
-          onClick={() => { setFollowUpOpen(true); setFollowUpError(null) }}
-          className="ml-auto shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-amazon-blue text-amazon-blue text-xs font-medium hover:bg-indigo-50"
-        >
-          <Send size={13} /> Send a Message
-        </button>
-        {!t.activeEscalation && (
-          <button
-            type="button"
-            onClick={() => { setEscalateOpen(true); setEscalateError(null) }}
-            className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50"
-          >
-            <AlertTriangle size={13} /> Escalate to Admin
-          </button>
-        )}
-        {t.status === 'NEEDS_REVIEW' && (
-          <button
-            type="button"
-            onClick={markNoResponseNeeded}
-            disabled={noResponseBusy}
-            className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-slate-400 bg-slate-50 text-slate-800 text-xs font-medium hover:bg-slate-100 disabled:opacity-50"
-          >
-            {noResponseBusy ? <Loader2 size={13} className="animate-spin" /> : <Ban size={13} />}
-            No Response Needed
-          </button>
-        )}
+
+        <div className="ml-auto flex items-center gap-2 shrink-0">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => toggleTakeover(!adminOnly)}
+              disabled={takeoverBusy}
+              title={adminOnly ? 'Release the admin takeover so CS agents can respond again' : 'Take over all communication with this buyer — locks non-admins from responding, now and on future messages'}
+              className={clsx(
+                'shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs font-medium disabled:opacity-50',
+                adminOnly
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-300'
+                  : 'border-gray-300 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800',
+              )}
+            >
+              {takeoverBusy ? <Loader2 size={13} className="animate-spin" /> : adminOnly ? <LockOpen size={13} /> : <Lock size={13} />}
+              {adminOnly ? 'Release Takeover' : 'Admin Takeover'}
+            </button>
+          )}
+          {!respondLocked && (
+            <button
+              type="button"
+              onClick={() => { setFollowUpOpen(true); setFollowUpError(null) }}
+              className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-amazon-blue text-amazon-blue text-xs font-medium hover:bg-indigo-50"
+            >
+              <Send size={13} /> Send a Message
+            </button>
+          )}
+          {!t.activeEscalation && (
+            <button
+              type="button"
+              onClick={() => { setEscalateOpen(true); setEscalateError(null) }}
+              className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50"
+            >
+              <AlertTriangle size={13} /> Escalate to Admin
+            </button>
+          )}
+          {t.status === 'NEEDS_REVIEW' && !respondLocked && (
+            <button
+              type="button"
+              onClick={markNoResponseNeeded}
+              disabled={noResponseBusy}
+              className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-slate-400 bg-slate-50 text-slate-800 text-xs font-medium hover:bg-slate-100 disabled:opacity-50"
+            >
+              {noResponseBusy ? <Loader2 size={13} className="animate-spin" /> : <Ban size={13} />}
+              No Response Needed
+            </button>
+          )}
+        </div>
       </div>
+
+      {respondLocked && (
+        <div className="shrink-0 flex items-center gap-2 px-4 py-2 bg-amber-50 dark:bg-amber-500/10 border-b border-amber-200 dark:border-amber-500/20 text-xs text-amber-800 dark:text-amber-300">
+          <Lock size={13} className="shrink-0" />
+          <span>An admin has taken over communication with this buyer{t.takenOverByLabel ? ` (${t.takenOverByLabel})` : ''}. You can read the conversation, but responding is locked until the takeover is released.</span>
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
         <div className="flex-1 min-w-0 overflow-y-auto p-3 lg:p-4 space-y-3 lg:space-y-4">
@@ -1191,13 +1253,29 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
           )}
 
           <div className="lg:hidden space-y-2">
-            <button
-              type="button"
-              onClick={() => { setFollowUpOpen(true); setFollowUpError(null) }}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-amazon-blue text-amazon-blue text-sm font-medium"
-            >
-              <Send size={14} /> Send a Message
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => toggleTakeover(!adminOnly)}
+                disabled={takeoverBusy}
+                className={clsx(
+                  'w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border text-sm font-medium disabled:opacity-50',
+                  adminOnly ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-gray-300 text-gray-700',
+                )}
+              >
+                {takeoverBusy ? <Loader2 size={14} className="animate-spin" /> : adminOnly ? <LockOpen size={14} /> : <Lock size={14} />}
+                {adminOnly ? 'Release Takeover' : 'Admin Takeover'}
+              </button>
+            )}
+            {!respondLocked && (
+              <button
+                type="button"
+                onClick={() => { setFollowUpOpen(true); setFollowUpError(null) }}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-amazon-blue text-amazon-blue text-sm font-medium"
+              >
+                <Send size={14} /> Send a Message
+              </button>
+            )}
             {!t.activeEscalation && (
               <button
                 type="button"
@@ -1207,7 +1285,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                 <AlertTriangle size={14} /> Escalate to Admin
               </button>
             )}
-            {t.status === 'NEEDS_REVIEW' && (
+            {t.status === 'NEEDS_REVIEW' && !respondLocked && (
               <button
                 type="button"
                 onClick={markNoResponseNeeded}
@@ -1390,7 +1468,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
               <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-300"><Shield size={14} /></span>
               Administrator Feedback
             </h2>
-            {showProposedResponse && t.status === 'NEEDS_REVIEW' && (
+            {showProposedResponse && t.status === 'NEEDS_REVIEW' && !respondLocked && (
               <button
                 type="button"
                 onClick={markNoResponseNeeded}
@@ -1401,7 +1479,10 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                 No Response Needed
               </button>
             )}
-            {showProposedResponse && (
+            {respondLocked && (
+              <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5"><Lock size={12} /> Responding is locked while this buyer is under admin takeover.</p>
+            )}
+            {showProposedResponse && !respondLocked && (
             <>
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 text-sm lg:text-xs">
               {([
@@ -1491,7 +1572,7 @@ function ThreadDetail({ id, onChanged, onBack }: { id: string; onChanged: () => 
                 : 'Approving sends the approved text to the buyer from the Maximus mailbox.'}
               {showEnglish ? ' The English view is only a preview; the buyer still receives the original-language reply.' : ''}
             </p>
-            {(t.status === 'SEND_FAILED' || (t.status === 'APPROVED' && !t.isSample)) && (
+            {(t.status === 'SEND_FAILED' || (t.status === 'APPROVED' && !t.isSample)) && !respondLocked && (
               <div className={clsx(
                 'rounded-md px-2.5 py-2 text-xs space-y-1 break-words',
                 t.status === 'SEND_FAILED' ? 'bg-red-50 text-red-800' : 'bg-blue-50 text-blue-900',

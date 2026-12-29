@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
+import { requireRespondAllowed } from '@/lib/cs-beta/takeover'
 import { parseFollowUpAttachments, sendCsBetaFollowUp } from '@/lib/cs-beta/follow-up'
 import { loadCsBetaThreadDetail } from '@/lib/cs-beta/thread-detail'
 
@@ -24,6 +25,8 @@ const bodySchema = z.object({
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await requireCsBetaAdmin()
   if (!isAuthUser(user)) return user
+  const lock = await requireRespondAllowed(params.id, user)
+  if (lock) return lock
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => ({})))
   if (!parsed.success) {

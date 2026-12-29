@@ -31,6 +31,8 @@ export function serializeThreadListItem(t: {
   _count?: { messages: number }
   escalations?: { id: string }[]
   messages?: { bodyText: string; direction?: string | null; receivedAt?: Date | string | null }[]
+  adminOnly?: boolean
+  takenOverByLabel?: string | null
 }) {
   const latestBuyerMessage = t.messages?.[0]?.bodyText ?? null
   return {
@@ -45,6 +47,8 @@ export function serializeThreadListItem(t: {
     isSample: t.isSample,
     lastMessageAt: t.lastMessageAt,
     rewriteStatus: t.rewriteStatus ?? null,
+    adminOnly: t.adminOnly ?? false,
+    takenOverByLabel: t.takenOverByLabel ?? null,
     messageCount: t._count?.messages ?? 0,
     hasActiveEscalation: (t.escalations?.length ?? 0) > 0,
     messageType: classifyCsBetaMessageType({

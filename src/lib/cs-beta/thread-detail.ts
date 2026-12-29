@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { getActiveTakeoverLabels, normalizeAlias } from './takeover'
 import { loadCsBetaOrderContext } from './order-context'
 import { serializeAttachments } from './serialize'
 import { getCsBetaMailboxStatus } from './mailbox'
@@ -33,14 +34,18 @@ export async function loadCsBetaThreadDetail(id: string) {
     thread.rewriteError = staleError
   }
 
-  const [orderContext, mailbox] = await Promise.all([
+  const [orderContext, mailbox, takeoverLabels] = await Promise.all([
     loadCsBetaOrderContext(thread.amazonOrderId),
     getCsBetaMailboxStatus(),
+    getActiveTakeoverLabels([thread.buyerAlias]),
   ])
+  const takeoverLabel = takeoverLabels.get(normalizeAlias(thread.buyerAlias))
 
   return {
     thread: {
       ...thread,
+      adminOnly: takeoverLabel !== undefined,
+      takenOverByLabel: takeoverLabel ?? null,
       outboundAttachments: serializeAttachments(thread.outboundAttachments),
       amazonNoResponseNeededUrl: latestAmazonNoResponseNeededUrl(thread.messages),
       showProposedResponse: csBetaShouldShowProposedResponse(thread),

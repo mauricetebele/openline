@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
+import { requireRespondAllowed } from '@/lib/cs-beta/takeover'
 import { sendApprovedCsBetaReply } from '@/lib/cs-beta/send'
 import { serializeAttachments } from '@/lib/cs-beta/serialize'
 import { validateOutboundAttachments } from '@/lib/cs-beta/attachments'
@@ -25,6 +26,8 @@ const bodySchema = z.object({
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await requireCsBetaAdmin()
   if (!isAuthUser(user)) return user
+  const lock = await requireRespondAllowed(params.id, user)
+  if (lock) return lock
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => ({})))
   if (!parsed.success) {

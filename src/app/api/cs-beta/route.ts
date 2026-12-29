@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isAuthUser, requireCsBetaAdmin } from '@/lib/cs-beta/admin'
 import { serializeThreadListItem } from '@/lib/cs-beta/serialize'
+import { getActiveTakeoverLabels, normalizeAlias } from '@/lib/cs-beta/takeover'
 import { getCsBetaMailboxStatus } from '@/lib/cs-beta/mailbox'
 import {
   CS_BETA_THREAD_LIST_TAKE,
@@ -67,8 +68,14 @@ export async function GET(req: NextRequest) {
     ? Math.round(drafts.reduce((s, d) => s + d.confidence, 0) / drafts.length)
     : null
 
+  // Flag threads whose buyer is under an active admin takeover.
+  const takeoverLabels = await getActiveTakeoverLabels(rows.map(r => r.buyerAlias))
+
   return NextResponse.json({
-    threads: rows.map(serializeThreadListItem),
+    threads: rows.map(r => {
+      const label = takeoverLabels.get(normalizeAlias(r.buyerAlias))
+      return serializeThreadListItem({ ...r, adminOnly: label !== undefined, takenOverByLabel: label ?? null })
+    }),
     counts,
     stats: {
       reviewed,

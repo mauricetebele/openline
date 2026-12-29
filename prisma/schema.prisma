@@ -3958,6 +3958,26 @@ model CsBetaMessage {
   @@map("cs_beta_messages")
 }
 
+// Admin takeover of all communication with a given buyer (by buyerAlias). While
+// active, only ADMINs may respond on that buyer's threads — current and future;
+// non-admins see the threads but their respond controls are locked.
+model CsBetaBuyerTakeover {
+  id               String    @id @default(cuid())
+  buyerAlias       String    @unique
+  active           Boolean   @default(true)
+  takenOverById    String?
+  takenOverByLabel String?
+  takenOverAt      DateTime  @default(now())
+  releasedAt       DateTime?
+  releasedByLabel  String?
+  note             String?   @db.Text
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([active])
+  @@map("cs_beta_buyer_takeovers")
+}
+
 model CsBetaDraft {
   id                String       @id @default(cuid())
   threadId          String
