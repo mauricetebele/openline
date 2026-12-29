@@ -169,9 +169,13 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
     returns: [],
   }))
 
+  const todayDate = new Date(todayUtc)
   for (const r of rows) {
     // Effective landing date: when it was delivered, else when it's estimated to.
-    const eff = r.deliveredAt ?? r.estimatedDelivery
+    // "Out for delivery" means it's arriving TODAY regardless of the carrier's
+    // committed date (carriers often show OFD ahead of the scheduled date).
+    const outForDelivery = !r.deliveredAt && (r.carrierStatus ?? '').toLowerCase().includes('out for delivery')
+    const eff = r.deliveredAt ?? (outForDelivery ? todayDate : r.estimatedDelivery)
     if (!eff) continue
     let idx = Math.floor((utcMidnight(eff) - windowStart) / DAY_MS)
     // In the current window, overdue-but-undelivered (estimate before today) are

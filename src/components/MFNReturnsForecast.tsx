@@ -4,10 +4,11 @@ import { format, parseISO } from 'date-fns'
 import {
   RefreshCcw, Loader2, Package, ExternalLink, TrendingUp, AlertTriangle,
   Truck, CalendarDays, ArrowLeft, Inbox, CheckCircle2, ChevronLeft, ChevronRight,
-  ZoomOut, ZoomIn, Search, X,
+  ZoomOut, ZoomIn, Search, X, PackageCheck,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import Link from 'next/link'
+import ProcessReturnModal from '@/components/ProcessReturnModal'
 
 interface ForecastReturn {
   id: string
@@ -109,6 +110,7 @@ export default function MFNReturnsForecast() {
   const [locating, setLocating] = useState(false)
   const [locateMsg, setLocateMsg] = useState<string | null>(null)
   const [highlightId, setHighlightId] = useState<string | null>(null)
+  const [processRow, setProcessRow] = useState<ForecastReturn | null>(null)
   const pendingDateRef = useRef<string | null>(null)   // bucket date to select once data arrives
   const detailRef = useRef<HTMLDivElement | null>(null)
 
@@ -504,6 +506,7 @@ export default function MFNReturnsForecast() {
                       <th className="px-4 py-2.5 font-medium">Reason for Return</th>
                       <th className="px-4 py-2.5 font-medium">Return Tracking #</th>
                       <th className="px-5 py-2.5 font-medium">Tracking Status</th>
+                      <th className="px-4 py-2.5 font-medium text-right">Process</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -583,6 +586,22 @@ export default function MFNReturnsForecast() {
                               {statusLabel}
                             </span>
                           </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-right">
+                            <button
+                              onClick={() => setProcessRow(r)}
+                              disabled={!r.trackingNumber}
+                              title={r.processed ? 'Already logged in Process Returns — process again / add a unit' : 'Process this return (opens the Process Returns form prefilled with the tracking #)'}
+                              className={clsx(
+                                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors disabled:opacity-40',
+                                r.processed
+                                  ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20'
+                                  : 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20',
+                              )}
+                            >
+                              <PackageCheck size={13} />
+                              {r.processed ? 'Processed' : 'Process'}
+                            </button>
+                          </td>
                         </tr>
                       )
                     })}
@@ -592,6 +611,16 @@ export default function MFNReturnsForecast() {
             )}
           </div>
         </div>
+      )}
+
+      {processRow && (
+        <ProcessReturnModal
+          trackingNumber={processRow.trackingNumber ?? ''}
+          carrier={processRow.carrier}
+          orderId={processRow.orderId}
+          onClose={() => setProcessRow(null)}
+          onSaved={() => load(offset, span)}
+        />
       )}
     </div>
   )
