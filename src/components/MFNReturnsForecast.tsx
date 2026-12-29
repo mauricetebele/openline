@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { format, parseISO } from 'date-fns'
 import {
   RefreshCcw, Loader2, Package, ExternalLink, TrendingUp, AlertTriangle,
-  Truck, CalendarDays, ArrowLeft, Inbox, CheckCircle2,
+  Truck, CalendarDays, ArrowLeft, Inbox, CheckCircle2, ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import Link from 'next/link'
@@ -32,6 +32,8 @@ interface ForecastDay {
 }
 interface ForecastData {
   generatedAt: string
+  todayDate: string
+  offset: number
   days: ForecastDay[]
   totalInbound: number
   refreshed?: number
@@ -77,10 +79,15 @@ function smoothPath(pts: { x: number; y: number }[]): string {
   return d
 }
 
-function dayLabel(iso: string, idx: number): { top: string; sub: string } {
+function dayLabel(iso: string, todayDate: string | undefined): { top: string; sub: string } {
   const d = parseISO(iso)
-  if (idx === 0) return { top: 'Today', sub: format(d, 'MMM d') }
-  if (idx === 1) return { top: 'Tomorrow', sub: format(d, 'MMM d') }
+  if (todayDate) {
+    const today = parseISO(todayDate)
+    const diff = Math.round((d.getTime() - today.getTime()) / 86_400_000)
+    if (diff === 0) return { top: 'Today', sub: format(d, 'MMM d') }
+    if (diff === 1) return { top: 'Tomorrow', sub: format(d, 'MMM d') }
+    if (diff === -1) return { top: 'Yesterday', sub: format(d, 'MMM d') }
+  }
   return { top: format(d, 'EEE'), sub: format(d, 'MMM d') }
 }
 
@@ -91,16 +98,17 @@ export default function MFNReturnsForecast() {
   const [error, setError] = useState<string | null>(null)
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const [offset, setOffset] = useState(0)   // 0 = current 7-day window, -1 = previous, +1 = next
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (off: number) => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch(`/api/returns/forecast?days=${DAYS}`)
+      const res = await fetch(`/api/returns/forecast?days=${DAYS}&offset=${off}`)
       if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? 'Failed to load forecast')
       const d: ForecastData = await res.json()
       setData(d)
-      // Default-select the first day that has returns, else today.
+      // Default-select the first day that has returns, else day 0.
       const firstWith = d.days.find(x => x.count > 0)
       setSelectedIdx(firstWith ? firstWith.dayIndex : 0)
     } catch (e) {
@@ -110,14 +118,14 @@ export default function MFNReturnsForecast() {
     }
   }, [])
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (off: number) => {
     setRefreshing(true)
     setError(null)
     try {
       const res = await fetch('/api/returns/forecast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ days: DAYS }),
+        body: JSON.stringify({ days: DAYS, offset: off }),
       })
       if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? 'Refresh failed')
       const d: ForecastData = await res.json()
@@ -129,7 +137,7 @@ export default function MFNReturnsForecast() {
     }
   }, [])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { load(offset) }, [load, offset])
 
   const days = data?.days ?? []
   const maxCount = Math.max(1, ...days.map(d => d.count))
@@ -158,8 +166,13 @@ export default function MFNReturnsForecast() {
 
   const totalWindow = days.reduce((s, d) => s + d.count, 0)
   const totalValue = days.reduce((s, d) => s + d.totalValue, 0)
-  const overdue = days[0]?.overdueCount ?? 0
+  const overdue = days.reduce((s, d) => s + d.overdueCount, 0)
   const peak = days.reduce<ForecastDay | null>((m, d) => (!m || d.count > m.count ? d : m), null)
+
+  const rangeLabel = days.length
+    ? `${format(parseISO(days[0].date), 'MMM d')} – ${format(parseISO(days[days.length - 1].date), 'MMM d')}`
+    : ''
+  const windowTitle = offset === 0 ? 'This week' : offset < 0 ? `${Math.abs(offset) * DAYS} days ago` : `In ${offset * DAYS} days`
 
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-gray-50/60 dark:bg-gray-950">
@@ -177,9 +190,43 @@ export default function MFNReturnsForecast() {
           </div>
           <div>
             <h1 className="text-base font-semibold text-gray-900 dark:text-gray-50 leading-tight">MFN Returns Forecast</h1>
-            <p className="text-[11px] text-gray-400">Expected arrivals at the warehouse — next {DAYS} days</p>
+            <p className="text-[11px] text-gray-400">Expected arrivals at the warehouse — {DAYS}-day window</p>
           </div>
         </div>
+
+        {/* Window navigation */}
+        <div className="flex items-center gap-1 ml-2 rounded-lg border dark:border-gray-700 p-0.5">
+          <button
+            onClick={() => setOffset(o => o - 1)}
+            disabled={loading || refreshing}
+            title="Previous 7 days"
+            className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40 transition-colors"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <div className="px-2 text-center leading-tight min-w-[120px]">
+            <div className="text-xs font-semibold text-gray-700 dark:text-gray-200">{rangeLabel || '—'}</div>
+            <div className="text-[10px] text-gray-400">{windowTitle}</div>
+          </div>
+          <button
+            onClick={() => setOffset(o => o + 1)}
+            disabled={loading || refreshing}
+            title="Next 7 days"
+            className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40 transition-colors"
+          >
+            <ChevronRight size={16} />
+          </button>
+        </div>
+        {offset !== 0 && (
+          <button
+            onClick={() => setOffset(0)}
+            disabled={loading || refreshing}
+            className="text-xs px-2.5 py-1.5 rounded-lg font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors"
+          >
+            Today
+          </button>
+        )}
+
         <div className="flex-1" />
         {data && (
           <span className="text-[11px] text-gray-400">
@@ -188,10 +235,10 @@ export default function MFNReturnsForecast() {
           </span>
         )}
         <button
-          onClick={refresh}
+          onClick={() => refresh(offset)}
           disabled={refreshing || loading}
           className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors shadow-sm"
-          title="Pull live carrier tracking for inbound returns, then rebuild the forecast"
+          title="Pull live carrier tracking for the returns in this window, then rebuild the forecast"
         >
           <RefreshCcw size={13} className={clsx(refreshing && 'animate-spin')} />
           {refreshing ? 'Tracking…' : 'Refresh tracking'}
@@ -206,9 +253,9 @@ export default function MFNReturnsForecast() {
 
       {/* Stat strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 px-6 pt-4">
-        <StatCard icon={<Inbox size={15} />} label="Inbound next 7 days" value={loading ? '—' : String(totalWindow)} accent="indigo" />
+        <StatCard icon={<Inbox size={15} />} label={offset === 0 ? 'Inbound this week' : 'Returns this window'} value={loading ? '—' : String(totalWindow)} accent="indigo" />
         <StatCard icon={<Package size={15} />} label="Est. return value" value={loading ? '—' : `$${totalValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`} accent="violet" />
-        <StatCard icon={<CalendarDays size={15} />} label="Peak day" value={loading || !peak || peak.count === 0 ? '—' : `${dayLabel(peak.date, peak.dayIndex).top} · ${peak.count}`} accent="blue" />
+        <StatCard icon={<CalendarDays size={15} />} label="Peak day" value={loading || !peak || peak.count === 0 ? '—' : `${dayLabel(peak.date, data?.todayDate).top} · ${peak.count}`} accent="blue" />
         <StatCard icon={<AlertTriangle size={15} />} label="Overdue in transit" value={loading ? '—' : String(overdue)} accent={overdue > 0 ? 'amber' : 'gray'} />
       </div>
 
@@ -222,8 +269,8 @@ export default function MFNReturnsForecast() {
           ) : totalWindow === 0 ? (
             <div className="h-[280px] flex flex-col items-center justify-center text-center text-gray-400 gap-2">
               <Truck size={28} className="opacity-40" />
-              <p className="text-sm font-medium text-gray-500 dark:text-gray-400">No inbound returns expected in the next {DAYS} days</p>
-              <p className="text-xs">Hit “Refresh tracking” to pull the latest carrier estimates.</p>
+              <p className="text-sm font-medium text-gray-500 dark:text-gray-400">No returns {offset < 0 ? 'landed' : 'expected'} in this window ({rangeLabel})</p>
+              <p className="text-xs">Use the arrows to change the window, or “Refresh tracking” for the latest carrier estimates.</p>
             </div>
           ) : (
             <svg viewBox={`0 0 ${VBW} ${VBH}`} className="w-full h-auto" style={{ maxHeight: 340 }}>
@@ -267,7 +314,7 @@ export default function MFNReturnsForecast() {
                 const active = i === selectedIdx
                 const hovered = i === hoverIdx
                 const hasOverdue = i === 0 && d.overdueCount > 0
-                const lab = dayLabel(d.date, i)
+                const lab = dayLabel(d.date, data?.todayDate)
                 return (
                   <g key={i} className="cursor-pointer" onClick={() => setSelectedIdx(i)} onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)}>
                     {/* generous hit target */}
@@ -307,7 +354,7 @@ export default function MFNReturnsForecast() {
             <div className="flex items-center gap-2 px-5 py-3 border-b dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/30">
               <CalendarDays size={16} className="text-indigo-500" />
               <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                {dayLabel(selected.date, selected.dayIndex).top} · {format(parseISO(selected.date), 'EEEE, MMM d')}
+                {dayLabel(selected.date, data?.todayDate).top} · {format(parseISO(selected.date), 'EEEE, MMM d')}
               </h2>
               <span className="text-xs font-medium text-gray-400">
                 {selected.count} {selected.count === 1 ? 'return' : 'returns'}

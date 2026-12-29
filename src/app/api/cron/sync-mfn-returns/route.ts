@@ -77,17 +77,33 @@ export const GET = cronGet('sync-mfn-returns', async () => {
     `
     const knownOrderIds = new Set(knownOrders.map(o => o.amazonOrderId))
 
-    // Fetch returns with tracking from last 30 days that aren't already delivered
+    // Fetch not-yet-delivered returns with tracking that are still "active".
+    // Active is keyed off SHIPMENT recency, not when the RMA record was imported:
+    // buyers often ship weeks after an RMA is created, so a package can be in
+    // transit while its record is already >30 days old. Refresh anything whose
+    // record was imported, tendered to the carrier, or estimated to deliver
+    // within the last 30 days — that keeps a live package refreshing until it's
+    // delivered or its shipment genuinely goes stale.
     const trackable = await prisma.mFNReturn.findMany({
       where: {
         trackingNumber: { not: null },
-        importedAt: { gte: thirtyDaysAgo },
-        // `not: { contains }` excludes NULL rows in Postgres/Prisma, so brand-new
-        // returns (carrierStatus still null) would never get their first refresh.
-        // Explicitly include nulls.
-        OR: [
-          { carrierStatus: null },
-          { carrierStatus: { not: { contains: 'delivered' } } },
+        AND: [
+          {
+            // `not: { contains }` excludes NULL rows in Postgres/Prisma, so
+            // brand-new returns (carrierStatus still null) would never get their
+            // first refresh. Explicitly include nulls.
+            OR: [
+              { carrierStatus: null },
+              { carrierStatus: { not: { contains: 'delivered' } } },
+            ],
+          },
+          {
+            OR: [
+              { importedAt: { gte: thirtyDaysAgo } },
+              { tenderedAt: { gte: thirtyDaysAgo } },
+              { estimatedDelivery: { gte: thirtyDaysAgo } },
+            ],
+          },
         ],
       },
       select: { id: true, orderId: true, trackingNumber: true },

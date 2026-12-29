@@ -68,26 +68,31 @@ function returnValue(r: { returnValue: Prisma.Decimal | null; orderAmount: Prism
   return v == null ? null : Number(v)
 }
 
-async function buildForecast(days: number): Promise<{ generatedAt: string; days: ForecastDay[]; totalInbound: number }> {
+async function buildForecast(days: number, offset: number): Promise<{ generatedAt: string; todayDate: string; offset: number; days: ForecastDay[]; totalInbound: number }> {
   const todayUtc = utcMidnight(new Date())
-  const horizonEnd = todayUtc + days * DAY_MS           // exclusive upper bound
-  const overdueFloor = todayUtc - OVERDUE_GRACE_DAYS * DAY_MS // inclusive lower bound
+  const windowStart = todayUtc + offset * days * DAY_MS // inclusive lower bound of the visible window
+  const windowEnd = windowStart + days * DAY_MS         // exclusive upper bound
+  const isCurrent = offset === 0
+  // A past window (ends on/before today) shows what was scheduled to land,
+  // including already-delivered returns, so staff can review arrivals. The
+  // current/future windows show only inbound (not-yet-delivered) returns.
+  const isPastWindow = windowEnd <= todayUtc
 
-  // Inbound = has a tracking number, not yet physically delivered, and has an
-  // estimated delivery date between the overdue grace floor and the horizon end.
-  // Recently-overdue (past estimate, still not delivered) are kept and folded
-  // into day 0; anything older than the grace window is stale tracking and
-  // excluded entirely.
+  // For the current window we also pull recently-overdue (past estimate, not
+  // delivered) returns and fold them into day 0; older than the grace window is
+  // stale tracking and excluded. Other windows use their literal date range.
+  const queryFloor = isCurrent ? todayUtc - OVERDUE_GRACE_DAYS * DAY_MS : windowStart
+
   const rows = await prisma.mFNReturn.findMany({
     where: {
       trackingNumber: { not: null },
-      deliveredAt: null,
-      estimatedDelivery: { gte: new Date(overdueFloor), lt: new Date(horizonEnd) },
+      ...(isPastWindow ? {} : { deliveredAt: null }),
+      estimatedDelivery: { gte: new Date(queryFloor), lt: new Date(windowEnd) },
     },
     select: {
       id: true, orderId: true, title: true, sku: true, asin: true,
       returnReason: true, trackingNumber: true, returnCarrier: true,
-      carrierStatus: true, estimatedDelivery: true,
+      carrierStatus: true, estimatedDelivery: true, deliveredAt: true,
       returnValue: true, orderAmount: true,
     },
     orderBy: { estimatedDelivery: 'asc' },
@@ -109,7 +114,7 @@ async function buildForecast(days: number): Promise<{ generatedAt: string; days:
   }
 
   const buckets: ForecastDay[] = Array.from({ length: days }, (_, i) => ({
-    date: new Date(todayUtc + i * DAY_MS).toISOString().slice(0, 10),
+    date: new Date(windowStart + i * DAY_MS).toISOString().slice(0, 10),
     dayIndex: i,
     count: 0,
     totalValue: 0,
@@ -119,13 +124,18 @@ async function buildForecast(days: number): Promise<{ generatedAt: string; days:
 
   for (const r of rows) {
     const ed = r.estimatedDelivery!
-    let idx = Math.floor((utcMidnight(ed) - todayUtc) / DAY_MS)
-    const isOverdue = idx < 0
-    if (idx < 0) idx = 0            // overdue-but-in-transit → expected today
+    let idx = Math.floor((utcMidnight(ed) - windowStart) / DAY_MS)
+    // In the current window, overdue-but-undelivered (estimate before today) are
+    // folded into day 0. Anywhere else a sub-zero index is out of the window.
+    if (idx < 0) {
+      if (isCurrent) idx = 0
+      else continue
+    }
     if (idx >= days) continue
     const tn = r.trackingNumber
     const carrier = r.returnCarrier || (tn ? detectCarrier(tn) : null)
     const val = returnValue(r)
+    const isOverdue = !r.deliveredAt && utcMidnight(ed) < todayUtc
     buckets[idx].returns.push({
       id: r.id,
       orderId: r.orderId,
@@ -134,7 +144,7 @@ async function buildForecast(days: number): Promise<{ generatedAt: string; days:
       trackingNumber: tn,
       trackingUrl: tn ? trackingUrl(tn) : null,
       carrier: carrier && carrier !== 'UNKNOWN' ? carrier : null,
-      trackingStatus: r.carrierStatus,
+      trackingStatus: r.deliveredAt ? (r.carrierStatus ?? 'Delivered') : r.carrierStatus,
       estimatedDelivery: ed.toISOString(),
       value: val,
       isOverdue,
@@ -147,6 +157,8 @@ async function buildForecast(days: number): Promise<{ generatedAt: string; days:
 
   return {
     generatedAt: new Date().toISOString(),
+    todayDate: new Date(todayUtc).toISOString().slice(0, 10),
+    offset,
     days: buckets,
     totalInbound: rows.length,
   }
@@ -156,8 +168,9 @@ export async function GET(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const days = Math.min(14, Math.max(1, Number(req.nextUrl.searchParams.get('days') ?? '7')))
+  const offset = Math.min(52, Math.max(-52, Math.trunc(Number(req.nextUrl.searchParams.get('offset') ?? '0')) || 0))
   try {
-    return NextResponse.json(await buildForecast(days))
+    return NextResponse.json(await buildForecast(days, offset))
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Failed to build forecast' }, { status: 500 })
   }
@@ -166,26 +179,50 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const body = (await req.json().catch(() => ({}))) as { days?: number }
+  const body = (await req.json().catch(() => ({}))) as { days?: number; offset?: number }
   const days = Math.min(14, Math.max(1, Number(body.days ?? 7)))
+  const offset = Math.min(52, Math.max(-52, Math.trunc(Number(body.offset ?? 0)) || 0))
 
-  // Refresh the stalest inbound returns so the forecast reflects live carrier
-  // estimates — but only ones that could actually appear on the forecast:
-  // either never tracked yet (no estimate) or with an estimate inside the
-  // overdue-grace..horizon window. Returns whose estimate is long past are stale
-  // (carrier purged the tracking) and would just waste the carrier-API budget.
-  const refreshFloor = new Date(utcMidnight(new Date()) - OVERDUE_GRACE_DAYS * DAY_MS)
-  const candidates = await prisma.mFNReturn.findMany({
+  // Refresh plan, in priority order so the returns the user is actually looking
+  // at always get re-pulled first (a batch of brand-new never-tracked returns
+  // must never crowd out the overdue package on screen):
+  //   Phase A — every not-delivered return that falls inside the viewed window
+  //             (overdue-grace floor .. horizon), soonest/overdue first.
+  //   Phase B — if budget remains, recently-shipped returns that have no
+  //             estimate yet, to discover their first delivery date.
+  const BATCH = 80
+  const todayUtc = utcMidnight(new Date())
+  const windowStart = todayUtc + offset * days * DAY_MS
+  const windowEnd = windowStart + days * DAY_MS
+  const floor = offset === 0 ? todayUtc - OVERDUE_GRACE_DAYS * DAY_MS : windowStart
+
+  const phaseA = await prisma.mFNReturn.findMany({
     where: {
       trackingNumber: { not: null },
       deliveredAt: null,
-      OR: [{ carrierStatus: null }, { carrierStatus: { not: { contains: 'delivered', mode: 'insensitive' } } }],
-      AND: [{ OR: [{ estimatedDelivery: null }, { estimatedDelivery: { gte: refreshFloor } }] }],
+      estimatedDelivery: { gte: new Date(floor), lt: new Date(windowEnd) },
     },
     select: { id: true, trackingNumber: true },
-    orderBy: [{ trackingUpdatedAt: { sort: 'asc', nulls: 'first' } }],
-    take: 80,
+    orderBy: { estimatedDelivery: 'asc' },
+    take: BATCH,
   })
+
+  const candidates = [...phaseA]
+  if (candidates.length < BATCH) {
+    const thirtyAgo = new Date(todayUtc - 30 * DAY_MS)
+    const phaseB = await prisma.mFNReturn.findMany({
+      where: {
+        trackingNumber: { not: null },
+        deliveredAt: null,
+        estimatedDelivery: null,
+        OR: [{ importedAt: { gte: thirtyAgo } }, { tenderedAt: { gte: thirtyAgo } }],
+      },
+      select: { id: true, trackingNumber: true },
+      orderBy: [{ trackingUpdatedAt: { sort: 'asc', nulls: 'first' } }],
+      take: BATCH - candidates.length,
+    })
+    candidates.push(...phaseB)
+  }
 
   let refreshed = 0
   let failed = 0
@@ -218,7 +255,7 @@ export async function POST(req: NextRequest) {
   }))
 
   try {
-    const forecast = await buildForecast(days)
+    const forecast = await buildForecast(days, offset)
     return NextResponse.json({ ...forecast, refreshed, failed, candidates: candidates.length })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Failed to build forecast' }, { status: 500 })
