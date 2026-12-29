@@ -299,6 +299,15 @@ function MarketplaceChip({ source }: { source?: string }) {
       </span>
     )
   }
+  if (source === 'ebay') {
+    return (
+      <span className={clsx(base, 'w-[26px] bg-white ring-1 ring-gray-200')} title="eBay order" aria-label="eBay">
+        <span className="font-extrabold italic text-[9px] leading-none tracking-tight">
+          <span className="text-[#e53238]">e</span><span className="text-[#0064d2]">b</span><span className="text-[#f5af02]">a</span><span className="text-[#86b817]">y</span>
+        </span>
+      </span>
+    )
+  }
   // Amazon — dark chip with the orange smile arrow (no cramped wordmark).
   return (
     <span className={clsx(base, 'w-[26px] bg-gradient-to-br from-[#2b3a4e] to-[#232F3E] ring-1 ring-white/10')} title="Amazon order" aria-label="Amazon">
@@ -324,6 +333,8 @@ function rowWatermarkStyle(source?: string): React.CSSProperties {
     image = url(`<svg xmlns='http://www.w3.org/2000/svg' width='140' height='90' viewBox='0 0 60 40'><path d='M10 28 C20 34 38 6 50 12' stroke='#10b981' stroke-opacity='0.16' stroke-width='3' fill='none' stroke-linecap='round'/><circle cx='9' cy='27.5' r='4' stroke='#10b981' stroke-opacity='0.16' stroke-width='2' fill='none'/><circle cx='50.5' cy='12' r='4' stroke='#10b981' stroke-opacity='0.16' stroke-width='2' fill='none'/></svg>`)
   } else if (source === 'amazon') {
     image = url(`<svg xmlns='http://www.w3.org/2000/svg' width='120' height='34'><path d='M6 12 C34 34 86 34 114 12' stroke='#FF9900' stroke-opacity='0.14' stroke-width='4' fill='none' stroke-linecap='round'/><path d='M104 5 L114 12 L104 19' stroke='#FF9900' stroke-opacity='0.14' stroke-width='3.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>`)
+  } else if (source === 'ebay') {
+    image = url(`<svg xmlns='http://www.w3.org/2000/svg' width='120' height='40'><text x='2' y='31' font-family='Arial,Helvetica,sans-serif' font-weight='800' font-style='italic' font-size='30'><tspan fill='#e53238' fill-opacity='0.16'>e</tspan><tspan fill='#0064d2' fill-opacity='0.16'>b</tspan><tspan fill='#f5af02' fill-opacity='0.18'>a</tspan><tspan fill='#86b817' fill-opacity='0.16'>y</tspan></text></svg>`)
   }
   if (!image) return {}
   return { backgroundImage: image, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 14px center', backgroundSize: 'auto 58%' }
@@ -6675,7 +6686,7 @@ export default function UnshippedOrders() {
   const [applyingDefaultPresets, setApplyingDefaultPresets]   = useState(false)
   const [defaultPresetApplyingIds, setDefaultPresetApplyingIds] = useState<Set<string>>(new Set())
   const [applyDefaultResult, setApplyDefaultResult]           = useState<{ applied: number; total: number; skipped: number; errors: { orderId: string; amazonOrderId: string; error: string }[] } | null>(null)
-  const [filterChannel, setFilterChannel]                       = useState<'all' | 'amazon' | 'backmarket' | 'wholesale' | 'accessorial'>('all')
+  const [filterChannel, setFilterChannel]                       = useState<'all' | 'amazon' | 'backmarket' | 'ebay' | 'wholesale' | 'accessorial'>('all')
   const [filterPkgPreset, setFilterPkgPreset]                 = useState<'all' | 'assigned' | 'unassigned'>('all')
   const [filterPrime, setFilterPrime]                           = useState(false)
   const [filterDueToday, setFilterDueToday]                     = useState(false)
@@ -6820,7 +6831,7 @@ export default function UnshippedOrders() {
     const serverSortBy = sortBy === 'sku' ? 'purchaseDate' : sortBy
     const params = new URLSearchParams({ accountId: selectedAccountId, tab: activeTab, page: String(page), pageSize: String(pageSize), sortBy: serverSortBy, sortDir })
     if (search) params.set('search', search)
-    if (filterChannel === 'amazon' || filterChannel === 'backmarket') params.set('orderSource', filterChannel)
+    if (filterChannel === 'amazon' || filterChannel === 'backmarket' || filterChannel === 'ebay') params.set('orderSource', filterChannel)
     if (filterChannel === 'accessorial') params.set('accessorial', '1')
     // "Ship By Today" only applies to tabs that carry a ship-by deadline
     if (filterDueToday && (activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting')) params.set('dueToday', '1')
@@ -6844,7 +6855,7 @@ export default function UnshippedOrders() {
   useEffect(() => {
     if (!selectedAccountId) return
     const params = new URLSearchParams({ accountId: selectedAccountId })
-    if (filterChannel === 'amazon' || filterChannel === 'backmarket' || filterChannel === 'wholesale') params.set('orderSource', filterChannel)
+    if (filterChannel === 'amazon' || filterChannel === 'backmarket' || filterChannel === 'ebay' || filterChannel === 'wholesale') params.set('orderSource', filterChannel)
     if (filterChannel === 'accessorial') params.set('accessorial', '1')
     fetch(`/api/orders/counts?${params}`)
       .then(r => r.ok ? r.json() : null)
@@ -7014,7 +7025,7 @@ export default function UnshippedOrders() {
     const serverSortBy = sortBy === 'sku' ? 'purchaseDate' : sortBy
     const params = new URLSearchParams({ accountId: selectedAccountId, tab: activeTab, page: String(page), pageSize: String(pageSize), sortBy: serverSortBy, sortDir })
     if (search) params.set('search', search)
-    if (filterChannel === 'amazon' || filterChannel === 'backmarket') params.set('orderSource', filterChannel)
+    if (filterChannel === 'amazon' || filterChannel === 'backmarket' || filterChannel === 'ebay') params.set('orderSource', filterChannel)
     if (filterChannel === 'accessorial') params.set('accessorial', '1')
     if (filterDueToday && (activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting')) params.set('dueToday', '1')
     if (filterAutoSkipped && (activeTab === 'pending' || activeTab === 'unshipped' || activeTab === 'awaiting')) params.set('autoProcessSkipped', '1')
@@ -8762,6 +8773,7 @@ export default function UnshippedOrders() {
                 { key: 'all', label: 'All' },
                 { key: 'amazon', label: 'Amazon' },
                 { key: 'backmarket', label: 'Back Market' },
+                { key: 'ebay', label: 'eBay' },
                 { key: 'wholesale', label: 'Wholesale' },
                 { key: 'accessorial', label: 'Accessorial' },
               ] as const

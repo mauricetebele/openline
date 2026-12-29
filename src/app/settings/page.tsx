@@ -90,7 +90,7 @@ interface AmazonAccount {
   createdAt: string
 }
 
-type Section = 'amazon' | 'shipstation' | 'warehouses' | 'ups' | 'ups-buy-shipping' | 'fedex' | 'veeqo' | 'backmarket' | 'rma-settings' | 'store-settings' | 'users' | 'printer' | 'sickw' | 'grades' | 'cost-codes' | 'security' | 'top-nav' | 'desktop-app' | 'reconcile-stock'
+type Section = 'amazon' | 'shipstation' | 'warehouses' | 'ups' | 'ups-buy-shipping' | 'fedex' | 'veeqo' | 'backmarket' | 'ebay' | 'rma-settings' | 'store-settings' | 'users' | 'printer' | 'sickw' | 'grades' | 'cost-codes' | 'security' | 'top-nav' | 'desktop-app' | 'reconcile-stock'
 
 // ─── Amazon Accounts Section ──────────────────────────────────────────────────
 
@@ -1362,6 +1362,113 @@ function SickwCredentialsSection() {
 }
 
 // ─── Back Market Credentials Section ─────────────────────────────────────────
+
+function EbaySection() {
+  const [status, setStatus] = useState<{ configured: boolean; connected: boolean; environment?: string; appId?: string; ruName?: string; ebayUser?: string | null; lastTestedAt?: string | null; lastTestOk?: boolean | null } | null>(null)
+  const [appId, setAppId] = useState('')
+  const [certId, setCertId] = useState('')
+  const [devId, setDevId] = useState('')
+  const [ruName, setRuName] = useState('')
+  const [environment, setEnvironment] = useState('production')
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([])
+  const [accountId, setAccountId] = useState('')
+
+  const load = useCallback(() => {
+    fetch('/api/ebay/credentials').then(r => r.json()).then(d => {
+      setStatus(d)
+      if (d.appId) setAppId(d.appId)
+      if (d.ruName) setRuName(d.ruName)
+      if (d.environment) setEnvironment(d.environment)
+    }).catch(() => {})
+  }, [])
+  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    fetch('/api/accounts').then(r => r.ok ? r.json() : []).then((d: unknown) => {
+      const list = (Array.isArray(d) ? d : ((d as { data?: unknown[] })?.data ?? [])) as Record<string, string>[]
+      const mapped = list.map(a => ({ id: a.id, name: a.sellerName || a.name || a.email || a.id }))
+      setAccounts(mapped); if (mapped[0]) setAccountId(mapped[0].id)
+    }).catch(() => {})
+  }, [])
+
+  async function save() {
+    if (!appId.trim() || !certId.trim() || !ruName.trim()) { setMsg({ ok: false, text: 'App ID, Cert ID and RuName are required' }); return }
+    setSaving(true); setMsg(null)
+    try {
+      const r = await fetch('/api/ebay/credentials', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId: appId.trim(), certId: certId.trim(), devId: devId.trim() || undefined, ruName: ruName.trim(), environment }) })
+      const d = await r.json(); if (!r.ok) throw new Error(d.error ?? 'Save failed')
+      setMsg({ ok: true, text: 'Saved. Now click "Connect to eBay" to authorize.' }); setCertId(''); load()
+    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : 'Save failed' }) } finally { setSaving(false) }
+  }
+  async function test() {
+    setTesting(true); setMsg(null)
+    try { const r = await fetch('/api/ebay/test', { method: 'POST' }); const d = await r.json(); setMsg({ ok: !!d.ok, text: d.ok ? `Connected — ${d.recentOrders} recent order(s) visible.` : (d.error ?? 'Test failed') }); load() }
+    catch { setMsg({ ok: false, text: 'Test failed' }) } finally { setTesting(false) }
+  }
+  async function sync() {
+    if (!accountId) { setMsg({ ok: false, text: 'Pick a store account to attach eBay orders to' }); return }
+    setSyncing(true); setMsg(null)
+    try { const r = await fetch('/api/ebay/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountId }) }); const d = await r.json(); setMsg({ ok: !!d.ok, text: d.ok ? `Synced ${d.upserted} of ${d.found} eBay order(s). View them with the eBay channel filter.` : (d.error ?? 'Sync failed') }) }
+    catch { setMsg({ ok: false, text: 'Sync failed' }) } finally { setSyncing(false) }
+  }
+
+  const field = 'w-full text-sm rounded-lg border border-gray-300 px-3 py-2 outline-none focus:ring-1 focus:ring-amazon-blue'
+  return (
+    <div className="max-w-xl space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold text-gray-900">eBay</h2>
+        <p className="text-sm text-gray-500 mt-0.5">Create an app at developer.ebay.com, add a redirect (RuName) pointing to <code className="text-xs">/api/ebay/callback</code>, then paste your App ID (Client ID), Cert ID (Client Secret) and RuName here.</p>
+      </div>
+
+      {status?.connected && (
+        <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm">
+          <span className="font-semibold text-green-800">Connected</span>
+          {status.ebayUser && <span className="ml-2 text-gray-600">as {status.ebayUser}</span>}
+          <span className="ml-2 text-gray-500">({status.environment})</span>
+          {status.lastTestedAt && <div className="text-xs text-gray-500 mt-0.5">Last test: {new Date(status.lastTestedAt).toLocaleString()} · {status.lastTestOk ? <span className="text-green-600 font-medium">OK</span> : <span className="text-red-600 font-medium">Failed</span>}</div>}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="col-span-2">
+          <label className="block text-xs font-semibold text-gray-600 mb-1">Environment</label>
+          <select value={environment} onChange={e => setEnvironment(e.target.value)} className={field}>
+            <option value="production">Production</option>
+            <option value="sandbox">Sandbox</option>
+          </select>
+        </div>
+        <div className="col-span-2"><label className="block text-xs font-semibold text-gray-600 mb-1">App ID (Client ID)</label><input value={appId} onChange={e => setAppId(e.target.value)} className={field} /></div>
+        <div className="col-span-2"><label className="block text-xs font-semibold text-gray-600 mb-1">Cert ID (Client Secret)</label><input type="password" value={certId} onChange={e => setCertId(e.target.value)} placeholder={status?.configured ? '•••••••• (saved — leave blank to keep)' : ''} className={field} /></div>
+        <div><label className="block text-xs font-semibold text-gray-600 mb-1">Dev ID (optional)</label><input value={devId} onChange={e => setDevId(e.target.value)} className={field} /></div>
+        <div><label className="block text-xs font-semibold text-gray-600 mb-1">RuName (redirect)</label><input value={ruName} onChange={e => setRuName(e.target.value)} className={field} /></div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <button onClick={save} disabled={saving} className="rounded-lg bg-amazon-blue text-white text-sm font-semibold px-4 py-2 disabled:opacity-50">{saving ? 'Saving…' : 'Save credentials'}</button>
+        {status?.configured && <a href="/api/ebay/connect" className="rounded-lg border border-amazon-blue text-amazon-blue text-sm font-semibold px-4 py-2 hover:bg-blue-50">Connect to eBay</a>}
+        {status?.connected && <button onClick={test} disabled={testing} className="rounded-lg border border-gray-300 text-gray-700 text-sm font-medium px-4 py-2 disabled:opacity-50">{testing ? 'Testing…' : 'Test'}</button>}
+      </div>
+
+      {status?.connected && (
+        <div className="rounded-lg border border-gray-200 p-3 space-y-2">
+          <div className="text-sm font-semibold text-gray-800">Sync orders</div>
+          <p className="text-xs text-gray-500">Pulls the last 30 days of eBay orders into the fulfillment grid under the selected store.</p>
+          <div className="flex gap-2">
+            <select value={accountId} onChange={e => setAccountId(e.target.value)} className={field + ' flex-1'}>
+              {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+            <button onClick={sync} disabled={syncing} className="rounded-lg bg-amazon-blue text-white text-sm font-semibold px-4 py-2 disabled:opacity-50 whitespace-nowrap">{syncing ? 'Syncing…' : 'Sync now'}</button>
+          </div>
+        </div>
+      )}
+
+      {msg && <p className={clsx('text-sm', msg.ok ? 'text-green-600' : 'text-red-600')}>{msg.text}</p>}
+    </div>
+  )
+}
 
 function BackMarketSection() {
   const [configured, setConfigured] = useState(false)
@@ -3246,6 +3353,14 @@ const HUB_GROUPS: HubGroup[] = [
         logo: <BackMarketLogo height={18} />,
       },
       {
+        id: 'ebay',
+        icon: RefreshCw,
+        iconBg: 'bg-red-50',
+        iconColor: 'text-red-600',
+        title: 'eBay',
+        description: 'Connect your eBay seller account (OAuth) to sync orders into the fulfillment grid.',
+      },
+      {
         id: 'shipstation',
         icon: RefreshCw,
         iconBg: 'bg-blue-50',
@@ -3494,6 +3609,7 @@ function SettingsContent() {
             {activeSection === 'veeqo'          && <VeeqoCredentialsSection />}
             {activeSection === 'sickw'          && <SickwCredentialsSection />}
             {activeSection === 'backmarket'     && <BackMarketSection />}
+            {activeSection === 'ebay'           && <EbaySection />}
             {activeSection === 'rma-settings'   && <RMASettingsSection />}
             {activeSection === 'grades'         && <GradesSettingsSection />}
             {activeSection === 'cost-codes'    && <CostCodeManager />}

@@ -3578,6 +3578,31 @@ model DeviceTestResult {
   @@map("device_test_results")
 }
 
+// eBay Sell API OAuth credentials (one active row). App creds (appId/certId) +
+// a user refresh token obtained via the consent flow; access tokens are cached
+// and refreshed on demand. Secrets are AES-encrypted (see @/lib/crypto).
+model EbayCredential {
+  id                    String    @id @default(cuid())
+  environment           String    @default("production") // production | sandbox
+  appId                 String // OAuth client id
+  certIdEnc             String // OAuth client secret (encrypted)
+  devId                 String?
+  ruName                String // eBay redirect RuName
+  refreshTokenEnc       String?   @db.Text // encrypted user refresh token
+  refreshTokenExpiresAt DateTime?
+  accessToken           String?   @db.Text // cached access token
+  accessTokenExpiresAt  DateTime?
+  scope                 String?   @db.Text
+  ebayUser              String? // connected seller username
+  isActive              Boolean   @default(true)
+  lastTestedAt          DateTime?
+  lastTestOk            Boolean?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@map("ebay_credentials")
+}
+
 // ─── Email (Gmail) accounts ──────────────────────────────────────────────────
 // Connected Google mailboxes for the in-app email client. OAuth tokens are
 // stored encrypted (see @/lib/crypto). One row per linked address.
