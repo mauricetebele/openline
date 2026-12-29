@@ -73,21 +73,29 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
   const windowStart = todayUtc + offset * DAY_MS // inclusive lower bound; offset is a per-DAY shift
   const windowEnd = windowStart + days * DAY_MS  // exclusive upper bound (window stays `days` wide)
   const isCurrent = offset === 0
-  // A past window (ends on/before today) shows what was scheduled to land,
-  // including already-delivered returns, so staff can review arrivals. The
-  // current/future windows show only inbound (not-yet-delivered) returns.
-  const isPastWindow = windowEnd <= todayUtc
+  // If the window reaches into the past at all, pull already-delivered returns
+  // too — past days should show what actually landed (retrospective), while
+  // today/future days show only inbound (not-yet-delivered) returns. That
+  // delivered-vs-inbound decision is made per day in the bucket loop below.
+  const includesPast = windowStart < todayUtc
 
   // For the current window we also pull recently-overdue (past estimate, not
   // delivered) returns and fold them into day 0; older than the grace window is
   // stale tracking and excluded. Other windows use their literal date range.
   const queryFloor = isCurrent ? todayUtc - OVERDUE_GRACE_DAYS * DAY_MS : windowStart
 
+  // Delivered returns carry NO estimated-delivery date (carriers drop the ETA
+  // once delivered), so a forecast that buckets purely on estimatedDelivery can
+  // never show what actually landed. Bucket on the "effective landing date":
+  // deliveredAt when delivered, else estimatedDelivery. In-transit returns match
+  // on their estimate; delivered returns match on their real delivery date (only
+  // pulled when the window reaches into the past).
+  const estCond = { deliveredAt: null, estimatedDelivery: { gte: new Date(queryFloor), lt: new Date(windowEnd) } }
+  const delCond = { deliveredAt: { gte: new Date(windowStart), lt: new Date(windowEnd) } }
   const rows = await prisma.mFNReturn.findMany({
     where: {
       trackingNumber: { not: null },
-      ...(isPastWindow ? {} : { deliveredAt: null }),
-      estimatedDelivery: { gte: new Date(queryFloor), lt: new Date(windowEnd) },
+      OR: includesPast ? [delCond, estCond] : [estCond],
     },
     select: {
       id: true, orderId: true, title: true, sku: true, asin: true,
@@ -123,8 +131,10 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
   }))
 
   for (const r of rows) {
-    const ed = r.estimatedDelivery!
-    let idx = Math.floor((utcMidnight(ed) - windowStart) / DAY_MS)
+    // Effective landing date: when it was delivered, else when it's estimated to.
+    const eff = r.deliveredAt ?? r.estimatedDelivery
+    if (!eff) continue
+    let idx = Math.floor((utcMidnight(eff) - windowStart) / DAY_MS)
     // In the current window, overdue-but-undelivered (estimate before today) are
     // folded into day 0. Anywhere else a sub-zero index is out of the window.
     if (idx < 0) {
@@ -132,10 +142,14 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
       else continue
     }
     if (idx >= days) continue
+    // Delivered returns only belong on PAST days (what actually landed). On
+    // today/future buckets they're done — don't clutter the inbound forecast.
+    const bucketDay = windowStart + idx * DAY_MS
+    if (r.deliveredAt && bucketDay >= todayUtc) continue
     const tn = r.trackingNumber
     const carrier = r.returnCarrier || (tn ? detectCarrier(tn) : null)
     const val = returnValue(r)
-    const isOverdue = !r.deliveredAt && utcMidnight(ed) < todayUtc
+    const isOverdue = !r.deliveredAt && !!r.estimatedDelivery && utcMidnight(r.estimatedDelivery) < todayUtc
     buckets[idx].returns.push({
       id: r.id,
       orderId: r.orderId,
@@ -145,7 +159,7 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
       trackingUrl: tn ? trackingUrl(tn) : null,
       carrier: carrier && carrier !== 'UNKNOWN' ? carrier : null,
       trackingStatus: r.deliveredAt ? (r.carrierStatus ?? 'Delivered') : r.carrierStatus,
-      estimatedDelivery: ed.toISOString(),
+      estimatedDelivery: eff.toISOString(),
       value: val,
       isOverdue,
       processed: tn ? processedTrackings.has(tn.trim().toUpperCase()) : false,
