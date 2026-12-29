@@ -24,6 +24,13 @@ export const maxDuration = 60
 
 const DAY_MS = 86_400_000
 
+// A return whose carrier estimate is in the past but that hasn't been marked
+// delivered is folded into "today" (still expected imminently) — BUT only within
+// this grace window. Beyond it, the tracking has gone cold (UPS/FedEx purge
+// tracking after ~120 days) and the record is stale/lost, not inbound, so it is
+// excluded from the forecast rather than piling onto today.
+const OVERDUE_GRACE_DAYS = 10
+
 interface ForecastReturn {
   id: string
   orderId: string
@@ -62,16 +69,19 @@ function returnValue(r: { returnValue: Prisma.Decimal | null; orderAmount: Prism
 
 async function buildForecast(days: number): Promise<{ generatedAt: string; days: ForecastDay[]; totalInbound: number }> {
   const todayUtc = utcMidnight(new Date())
-  const horizonEnd = todayUtc + days * DAY_MS // exclusive upper bound
+  const horizonEnd = todayUtc + days * DAY_MS           // exclusive upper bound
+  const overdueFloor = todayUtc - OVERDUE_GRACE_DAYS * DAY_MS // inclusive lower bound
 
   // Inbound = has a tracking number, not yet physically delivered, and has an
-  // estimated delivery date earlier than the horizon end. We pull overdue (past
-  // estimate, still not delivered) too and fold them into day 0.
+  // estimated delivery date between the overdue grace floor and the horizon end.
+  // Recently-overdue (past estimate, still not delivered) are kept and folded
+  // into day 0; anything older than the grace window is stale tracking and
+  // excluded entirely.
   const rows = await prisma.mFNReturn.findMany({
     where: {
       trackingNumber: { not: null },
       deliveredAt: null,
-      estimatedDelivery: { not: null, lt: new Date(horizonEnd) },
+      estimatedDelivery: { gte: new Date(overdueFloor), lt: new Date(horizonEnd) },
     },
     select: {
       id: true, orderId: true, title: true, sku: true, asin: true,
@@ -143,12 +153,17 @@ export async function POST(req: NextRequest) {
   const days = Math.min(14, Math.max(1, Number(body.days ?? 7)))
 
   // Refresh the stalest inbound returns so the forecast reflects live carrier
-  // estimates. Cap the batch so one request never hammers the carrier API.
+  // estimates — but only ones that could actually appear on the forecast:
+  // either never tracked yet (no estimate) or with an estimate inside the
+  // overdue-grace..horizon window. Returns whose estimate is long past are stale
+  // (carrier purged the tracking) and would just waste the carrier-API budget.
+  const refreshFloor = new Date(utcMidnight(new Date()) - OVERDUE_GRACE_DAYS * DAY_MS)
   const candidates = await prisma.mFNReturn.findMany({
     where: {
       trackingNumber: { not: null },
       deliveredAt: null,
       OR: [{ carrierStatus: null }, { carrierStatus: { not: { contains: 'delivered', mode: 'insensitive' } } }],
+      AND: [{ OR: [{ estimatedDelivery: null }, { estimatedDelivery: { gte: refreshFloor } }] }],
     },
     select: { id: true, trackingNumber: true },
     orderBy: [{ trackingUpdatedAt: { sort: 'asc', nulls: 'first' } }],
