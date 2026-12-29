@@ -14,6 +14,7 @@ interface ForecastReturn {
   orderId: string
   item: string | null
   reason: string | null
+  buyerComment: string | null
   trackingNumber: string | null
   trackingUrl: string | null
   carrier: string | null
@@ -548,8 +549,13 @@ export default function MFNReturnsForecast() {
                           <td className="px-4 py-3 text-gray-700 dark:text-gray-200 max-w-[320px]">
                             <span className="line-clamp-2">{r.item ?? <span className="text-gray-400">—</span>}</span>
                           </td>
-                          <td className="px-4 py-3 text-gray-600 dark:text-gray-300 max-w-[240px]">
+                          <td className="px-4 py-3 text-gray-600 dark:text-gray-300 max-w-[280px] align-top">
                             <span className="line-clamp-2">{r.reason ?? <span className="text-gray-400">—</span>}</span>
+                            {r.buyerComment && (
+                              <p className="mt-1 text-xs italic text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded px-2 py-1 whitespace-pre-wrap line-clamp-3" title={r.buyerComment}>
+                                “{r.buyerComment}”
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5">

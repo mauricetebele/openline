@@ -46,6 +46,7 @@ interface ForecastReturn {
   orderId: string
   item: string | null
   reason: string | null
+  buyerComment: string | null   // buyer's return note parsed from return-notification emails
   trackingNumber: string | null
   trackingUrl: string | null
   carrier: string | null
@@ -112,7 +113,7 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
     },
     select: {
       id: true, orderId: true, title: true, sku: true, asin: true,
-      returnReason: true, trackingNumber: true, returnCarrier: true,
+      returnReason: true, buyerComment: true, trackingNumber: true, returnCarrier: true,
       carrierStatus: true, estimatedDelivery: true, deliveredAt: true, tenderedAt: true,
       returnValue: true, orderAmount: true, quantity: true, orderQuantity: true,
     },
@@ -196,6 +197,7 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
       orderId: r.orderId,
       item: itemLabel(r),
       reason: r.returnReason,
+      buyerComment: r.buyerComment,
       trackingNumber: tn,
       trackingUrl: tn ? trackingUrl(tn) : null,
       carrier: carrier && carrier !== 'UNKNOWN' ? carrier : null,
