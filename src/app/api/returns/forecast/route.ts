@@ -40,10 +40,13 @@ interface ForecastReturn {
   trackingUrl: string | null
   carrier: string | null
   trackingStatus: string | null
+  tenderedAt: string | null   // first real carrier scan (label creation excluded)
   estimatedDelivery: string | null
   value: number | null
   isOverdue: boolean
-  processed: boolean   // a returns-staff Process Returns record exists for this tracking #
+  processed: boolean       // a returns-staff Process Returns record exists for this tracking #
+  unitsReturned: number    // units logged/received by returns staff for this tracking
+  unitsOrdered: number     // total units on the original order
 }
 
 interface ForecastDay {
@@ -100,8 +103,8 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
     select: {
       id: true, orderId: true, title: true, sku: true, asin: true,
       returnReason: true, trackingNumber: true, returnCarrier: true,
-      carrierStatus: true, estimatedDelivery: true, deliveredAt: true,
-      returnValue: true, orderAmount: true,
+      carrierStatus: true, estimatedDelivery: true, deliveredAt: true, tenderedAt: true,
+      returnValue: true, orderAmount: true, quantity: true, orderQuantity: true,
     },
     orderBy: { estimatedDelivery: 'asc' },
   })
@@ -109,16 +112,21 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
   // Which of these tracking numbers have already been logged by returns staff in
   // Process Returns (completed, non-draft records)? Case-insensitive match.
   const trackings = Array.from(new Set(rows.map(r => r.trackingNumber).filter((t): t is string => !!t)))
-  let processedTrackings = new Set<string>()
+  const processedTrackings = new Set<string>()
+  const unitsByTracking = new Map<string, number>() // tracking(upper) → units logged by staff
   if (trackings.length) {
     const pr = await prisma.processReturn.findMany({
       where: {
         completed: true,
         OR: trackings.map(t => ({ trackingNumber: { equals: t, mode: 'insensitive' as const } })),
       },
-      select: { trackingNumber: true },
+      select: { trackingNumber: true, _count: { select: { units: true } } },
     })
-    processedTrackings = new Set(pr.map(p => p.trackingNumber.trim().toUpperCase()))
+    for (const p of pr) {
+      const key = p.trackingNumber.trim().toUpperCase()
+      processedTrackings.add(key)
+      unitsByTracking.set(key, (unitsByTracking.get(key) ?? 0) + p._count.units)
+    }
   }
 
   const buckets: ForecastDay[] = Array.from({ length: days }, (_, i) => ({
@@ -147,9 +155,12 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
     const bucketDay = windowStart + idx * DAY_MS
     if (r.deliveredAt && bucketDay >= todayUtc) continue
     const tn = r.trackingNumber
+    const key = tn ? tn.trim().toUpperCase() : null
     const carrier = r.returnCarrier || (tn ? detectCarrier(tn) : null)
     const val = returnValue(r)
     const isOverdue = !r.deliveredAt && !!r.estimatedDelivery && utcMidnight(r.estimatedDelivery) < todayUtc
+    const unitsOrdered = r.orderQuantity ?? r.quantity ?? 1
+    const unitsReturned = key ? (unitsByTracking.get(key) ?? 0) : 0
     buckets[idx].returns.push({
       id: r.id,
       orderId: r.orderId,
@@ -159,10 +170,13 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
       trackingUrl: tn ? trackingUrl(tn) : null,
       carrier: carrier && carrier !== 'UNKNOWN' ? carrier : null,
       trackingStatus: r.deliveredAt ? (r.carrierStatus ?? 'Delivered') : r.carrierStatus,
+      tenderedAt: r.tenderedAt ? r.tenderedAt.toISOString() : null,
       estimatedDelivery: eff.toISOString(),
       value: val,
       isOverdue,
-      processed: tn ? processedTrackings.has(tn.trim().toUpperCase()) : false,
+      processed: key ? processedTrackings.has(key) : false,
+      unitsReturned,
+      unitsOrdered,
     })
     buckets[idx].count += 1
     if (val != null) buckets[idx].totalValue += val
@@ -181,7 +195,7 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
 export async function GET(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const days = Math.min(14, Math.max(1, Number(req.nextUrl.searchParams.get('days') ?? '7')))
+  const days = Math.min(60, Math.max(1, Number(req.nextUrl.searchParams.get('days') ?? '7')))
   const offset = Math.min(400, Math.max(-400, Math.trunc(Number(req.nextUrl.searchParams.get('offset') ?? '0')) || 0))
   try {
     return NextResponse.json(await buildForecast(days, offset))
@@ -194,7 +208,7 @@ export async function POST(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const body = (await req.json().catch(() => ({}))) as { days?: number; offset?: number }
-  const days = Math.min(14, Math.max(1, Number(body.days ?? 7)))
+  const days = Math.min(60, Math.max(1, Number(body.days ?? 7)))
   const offset = Math.min(400, Math.max(-400, Math.trunc(Number(body.offset ?? 0)) || 0))
 
   // Refresh plan, in priority order so the returns the user is actually looking

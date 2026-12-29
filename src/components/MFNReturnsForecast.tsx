@@ -1,9 +1,10 @@
 'use client'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { format, parseISO } from 'date-fns'
 import {
   RefreshCcw, Loader2, Package, ExternalLink, TrendingUp, AlertTriangle,
   Truck, CalendarDays, ArrowLeft, Inbox, CheckCircle2, ChevronLeft, ChevronRight,
+  ZoomOut, ZoomIn, Search, X,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import Link from 'next/link'
@@ -18,9 +19,12 @@ interface ForecastReturn {
   carrier: string | null
   trackingStatus: string | null
   estimatedDelivery: string | null
+  tenderedAt: string | null
   value: number | null
   isOverdue: boolean
   processed: boolean
+  unitsReturned: number
+  unitsOrdered: number
 }
 interface ForecastDay {
   date: string
@@ -40,18 +44,18 @@ interface ForecastData {
   failed?: number
 }
 
-const DAYS = 7
+const SPANS = [7, 14, 30, 60] as const   // selectable day-span widths (zoom levels)
 
-function statusInfo(status: string | null): { label: string; cls: string; dot: string } {
-  if (!status) return { label: 'Not tracked', cls: 'text-gray-400 bg-gray-100 dark:bg-gray-800', dot: 'bg-gray-300 dark:bg-gray-600' }
+function statusInfo(status: string | null): { key: string; label: string; cls: string; dot: string } {
+  if (!status) return { key: 'none', label: 'Not tracked', cls: 'text-gray-400 bg-gray-100 dark:bg-gray-800', dot: 'bg-gray-300 dark:bg-gray-600' }
   const s = status.toLowerCase()
-  if (s.includes('delivered')) return { label: 'Delivered', cls: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10', dot: 'bg-emerald-500' }
-  if (s.includes('out for delivery')) return { label: 'Out for delivery', cls: 'text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-500/10', dot: 'bg-violet-500' }
+  if (s.includes('delivered')) return { key: 'delivered', label: 'Delivered', cls: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10', dot: 'bg-emerald-500' }
+  if (s.includes('out for delivery')) return { key: 'ofd', label: 'Out for delivery', cls: 'text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-500/10', dot: 'bg-violet-500' }
   if (s.includes('transit') || s.includes('on the way') || s.includes('we have your package') || s.includes('dropped off'))
-    return { label: 'In transit', cls: 'text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10', dot: 'bg-blue-500' }
-  if (s.includes('ready for ups') || s.includes('label created')) return { label: 'Ready for pickup', cls: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10', dot: 'bg-amber-500' }
-  if (s.includes('exception') || s.includes('delay')) return { label: 'Exception', cls: 'text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-500/10', dot: 'bg-orange-500' }
-  return { label: status, cls: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800', dot: 'bg-gray-400' }
+    return { key: 'transit', label: 'In transit', cls: 'text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10', dot: 'bg-blue-500' }
+  if (s.includes('ready for ups') || s.includes('label created')) return { key: 'ready', label: 'Ready for pickup', cls: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10', dot: 'bg-amber-500' }
+  if (s.includes('exception') || s.includes('delay')) return { key: 'exception', label: 'Exception', cls: 'text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-500/10', dot: 'bg-orange-500' }
+  return { key: 'other', label: status, cls: 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800', dot: 'bg-gray-400' }
 }
 
 // ── SVG geometry ────────────────────────────────────────────────────────────
@@ -98,13 +102,20 @@ export default function MFNReturnsForecast() {
   const [error, setError] = useState<string | null>(null)
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
-  const [offset, setOffset] = useState(0)   // 0 = current 7-day window, -1 = previous, +1 = next
+  const [offset, setOffset] = useState(0)   // per-day shift of the window start
+  const [span, setSpan] = useState<number>(7)   // number of days visible (zoom level)
+  const [query, setQuery] = useState('')
+  const [locating, setLocating] = useState(false)
+  const [locateMsg, setLocateMsg] = useState<string | null>(null)
+  const [highlightId, setHighlightId] = useState<string | null>(null)
+  const pendingDateRef = useRef<string | null>(null)   // bucket date to select once data arrives
+  const detailRef = useRef<HTMLDivElement | null>(null)
 
-  const load = useCallback(async (off: number) => {
+  const load = useCallback(async (off: number, sp: number) => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch(`/api/returns/forecast?days=${DAYS}&offset=${off}`)
+      const res = await fetch(`/api/returns/forecast?days=${sp}&offset=${off}`)
       if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? 'Failed to load forecast')
       const d: ForecastData = await res.json()
       setData(d)
@@ -118,14 +129,14 @@ export default function MFNReturnsForecast() {
     }
   }, [])
 
-  const refresh = useCallback(async (off: number) => {
+  const refresh = useCallback(async (off: number, sp: number) => {
     setRefreshing(true)
     setError(null)
     try {
       const res = await fetch('/api/returns/forecast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ days: DAYS, offset: off }),
+        body: JSON.stringify({ days: sp, offset: off }),
       })
       if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? 'Refresh failed')
       const d: ForecastData = await res.json()
@@ -137,7 +148,50 @@ export default function MFNReturnsForecast() {
     }
   }, [])
 
-  useEffect(() => { load(offset) }, [load, offset])
+  useEffect(() => { load(offset, span) }, [load, offset, span])
+
+  // Search → jump to the return's delivery day and highlight its row.
+  const locate = useCallback(async () => {
+    const q = query.trim()
+    if (!q) return
+    setLocating(true)
+    setLocateMsg(null)
+    setHighlightId(null)
+    try {
+      const res = await fetch(`/api/returns/forecast/locate?q=${encodeURIComponent(q)}`)
+      const d = await res.json()
+      if (!res.ok || !d.found) { setLocateMsg(`No return found for “${q}”`); return }
+      if (!d.landingDate) { setLocateMsg(`${d.orderId} has no delivery date yet — try “Refresh tracking”.`); return }
+      const today = data?.todayDate ?? d.landingDate
+      const off = Math.round((Date.parse(`${d.landingDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000)
+      setHighlightId(d.id)
+      pendingDateRef.current = d.landingDate
+      setLocateMsg(d.multiple ? `Showing best match for “${q}” (${d.orderId})` : null)
+      if (off === offset) {
+        // Already in view — just re-select the day + highlight now.
+        const idx = (data?.days ?? []).findIndex(x => x.date === d.landingDate)
+        if (idx >= 0) setSelectedIdx(idx)
+        pendingDateRef.current = null
+        detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      } else {
+        setOffset(off)   // triggers reload; the effect below finishes the jump
+      }
+    } catch {
+      setLocateMsg('Search failed — try again.')
+    } finally {
+      setLocating(false)
+    }
+  }, [query, data, offset])
+
+  // Once data for a jumped-to window arrives, select the matching day + scroll.
+  useEffect(() => {
+    if (!pendingDateRef.current || !data) return
+    const idx = data.days.findIndex(x => x.date === pendingDateRef.current)
+    if (idx >= 0) setSelectedIdx(idx)
+    pendingDateRef.current = null
+    const t = setTimeout(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+    return () => clearTimeout(t)
+  }, [data])
 
   const days = data?.days ?? []
   const maxCount = Math.max(1, ...days.map(d => d.count))
@@ -176,6 +230,14 @@ export default function MFNReturnsForecast() {
     ? 'Starting today'
     : `shifted ${Math.abs(offset)} day${Math.abs(offset) === 1 ? '' : 's'} ${offset < 0 ? 'back' : 'forward'}`
 
+  const spanIdx = Math.max(0, SPANS.indexOf(span as typeof SPANS[number]))
+  const canZoomOut = spanIdx < SPANS.length - 1
+  const canZoomIn = spanIdx > 0
+  const zoomOut = () => setSpan(SPANS[Math.min(SPANS.length - 1, spanIdx + 1)])
+  const zoomIn = () => setSpan(SPANS[Math.max(0, spanIdx - 1)])
+  // On wide spans, thin the x-axis labels and count bubbles so they don't collide.
+  const labelEvery = Math.max(1, Math.ceil(days.length / 11))
+
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-gray-50/60 dark:bg-gray-950">
       {/* Header */}
@@ -192,7 +254,7 @@ export default function MFNReturnsForecast() {
           </div>
           <div>
             <h1 className="text-base font-semibold text-gray-900 dark:text-gray-50 leading-tight">MFN Returns Forecast</h1>
-            <p className="text-[11px] text-gray-400">Expected arrivals at the warehouse — {DAYS}-day window</p>
+            <p className="text-[11px] text-gray-400">Expected arrivals at the warehouse — {span}-day window</p>
           </div>
         </div>
 
@@ -219,7 +281,7 @@ export default function MFNReturnsForecast() {
           </span>
         )}
         <button
-          onClick={() => refresh(offset)}
+          onClick={() => refresh(offset, span)}
           disabled={refreshing || loading}
           className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors shadow-sm"
           title="Pull live carrier tracking for the returns in this window, then rebuild the forecast"
@@ -227,6 +289,58 @@ export default function MFNReturnsForecast() {
           <RefreshCcw size={13} className={clsx(refreshing && 'animate-spin')} />
           {refreshing ? 'Tracking…' : 'Refresh tracking'}
         </button>
+      </div>
+
+      {/* Search + zoom band */}
+      <div className="flex flex-wrap items-center gap-3 px-6 py-2.5 border-b bg-gray-50/60 dark:bg-gray-900/40 dark:border-gray-800">
+        <form onSubmit={(e) => { e.preventDefault(); locate() }} className="flex items-center gap-2">
+          <div className="relative">
+            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              value={query}
+              onChange={(e) => { setQuery(e.target.value); if (locateMsg) setLocateMsg(null) }}
+              placeholder="Jump to order # or tracking #"
+              className="input h-8 text-sm pl-8 pr-7 w-72"
+            />
+            {query && (
+              <button type="button" onClick={() => { setQuery(''); setLocateMsg(null); setHighlightId(null) }} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={locating || !query.trim()}
+            className="inline-flex items-center gap-1.5 text-xs px-3 h-8 rounded-lg font-medium bg-gray-800 dark:bg-gray-700 text-white hover:bg-gray-900 dark:hover:bg-gray-600 disabled:opacity-40 transition-colors"
+          >
+            {locating ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
+            Locate
+          </button>
+        </form>
+        {locateMsg && <span className="text-xs text-amber-600 dark:text-amber-400">{locateMsg}</span>}
+
+        <div className="flex-1" />
+
+        {/* Zoom (see more/fewer days at once) */}
+        <div className="flex items-center gap-1 rounded-lg border dark:border-gray-700 p-0.5">
+          <button
+            onClick={zoomIn}
+            disabled={!canZoomIn || loading}
+            title="Zoom in (fewer days)"
+            className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-30 transition-colors"
+          >
+            <ZoomIn size={15} />
+          </button>
+          <span className="px-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 tabular-nums min-w-[46px] text-center">{span} days</span>
+          <button
+            onClick={zoomOut}
+            disabled={!canZoomOut || loading}
+            title="Zoom out (more days)"
+            className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-30 transition-colors"
+          >
+            <ZoomOut size={15} />
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -310,27 +424,35 @@ export default function MFNReturnsForecast() {
                 const hovered = i === hoverIdx
                 const hasOverdue = i === 0 && d.overdueCount > 0
                 const lab = dayLabel(d.date, data?.todayDate)
+                // Thin labels/bubbles on wide spans so they don't collide.
+                const showLabel = i % labelEvery === 0 || i === days.length - 1 || active
+                const showCount = d.count > 0 && (days.length <= 14 || active || hovered)
+                const dense = days.length > 21
                 return (
                   <g key={i} className="cursor-pointer" onClick={() => setSelectedIdx(i)} onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)}>
                     {/* generous hit target */}
                     <rect x={x - PLOT_W / (days.length * 2)} y={PAD_T - 20} width={PLOT_W / days.length} height={PLOT_H + 40} fill="transparent" />
                     {/* count bubble */}
-                    {d.count > 0 && (
+                    {showCount && (
                       <text x={x} y={y - 16} textAnchor="middle" className={clsx('font-bold', active ? 'fill-indigo-600 dark:fill-indigo-300' : 'fill-gray-500 dark:fill-gray-400')} style={{ fontSize: 16 }}>
                         {d.count}
                       </text>
                     )}
                     {(active || hovered) && <circle cx={x} cy={y} r={11} fill="#8b5cf6" opacity={0.18} filter="url(#fcGlow)" />}
                     <circle
-                      cx={x} cy={y} r={active ? 7.5 : hovered ? 6.5 : 5}
+                      cx={x} cy={y} r={active ? 7.5 : hovered ? 6.5 : dense ? 3 : 5}
                       fill={hasOverdue ? '#f59e0b' : '#fff'}
                       stroke={hasOverdue ? '#f59e0b' : 'url(#fcLine)'}
-                      strokeWidth={active ? 4 : 3}
+                      strokeWidth={active ? 4 : dense ? 2 : 3}
                       className="dark:[&]:fill-gray-900 transition-all"
                     />
                     {/* x labels */}
-                    <text x={x} y={PAD_T + PLOT_H + 24} textAnchor="middle" className={clsx('font-semibold', active ? 'fill-indigo-600 dark:fill-indigo-300' : 'fill-gray-600 dark:fill-gray-300')} style={{ fontSize: 14 }}>{lab.top}</text>
-                    <text x={x} y={PAD_T + PLOT_H + 42} textAnchor="middle" className="fill-gray-400" style={{ fontSize: 12 }}>{lab.sub}</text>
+                    {showLabel && (
+                      <>
+                        <text x={x} y={PAD_T + PLOT_H + 24} textAnchor="middle" className={clsx('font-semibold', active ? 'fill-indigo-600 dark:fill-indigo-300' : 'fill-gray-600 dark:fill-gray-300')} style={{ fontSize: days.length > 21 ? 11 : 14 }}>{lab.top}</text>
+                        <text x={x} y={PAD_T + PLOT_H + 42} textAnchor="middle" className="fill-gray-400" style={{ fontSize: days.length > 21 ? 10 : 12 }}>{lab.sub}</text>
+                      </>
+                    )}
                   </g>
                 )
               })}
@@ -355,7 +477,7 @@ export default function MFNReturnsForecast() {
 
       {/* Day detail grid */}
       {!loading && selected && (
-        <div className="px-6 py-4">
+        <div ref={detailRef} className="px-6 py-4 scroll-mt-4">
           <div className="rounded-2xl border bg-white dark:bg-gray-900 dark:border-gray-800 shadow-sm overflow-hidden">
             <div className="flex items-center gap-2 px-5 py-3 border-b dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/30">
               <CalendarDays size={16} className="text-indigo-500" />
@@ -369,13 +491,14 @@ export default function MFNReturnsForecast() {
             </div>
 
             {selected.returns.length === 0 ? (
-              <div className="py-12 text-center text-sm text-gray-400">No returns expected to arrive this day.</div>
+              <div className="py-12 text-center text-sm text-gray-400">No returns on this day.</div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-left text-[11px] uppercase tracking-wider text-gray-400 border-b dark:border-gray-800">
                       <th className="px-5 py-2.5 font-medium">Order #</th>
+                      <th className="px-3 py-2.5 font-medium" title="Units received by returns staff / total units on the order">Units</th>
                       <th className="px-4 py-2.5 font-medium">Item Returned</th>
                       <th className="px-4 py-2.5 font-medium">Reason for Return</th>
                       <th className="px-4 py-2.5 font-medium">Return Tracking #</th>
@@ -385,8 +508,27 @@ export default function MFNReturnsForecast() {
                   <tbody>
                     {selected.returns.map((r) => {
                       const si = statusInfo(r.trackingStatus)
+                      const complete = r.unitsOrdered > 0 && r.unitsReturned >= r.unitsOrdered
+                      const unitCls = r.unitsReturned === 0
+                        ? 'text-gray-400 bg-gray-100 dark:bg-gray-800'
+                        : complete
+                          ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10'
+                          : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10'
+                      // In-transit day count from the first real carrier scan (label creation excluded)
+                      let statusLabel = si.label
+                      if (si.key === 'transit' && r.tenderedAt && data?.todayDate) {
+                        const d = Math.max(0, Math.round((Date.parse(`${data.todayDate}T00:00:00Z`) - Date.parse(r.tenderedAt)) / 86_400_000))
+                        statusLabel = d === 0 ? 'In transit today' : `In transit for ${d} day${d === 1 ? '' : 's'}`
+                      }
+                      const highlighted = r.id === highlightId
                       return (
-                        <tr key={r.id} className="border-b last:border-0 dark:border-gray-800/60 hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors">
+                        <tr
+                          key={r.id}
+                          className={clsx(
+                            'border-b last:border-0 dark:border-gray-800/60 transition-colors',
+                            highlighted ? 'bg-indigo-50/70 dark:bg-indigo-500/10 ring-1 ring-inset ring-indigo-300 dark:ring-indigo-500/40' : 'hover:bg-gray-50 dark:hover:bg-gray-800/30',
+                          )}
+                        >
                           <td className="px-5 py-3 font-mono text-xs text-gray-700 dark:text-gray-200 whitespace-nowrap">
                             {r.orderId}
                             {r.isOverdue && (
@@ -394,6 +536,14 @@ export default function MFNReturnsForecast() {
                                 <AlertTriangle size={10} /> overdue
                               </span>
                             )}
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span
+                              title={`${r.unitsReturned} of ${r.unitsOrdered} unit${r.unitsOrdered === 1 ? '' : 's'} received in Process Returns`}
+                              className={clsx('inline-flex items-center justify-center min-w-[2.75rem] px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums', unitCls)}
+                            >
+                              {r.unitsReturned}/{r.unitsOrdered}
+                            </span>
                           </td>
                           <td className="px-4 py-3 text-gray-700 dark:text-gray-200 max-w-[320px]">
                             <span className="line-clamp-2">{r.item ?? <span className="text-gray-400">—</span>}</span>
@@ -424,7 +574,7 @@ export default function MFNReturnsForecast() {
                           <td className="px-5 py-3 whitespace-nowrap">
                             <span className={clsx('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium', si.cls)}>
                               <span className={clsx('w-1.5 h-1.5 rounded-full', si.dot)} />
-                              {si.label}
+                              {statusLabel}
                             </span>
                           </td>
                         </tr>
