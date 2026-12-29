@@ -118,6 +118,7 @@ const NAV_ITEMS: NavTopItem[] = [
     label: 'Returns',
     icon: Undo2,
     children: [
+      { href: '/returns/forecast',          label: 'MFN Returns Forecast', icon: TrendingUp },
       { href: '/process-returns',           label: 'Process Returns',     icon: PackageOpen },
       { href: '/incoming-return-labels',    label: 'Incoming Return Labels', icon: Truck },
       { href: '/marketplace-returns',       label: 'Marketplace Returns', icon: Undo2 },
