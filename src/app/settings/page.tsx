@@ -3474,8 +3474,8 @@ const HUB_GROUPS: HubGroup[] = [
         icon: Monitor,
         iconBg: 'bg-blue-50',
         iconColor: 'text-blue-600',
-        title: 'Desktop App',
-        description: 'Download the Windows tray app and pair this computer to receive Request Immediate Attention alerts even when you’re not on the site.',
+        title: 'Desktop Chat App',
+        description: 'Download the standalone Open Line chat app for Windows or Mac — full team chat in its own window, plus Request Immediate Attention alerts, no browser needed.',
       },
     ],
   },
@@ -3709,28 +3709,38 @@ function DesktopAppSection() {
   return (
     <div className="max-w-xl space-y-5">
       <div>
-        <h2 className="text-lg font-semibold text-gray-900">Desktop App for Windows</h2>
+        <h2 className="text-lg font-semibold text-gray-900">Desktop Chat App</h2>
         <p className="text-sm text-gray-500 mt-0.5">
-          Installs a small tray app that pops a loud, impossible-to-miss alert whenever a teammate clicks
-          <span className="font-medium text-gray-700"> Request Immediate Attention</span> — even when you’re not on the site.
+          A standalone Open Line chat app for Windows and Mac — full team chat in its own window, no browser needed.
+          It also pops a loud, impossible-to-miss alert whenever a teammate clicks
+          <span className="font-medium text-gray-700"> Request Immediate Attention</span>.
         </p>
       </div>
 
       {/* Step 1 — download */}
       <div className="rounded-lg border border-gray-200 p-4">
         <div className="text-sm font-semibold text-gray-900 mb-1">1. Install the app</div>
-        <p className="text-xs text-gray-500 mb-3">Download, run the installer, and the app will appear in your system tray.</p>
-        <a href="/api/desktop/download" target="_blank" rel="noopener noreferrer"
-          className="inline-flex items-center gap-2 rounded-lg bg-amazon-blue text-white text-sm font-semibold px-4 py-2 hover:bg-blue-700">
-          <Download size={15} /> Download for Windows
-        </a>
-        <p className="text-[11px] text-gray-400 mt-2">If the download isn’t available yet, the latest installer is still being built — check back shortly.</p>
+        <p className="text-xs text-gray-500 mb-3">Download for your computer, run the installer, then sign in once inside the app and you’re set.</p>
+        <div className="flex flex-wrap gap-2">
+          <a href="/api/desktop/download?platform=win" target="_blank" rel="noopener noreferrer"
+            className="inline-flex items-center gap-2 rounded-lg bg-amazon-blue text-white text-sm font-semibold px-4 py-2 hover:bg-blue-700">
+            <Download size={15} /> Download for Windows
+          </a>
+          <a href="/api/desktop/download?platform=mac" target="_blank" rel="noopener noreferrer"
+            className="inline-flex items-center gap-2 rounded-lg bg-gray-900 text-white text-sm font-semibold px-4 py-2 hover:bg-black">
+            <Download size={15} /> Download for Mac
+          </a>
+        </div>
+        <p className="text-[11px] text-gray-400 mt-2">
+          If a download isn’t available yet, that platform’s installer is still being built — check back shortly.
+          The app is unsigned: on Windows click “More info → Run anyway”; on Mac right-click the app → Open the first time.
+        </p>
       </div>
 
-      {/* Step 2 — pair */}
+      {/* Step 2 — pair (optional, for nudges) */}
       <div className="rounded-lg border border-gray-200 p-4">
-        <div className="text-sm font-semibold text-gray-900 mb-1">2. Pair this computer</div>
-        <p className="text-xs text-gray-500 mb-3">Generate a one-time pairing code and paste it into the app’s Connect screen.</p>
+        <div className="text-sm font-semibold text-gray-900 mb-1">2. Pair this computer <span className="font-normal text-gray-400">(optional — for nudges)</span></div>
+        <p className="text-xs text-gray-500 mb-3">Chat works as soon as you sign in. To also receive <span className="font-medium text-gray-700">Request Immediate Attention</span> alerts while the app runs in the background, generate a one-time pairing code and paste it into the app’s Connect screen.</p>
         <button onClick={generate} disabled={loading}
           className="inline-flex items-center gap-2 rounded-lg border border-amazon-blue text-amazon-blue text-sm font-semibold px-4 py-2 hover:bg-blue-50 disabled:opacity-50">
           <KeyRound size={15} /> {loading ? 'Generating…' : token ? 'Generate a new code' : 'Generate pairing code'}

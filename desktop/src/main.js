@@ -18,6 +18,7 @@ const ICON = path.join(__dirname, '..', 'build', 'icon.png')
 let tray = null
 let pairWin = null
 let alertWin = null
+let chatWin = null
 let pollTimer = null
 let unread = 0
 const seen = new Set() // nudge ids already alerted this session
@@ -75,15 +76,43 @@ function fireNudge(nudge, pendingCount) {
       body: 'Requesting your immediate attention in Open Line chat.',
       icon: ICON, urgency: 'critical', timeoutType: 'never',
     })
-    n.on('click', () => openApp())
+    n.on('click', () => openChat())
     n.show()
   } catch { /* */ }
   showAlert(nudge.fromName, pendingCount)
 }
 
+function baseUrl() {
+  return (config.appUrl || DEFAULT_APP_URL).replace(/\/+$/, '')
+}
+
+// Native, standalone chat window — loads the full-screen /chat app in its own
+// persistent session so the user stays logged in across restarts. This is the
+// standalone chat experience; the user doesn't need a browser on the site.
+function openChat() {
+  if (chatWin && !chatWin.isDestroyed()) { chatWin.show(); chatWin.focus(); return }
+  chatWin = new BrowserWindow({
+    width: 480, height: 780, minWidth: 360, minHeight: 480,
+    title: 'Open Line Chat', icon: ICON, backgroundColor: '#111827',
+    webPreferences: { partition: 'persist:openline', contextIsolation: true, spellcheck: true },
+  })
+  chatWin.setMenuBarVisibility(false)
+  chatWin.loadURL(`${baseUrl()}/chat`)
+  // Keep the app alive in the tray: hide on close unless the user is quitting.
+  chatWin.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); chatWin.hide() } })
+  chatWin.on('closed', () => { chatWin = null })
+  // Attachments / off-site links open in the system browser; same-origin stays in-app.
+  chatWin.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      if (new URL(url).origin !== new URL(baseUrl()).origin) { shell.openExternal(url); return { action: 'deny' } }
+    } catch { /* */ }
+    return { action: 'allow' }
+  })
+  if (alertWin) alertWin.close()
+}
+
 function openApp() {
-  const url = (config.appUrl || DEFAULT_APP_URL)
-  shell.openExternal(url)
+  shell.openExternal(baseUrl())
   if (alertWin) alertWin.close()
 }
 
@@ -132,7 +161,8 @@ function updateTray() {
   const menu = Menu.buildFromTemplate([
     { label: connected ? `● ${statusLabel}` : 'Not connected', enabled: false },
     { type: 'separator' },
-    { label: 'Open Chat', click: () => openApp() },
+    { label: 'Open Chat', click: () => openChat() },
+    { label: 'Open in browser', click: () => openApp() },
     { label: connected ? 'Re-pair this computer…' : 'Connect this computer…', click: () => openPairWindow() },
     {
       label: 'Start on login',
@@ -150,7 +180,7 @@ function createTray() {
   let img = nativeImage.createFromPath(ICON)
   if (!img.isEmpty()) img = img.resize({ width: 16, height: 16 })
   tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img)
-  tray.on('click', () => openApp())
+  tray.on('click', () => openChat())
   updateTray()
 }
 
@@ -171,16 +201,20 @@ ipcMain.handle('pair', async (_e, { token, appUrl }) => {
   return { ok: true }
 })
 ipcMain.handle('getDefaultUrl', () => config.appUrl || DEFAULT_APP_URL)
-ipcMain.on('alert-open', () => openApp())
+ipcMain.on('alert-open', () => openChat())
 ipcMain.on('alert-dismiss', () => { if (alertWin) alertWin.close() })
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
-app.on('second-instance', () => { if (pairWin) pairWin.focus(); else openPairWindow() })
+app.on('second-instance', () => openChat())
 app.on('window-all-closed', (e) => { /* keep running in tray */ })
 
 app.whenReady().then(() => {
   app.setAppUserModelId(APP_ID)
   config = loadConfig()
   createTray()
-  if (config.token) { startPolling() } else { setStatus('Not connected'); openPairWindow() }
+  openChat() // open the chat window on launch — this is a chat app first
+  if (config.token) { startPolling() } else { setStatus('Not paired for nudges') }
 })
+
+// Re-open the chat window when the dock icon is clicked (macOS).
+app.on('activate', () => openChat())

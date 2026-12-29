@@ -1,11 +1,14 @@
-name: Build Desktop App (Windows)
+name: Build Desktop App (Windows + Mac)
 
-# Builds the Open Line Windows tray-app installer and publishes it to Vercel Blob
-# under the "desktop/" prefix, so the web app's Settings → Desktop App download
-# button (/api/desktop/download) serves the latest build.
+# Builds the Open Line desktop app (standalone team chat + nudges) for both
+# Windows (NSIS .exe) and macOS (.dmg) and publishes each installer to Vercel
+# Blob under the "desktop/" prefix, so Settings → Desktop App download buttons
+# (/api/desktop/download?platform=win|mac) serve the latest builds.
 #
 # Run it from the Actions tab (Run workflow), or push a tag like "desktop-v1.0.0".
 # Requires repo secret BLOB_READ_WRITE_TOKEN (same token the web app uses).
+# Installers are unsigned: Windows shows a SmartScreen prompt (More info → Run
+# anyway); macOS shows Gatekeeper (right-click → Open the first time).
 
 on:
   workflow_dispatch:
@@ -15,7 +18,15 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            ext: exe
+          - os: macos-latest
+            ext: dmg
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: desktop
@@ -29,18 +40,19 @@ jobs:
       - name: Install deps
         run: npm install
 
-      - name: Build installer (NSIS)
+      - name: Build installer
         run: npm run dist
 
       - name: Upload installer as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OpenLine-Setup
-          path: desktop/dist/*.exe
+          name: OpenLine-${{ matrix.os }}
+          path: desktop/dist/*.${{ matrix.ext }}
 
       - name: Publish installer to Vercel Blob
         env:
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+          ARTIFACT_EXT: ${{ matrix.ext }}
         run: |
           npm install @vercel/blob --no-save
-          node -e "const fs=require('fs');const path=require('path');const {put}=require('@vercel/blob');(async()=>{const dir='dist';const exe=fs.readdirSync(dir).find(f=>f.toLowerCase().endsWith('.exe'));if(!exe){throw new Error('no .exe produced');}const buf=fs.readFileSync(path.join(dir,exe));const r=await put('desktop/'+exe,buf,{access:'public',addRandomSuffix:false,allowOverwrite:true,contentType:'application/octet-stream'});console.log('Published:',r.url);})().catch(e=>{console.error(e);process.exit(1);});"
+          node -e "const fs=require('fs');const path=require('path');const {put}=require('@vercel/blob');const ext=process.env.ARTIFACT_EXT;(async()=>{const dir='dist';const file=fs.readdirSync(dir).find(f=>f.toLowerCase().endsWith('.'+ext));if(!file){throw new Error('no .'+ext+' produced');}const buf=fs.readFileSync(path.join(dir,file));const r=await put('desktop/'+file,buf,{access:'public',addRandomSuffix:false,allowOverwrite:true,contentType:'application/octet-stream'});console.log('Published:',r.url);})().catch(e=>{console.error(e);process.exit(1);});"
