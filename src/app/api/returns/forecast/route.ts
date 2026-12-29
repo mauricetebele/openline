@@ -14,7 +14,7 @@
  *   the freshly-recomputed forecast.
  */
 import { NextRequest, NextResponse } from 'next/server'
-import { Prisma } from '@prisma/client'
+import { Prisma, SerialEventType } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { getCarrierStatus, detectCarrier, trackingUrl } from '@/lib/ups-tracking'
@@ -31,6 +31,16 @@ const DAY_MS = 86_400_000
 // excluded from the forecast rather than piling onto today.
 const OVERDUE_GRACE_DAYS = 10
 
+// serial_history events that mean a sold unit was RECEIVED BACK into inventory on
+// a customer return (independent of whether it was logged in Process Returns).
+// Excludes REPAIR_RETURNED (from repair) and VENDOR_RMA_SHIPPED (outbound).
+const RETURN_RECEIPT_EVENTS: SerialEventType[] = [
+  SerialEventType.MP_RMA_RETURN,
+  SerialEventType.FBA_RETURN,
+  SerialEventType.WHOLESALE_RMA_RETURN,
+  SerialEventType.LEGACY_RMA_RECEIPT,
+]
+
 interface ForecastReturn {
   id: string
   orderId: string
@@ -45,7 +55,7 @@ interface ForecastReturn {
   value: number | null
   isOverdue: boolean
   processed: boolean       // a returns-staff Process Returns record exists for this tracking #
-  unitsReturned: number    // units being returned on the order (Amazon return quantity)
+  unitsReturned: number    // units from the order received back into inventory on a return
   unitsOrdered: number     // total units on the original order
 }
 
@@ -124,6 +134,31 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
     for (const p of pr) processedTrackings.add(p.trackingNumber.trim().toUpperCase())
   }
 
+  // How many units from each order have been RECEIVED BACK into inventory on a
+  // return? A return-receipt serial_history event on a serial sold under the
+  // order (keyed by the order's internal id) counts one unit received.
+  const amazonOrderIds = Array.from(new Set(rows.map(r => r.orderId)))
+  const receivedByOrder = new Map<string, Set<string>>() // amazonOrderId → set of received serial ids
+  if (amazonOrderIds.length) {
+    const orders = await prisma.order.findMany({
+      where: { amazonOrderId: { in: amazonOrderIds }, orderSource: 'amazon' },
+      select: { id: true, amazonOrderId: true },
+    })
+    const internalToAmazon = new Map(orders.map(o => [o.id, o.amazonOrderId!]))
+    if (orders.length) {
+      const recs = await prisma.serialHistory.findMany({
+        where: { orderId: { in: orders.map(o => o.id) }, eventType: { in: RETURN_RECEIPT_EVENTS } },
+        select: { orderId: true, inventorySerialId: true },
+      })
+      for (const rec of recs) {
+        const amz = rec.orderId ? internalToAmazon.get(rec.orderId) : null
+        if (!amz || !rec.inventorySerialId) continue
+        if (!receivedByOrder.has(amz)) receivedByOrder.set(amz, new Set())
+        receivedByOrder.get(amz)!.add(rec.inventorySerialId)
+      }
+    }
+  }
+
   const buckets: ForecastDay[] = Array.from({ length: days }, (_, i) => ({
     date: new Date(windowStart + i * DAY_MS).toISOString().slice(0, 10),
     dayIndex: i,
@@ -155,7 +190,7 @@ async function buildForecast(days: number, offset: number): Promise<{ generatedA
     const val = returnValue(r)
     const isOverdue = !r.deliveredAt && !!r.estimatedDelivery && utcMidnight(r.estimatedDelivery) < todayUtc
     const unitsOrdered = r.orderQuantity ?? r.quantity ?? 1
-    const unitsReturned = r.quantity ?? r.orderQuantity ?? 1
+    const unitsReturned = Math.min(unitsOrdered, receivedByOrder.get(r.orderId)?.size ?? 0)
     buckets[idx].returns.push({
       id: r.id,
       orderId: r.orderId,
