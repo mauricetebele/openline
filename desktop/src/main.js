@@ -6,12 +6,12 @@
 // (mirrors the web widget's alert mode) — so a teammate can reach the user even
 // when they're not on the site at all.
 
-const { app, Tray, Menu, BrowserWindow, Notification, shell, ipcMain, nativeImage, dialog } = require('electron')
+const { app, Tray, Menu, BrowserWindow, Notification, shell, ipcMain, nativeImage, dialog, screen } = require('electron')
 const path = require('path')
 const fs = require('fs')
 
 const APP_ID = 'us.openline.desktop'
-const DEFAULT_APP_URL = 'https://app.openline.us'
+const DEFAULT_APP_URL = 'https://openlinemobility.vercel.app'
 const POLL_MS = 5000
 const ICON = path.join(__dirname, '..', 'build', 'icon.png')
 
@@ -19,6 +19,11 @@ let tray = null
 let pairWin = null
 let alertWin = null
 let chatWin = null
+let chatRetries = 0
+let toastWin = null
+let toastTimer = null
+let notifyTimer = null
+let notifySince = new Date().toISOString()
 let pollTimer = null
 let unread = 0
 const seen = new Set() // nudge ids already alerted this session
@@ -112,9 +117,17 @@ function openChat() {
   chatWin.on('closed', () => { chatWin = null })
   // Never leave a blank/black void — show an actionable error page on load failure.
   chatWin.webContents.on('did-fail-load', (_e, code, desc, failedUrl, isMainFrame) => {
-    if (!isMainFrame || code === -3) return // -3 = user aborted; ignore
+    if (!isMainFrame || code === -3) return // -3 = user aborted (e.g. server redirect); ignore
+    // Cold-start / transient network flake: auto-retry a couple of times before
+    // showing the error screen.
+    if (chatRetries < 3) {
+      chatRetries++
+      setTimeout(() => loadChat(), 1200)
+      return
+    }
     showChatError(desc, failedUrl)
   })
+  chatWin.webContents.on('did-finish-load', () => { chatRetries = 0 })
   chatWin.webContents.on('render-process-gone', () => { loadChat() })
   // Same-origin + auth popups stay in-app; attachments / off-site links go to the browser.
   chatWin.webContents.setWindowOpenHandler(({ url }) => {
@@ -181,6 +194,55 @@ async function downloadAndRun(url, plat) {
 function openApp() {
   shell.openExternal(baseUrl())
   if (alertWin) alertWin.close()
+}
+
+// ── Message toast notifications (Teams/Skype-style, bottom-right) ──────────────
+function showToast(messages) {
+  const latest = messages[messages.length - 1]
+  const extra = messages.length - 1
+  const search = `?sender=${encodeURIComponent(latest.senderName || 'New message')}&text=${encodeURIComponent(latest.preview || '')}&count=${extra}`
+  const W = 360, H = 92, MARGIN = 16
+  const { x: ax, y: ay, width, height } = screen.getPrimaryDisplay().workArea
+  const px = ax + width - W - MARGIN
+  const py = ay + height - H - MARGIN
+  if (toastWin && !toastWin.isDestroyed()) {
+    toastWin.setBounds({ x: px, y: py, width: W, height: H })
+    toastWin.loadFile(path.join(__dirname, '..', 'renderer', 'toast.html'), { search })
+  } else {
+    toastWin = new BrowserWindow({
+      width: W, height: H, x: px, y: py,
+      frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
+      resizable: false, movable: false, focusable: false, hasShadow: false, show: false,
+      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
+    })
+    toastWin.setAlwaysOnTop(true, 'screen-saver')
+    toastWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    toastWin.loadFile(path.join(__dirname, '..', 'renderer', 'toast.html'), { search })
+    toastWin.on('closed', () => { toastWin = null })
+  }
+  toastWin.showInactive()
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { if (toastWin && !toastWin.isDestroyed()) toastWin.hide() }, 6500)
+}
+
+// Poll the logged-in chat window's session for new incoming messages and toast
+// them when the user isn't actively looking at the chat. Works while the window
+// is hidden in the tray (the main-process timer is not throttled).
+async function checkNotifications() {
+  if (!chatWin || chatWin.isDestroyed()) return
+  const activelyViewing = chatWin.isVisible() && chatWin.isFocused()
+  try {
+    const js = `(async()=>{try{const r=await fetch('/api/chat/notifications?since='+encodeURIComponent(${JSON.stringify(notifySince)}),{cache:'no-store'});if(!r.ok)return null;return await r.json();}catch(e){return null;}})()`
+    const res = await chatWin.webContents.executeJavaScript(js, true)
+    if (!res) return
+    if (res.now) notifySince = res.now
+    const msgs = Array.isArray(res.messages) ? res.messages : []
+    if (msgs.length && !activelyViewing) showToast(msgs)
+  } catch { /* page not logged in / on error screen */ }
+}
+function startNotifyPolling() {
+  if (notifyTimer) clearInterval(notifyTimer)
+  notifyTimer = setInterval(checkNotifications, 6000)
 }
 
 // ── Polling ────────────────────────────────────────────────────────────────
@@ -284,6 +346,7 @@ ipcMain.handle('chat-set-url', (_e, url) => {
   return { ok: true }
 })
 ipcMain.on('check-updates', () => checkForUpdates(true))
+ipcMain.on('toast-open', () => { if (toastWin && !toastWin.isDestroyed()) toastWin.hide(); openChat() })
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 app.on('second-instance', () => openChat())
@@ -295,6 +358,7 @@ app.whenReady().then(() => {
   createTray()
   openChat() // open the chat window on launch — this is a chat app first
   if (config.token) { startPolling() } else { setStatus('Not paired for nudges') }
+  startNotifyPolling() // message toasts while the window is closed / in the tray
   // Silently check for a newer installer shortly after launch.
   setTimeout(() => checkForUpdates(false), 8000)
 })

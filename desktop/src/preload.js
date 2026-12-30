@@ -9,4 +9,5 @@ contextBridge.exposeInMainWorld('olm', {
   chatOpenExternal: () => ipcRenderer.send('chat-open-external'),
   chatSetUrl: (url) => ipcRenderer.invoke('chat-set-url', url),
   checkUpdates: () => ipcRenderer.send('check-updates'),
+  toastOpen: () => ipcRenderer.send('toast-open'),
 })

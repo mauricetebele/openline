@@ -22,7 +22,7 @@ export function ChatMessageReactions({
 }) {
   const hasAny = reactions.some(r => (r.count ?? 0) > 0)
   return (
-    <div className={clsx('flex flex-wrap items-center gap-1', hasAny ? 'mt-0.5' : '', alignEnd ? 'justify-end' : 'justify-start')}>
+    <div className={clsx('flex flex-wrap items-center gap-1', (hasAny || revealOnHover) ? 'mt-0.5' : '', alignEnd ? 'justify-end' : 'justify-start')}>
       {(['👍', '👎'] as const).map(emoji => {
         const row = reactions.find(r => r.emoji === emoji)
         const mine = !!row?.mine
@@ -37,13 +37,14 @@ export function ChatMessageReactions({
             aria-pressed={mine}
             onClick={() => onToggle(emoji)}
             className={clsx(
-              'items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[11px] leading-none transition-colors',
-              // Empty buttons: tap-to-reveal on mobile (expanded), hover-reveal on
-              // desktop, otherwise always shown.
-              !empty ? 'inline-flex'
-                : expanded !== undefined ? (expanded ? 'inline-flex' : 'hidden')
-                : revealOnHover ? 'hidden group-hover:inline-flex focus-visible:inline-flex'
-                : 'inline-flex',
+              'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[11px] leading-none transition-opacity',
+              // Empty buttons: tap-to-reveal on mobile (expanded) uses display so
+              // it reflows only on a deliberate tap; hover-reveal on desktop uses
+              // VISIBILITY (keeps its space) so the message never shifts on hover.
+              !empty ? ''
+                : expanded !== undefined ? (expanded ? '' : 'hidden')
+                : revealOnHover ? 'invisible group-hover:visible focus-visible:visible'
+                : '',
               mine
                 ? 'border-amazon-blue bg-blue-50 text-amazon-blue dark:bg-blue-900/40 dark:text-blue-200'
                 : count > 0
