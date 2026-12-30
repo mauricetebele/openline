@@ -63,6 +63,7 @@ export default function MobileChat({ backHref = '/m', wide = false }: { backHref
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
   const [replyTarget, setReplyTarget] = useState<{ id: string; senderName: string; snippet: string } | null>(null)
+  const [actionsFor, setActionsFor] = useState<string | null>(null)   // tap-revealed message actions (mobile)
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [text, setText] = useState('')
@@ -459,7 +460,9 @@ export default function MobileChat({ backHref = '/m', wide = false }: { backHref
                         </div>
                       </div>
                     ) : (
-                      <div className={clsx('rounded-2xl px-3.5 py-2 text-[15px] select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}
+                      <div
+                        onClick={wide ? undefined : () => setActionsFor(actionsFor === m.id ? null : m.id)}
+                        className={clsx('rounded-2xl px-3.5 py-2 text-[15px] select-text', m.mine ? 'bg-amazon-blue text-white rounded-br-sm' : 'bg-white border border-gray-200 rounded-bl-sm')}
                         style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}>
                         {activeGroup && !m.mine && <div className="text-[11px] font-semibold text-indigo-500 mb-0.5">{m.senderName}</div>}
                         {m.replyTo && (
@@ -477,9 +480,9 @@ export default function MobileChat({ backHref = '/m', wide = false }: { backHref
                         <div className={clsx('text-[10px] mt-0.5', m.mine ? 'text-white/60' : 'text-gray-400')}>{fmtTime(m.createdAt)}{m.editedAt && <span className="ml-1 italic">· Edited</span>}</div>
                       </div>
                     )}
-                    {!m.deleted && editingId !== m.id && (
-                      <div className="flex items-center gap-3 mt-0.5 px-1">
-                        <button onClick={() => setReplyTarget({ id: m.id, senderName: m.mine ? 'yourself' : m.senderName, snippet: replySnippet(m) })} className="inline-flex items-center gap-1 text-[11px] text-gray-400 active:text-amazon-blue"><Reply size={11} /> Reply</button>
+                    {!m.deleted && editingId !== m.id && (wide ? true : actionsFor === m.id) && (
+                      <div className={clsx('flex items-center gap-3 mt-0.5 px-1', wide && 'opacity-0 group-hover:opacity-100 transition-opacity')}>
+                        <button onClick={() => { setReplyTarget({ id: m.id, senderName: m.mine ? 'yourself' : m.senderName, snippet: replySnippet(m) }); setActionsFor(null) }} className="inline-flex items-center gap-1 text-[11px] text-gray-400 active:text-amazon-blue"><Reply size={11} /> Reply</button>
                         {m.mine && m.kind === 'MESSAGE' && withinEditWindow(m.createdAt) && (
                           <>
                             <button onClick={() => startEdit(m)} className="inline-flex items-center gap-1 text-[11px] text-gray-400 active:text-amazon-blue"><Pencil size={11} /> Edit</button>
@@ -489,7 +492,7 @@ export default function MobileChat({ backHref = '/m', wide = false }: { backHref
                       </div>
                     )}
                     {!m.deleted && editingId !== m.id && (
-                      <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} revealOnHover={wide} />
+                      <ChatMessageReactions reactions={m.reactions ?? []} alignEnd={m.mine} onToggle={emoji => reactToMessage(m.id, emoji)} revealOnHover={wide} expanded={wide ? undefined : actionsFor === m.id} />
                     )}
                   </div>
                 </div>

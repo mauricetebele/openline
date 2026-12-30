@@ -8,14 +8,17 @@ export function ChatMessageReactions({
   alignEnd,
   onToggle,
   revealOnHover = false,
+  expanded,
 }: {
   reactions: ChatReactionSummary[]
   alignEnd: boolean
   onToggle: (emoji: ChatReactionEmoji) => void
-  // When true, the empty (zero-count) react buttons stay hidden until the
-  // message row (a `group`) is hovered — reactions that already have a count
-  // remain visible. Used on desktop; mobile keeps them always visible.
+  // Desktop: empty (zero-count) react buttons stay hidden until the message row
+  // (a `group`) is hovered. Mobile (touch, no hover): pass `expanded` — the
+  // empty buttons show only when it's true (tap-to-reveal). Reactions that
+  // already have a count remain visible either way.
   revealOnHover?: boolean
+  expanded?: boolean
 }) {
   const hasAny = reactions.some(r => (r.count ?? 0) > 0)
   return (
@@ -35,8 +38,12 @@ export function ChatMessageReactions({
             onClick={() => onToggle(emoji)}
             className={clsx(
               'items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[11px] leading-none transition-colors',
-              // Hide empty buttons until hover (desktop only); collapse their space.
-              revealOnHover && empty ? 'hidden group-hover:inline-flex focus-visible:inline-flex' : 'inline-flex',
+              // Empty buttons: tap-to-reveal on mobile (expanded), hover-reveal on
+              // desktop, otherwise always shown.
+              !empty ? 'inline-flex'
+                : expanded !== undefined ? (expanded ? 'inline-flex' : 'hidden')
+                : revealOnHover ? 'hidden group-hover:inline-flex focus-visible:inline-flex'
+                : 'inline-flex',
               mine
                 ? 'border-amazon-blue bg-blue-50 text-amazon-blue dark:bg-blue-900/40 dark:text-blue-200'
                 : count > 0
