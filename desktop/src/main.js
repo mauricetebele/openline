@@ -175,6 +175,35 @@ async function checkForUpdates(interactive) {
     if (interactive) dialog.showMessageBox({ message: 'Could not check for updates (are you offline?).' })
   }
 }
+function run(cmd, args) {
+  return new Promise((resolve, reject) => {
+    require('child_process').execFile(cmd, args, { maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(stderr || err.message)); else resolve(stdout)
+    })
+  })
+}
+
+// Seamless Mac update: mount the .dmg, replace the app in /Applications, clear
+// quarantine, ad-hoc re-sign (so Gatekeeper trusts it — no "unidentified
+// developer" wall), then relaunch. No reinstall, no warnings.
+async function installMacUpdate(dmgPath) {
+  const out = await run('hdiutil', ['attach', '-nobrowse', '-noautoopen', dmgPath])
+  const mount = out.trim().split('\n').pop().split('\t').pop().trim() // /Volumes/Open Line Chat
+  const src = path.join(mount, 'Open Line.app')
+  const dest = '/Applications/Open Line.app'
+  try {
+    await run('rm', ['-rf', dest]).catch(() => {})
+    await run('cp', ['-R', src, '/Applications/'])
+  } finally {
+    await run('hdiutil', ['detach', mount]).catch(() => {})
+  }
+  await run('xattr', ['-cr', dest]).catch(() => {})
+  await run('codesign', ['--force', '--deep', '--sign', '-', dest]).catch(() => {})
+  await run('open', [dest])
+  app.isQuitting = true
+  setTimeout(() => app.quit(), 800)
+}
+
 async function downloadAndRun(url, plat) {
   try {
     const res = await fetch(url)
@@ -183,11 +212,15 @@ async function downloadAndRun(url, plat) {
     const ext = plat === 'mac' ? '.dmg' : '.exe'
     const file = path.join(app.getPath('temp'), `OpenLine-Update-${Date.now()}${ext}`)
     fs.writeFileSync(file, buf)
-    await shell.openPath(file) // Windows: runs the installer; Mac: opens the .dmg
-    app.isQuitting = true
-    setTimeout(() => app.quit(), 1500)
+    if (plat === 'mac') {
+      await installMacUpdate(file) // seamless: install + re-sign + relaunch
+    } else {
+      await shell.openPath(file) // Windows: runs the NSIS installer
+      app.isQuitting = true
+      setTimeout(() => app.quit(), 1500)
+    }
   } catch {
-    dialog.showMessageBox({ message: 'The update download failed. You can download it manually from Settings → Desktop Chat App.' })
+    dialog.showMessageBox({ message: 'The update could not be installed automatically. You can reinstall from Settings → Desktop Chat App.' })
   }
 }
 
