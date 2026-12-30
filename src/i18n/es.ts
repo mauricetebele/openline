@@ -10,11 +10,19 @@
 export const ES: Record<string, string> = {
   // ── Top-level nav + groups ────────────────────────────────────────────────
   'Fulfillment': 'Cumplimiento',
+  'Orders & Shipping': 'Pedidos y envíos',
+  'Amazon': 'Amazon',
+  'Back Market': 'Back Market',
   'Inventory': 'Inventario',
   'Products': 'Productos',
+  'Products & Pricing': 'Productos y precios',
   'Returns': 'Devoluciones',
+  'Device Tools': 'Herramientas de dispositivos',
+  'Sales & Buying': 'Ventas y compras',
+  'Support': 'Soporte',
   'Vendors': 'Proveedores',
   'Reports': 'Informes',
+  'Reports & Admin': 'Informes y administración',
   'Customers': 'Clientes',
   'Special Tools': 'Herramientas especiales',
   'Wholesale': 'Mayoreo',
@@ -23,12 +31,18 @@ export const ES: Record<string, string> = {
   'OLI': 'OLI',
   'Resolution Center': 'Centro de resoluciones',
   'Serial Search': 'Búsqueda de series',
+  'FBA': 'FBA',
+  'Listings': 'Publicaciones',
+  'Refunds & Chargebacks': 'Reembolsos y contracargos',
+  'System': 'Sistema',
+  'MAXIMUS': 'MAXIMUS',
 
   // Fulfillment children
   'Order Fulfillment': 'Cumplimiento de pedidos',
   'FBA Shipments': 'Envíos FBA',
   'FBA Removals': 'Retiros FBA',
   'Removal Cases': 'Casos de retiro',
+  'Lost Inbound Reimb.': 'Reemb. de inbound perdido',
 
   // Inventory children
   'View Stock': 'Ver existencias',
@@ -41,15 +55,22 @@ export const ES: Record<string, string> = {
   'Migration Tool': 'Herramienta de migración',
   'Legacy PO Data': 'Datos de OC heredados',
   'Legacy Invoices': 'Facturas heredadas',
+  'ActiveSheets': 'ActiveSheets',
+  'Warehouse Supplies': 'Suministros de almacén',
 
   // Products children
   'Product Families': 'Familias de productos',
   'Description Guessing': 'Adivinación de descripción',
   'Backfill Cost Codes': 'Rellenar códigos de costo',
+  'Repricing Feed': 'Feed de reprecios',
+  'Active Listing Pricing': 'Precios de publicaciones activas',
+  'ASIN Analyzer': 'Analizador de ASIN',
 
   // Returns children
   'Process Returns': 'Procesar devoluciones',
+  'Incoming Return Labels': 'Etiquetas de devolución entrantes',
   'Marketplace Returns': 'Devoluciones de Marketplace',
+  'MFN Returns Forecast': 'Pronóstico de devoluciones MFN',
   'Wholesale RMA': 'RMA de mayoreo',
   'Vendor Returns': 'Devoluciones a proveedor',
   'Legacy RMA': 'RMA heredado',
@@ -62,12 +83,17 @@ export const ES: Record<string, string> = {
   // Reports children
   'Profitability': 'Rentabilidad',
   'BM Financials': 'Finanzas BM',
+  'BM Unpaid Orders': 'Pedidos BM impagos',
+  'BM Cases': 'Casos BM',
+  'BM Shipping Rules': 'Reglas de envío BM',
   'Sales Stats': 'Estadísticas de ventas',
   'Return Rates': 'Tasas de devolución',
   'FBA Sales': 'Ventas FBA',
   'Manifest': 'Manifiesto',
   'Transactions': 'Transacciones',
   'Review Amazon Refunds': 'Revisar reembolsos de Amazon',
+  'Repeat Customers': 'Clientes recurrentes',
+  'User Activity': 'Actividad de usuarios',
   'Fedex Bill Auditing': 'Auditoría de facturas de FedEx',
   'Orphaned Labels': 'Etiquetas huérfanas',
   'Label Print History': 'Historial de impresión de etiquetas',
@@ -94,6 +120,10 @@ export const ES: Record<string, string> = {
   'Unlock Codes': 'Códigos de desbloqueo',
   'TRG IDs': 'TRG IDs',
   'Audit Log': 'Registro de auditoría',
+  'Cron Status': 'Estado de cron',
+  'GWS Bot': 'GWS Bot',
+  'Renewed ASIN Lookup': 'Búsqueda de ASIN Renewed',
+  'Diagnostics': 'Diagnósticos',
   'Nori': 'Nori',
 
   // Nori page
@@ -118,6 +148,8 @@ export const ES: Record<string, string> = {
   'Orders': 'Pedidos',
   'Payments': 'Pagos',
   'Aging Summary': 'Resumen de antigüedad',
+  'Inbox': 'Bandeja de entrada',
+  'Holdover': 'En espera',
 
   // ── Top bar / chrome ──────────────────────────────────────────────────────
   'Ask AI': 'Preguntar a IA',
@@ -231,7 +263,6 @@ export const ES: Record<string, string> = {
   'Awaiting Verification': 'En espera de verificación',
   'Shipped Orders': 'Pedidos enviados',
   'Cancelled Orders': 'Pedidos cancelados',
-  'Back Market': 'Back Market',
   'Accessorial': 'Accesorios',
   'Ship By Today': 'Enviar hoy',
   'Request Weight & Dims': 'Solicitar peso y dimensiones',

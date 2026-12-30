@@ -1,17 +1,17 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { parseNavLayout, type NavLayout } from './navLayout'
+import { parseNavLayout, type AnyNavLayout } from './navLayout'
 
 const CACHE_KEY = 'ol:navLayout:v1'
 const CHANGE_EVENT = 'nav-layout-changed'
 
 /** Notify mounted TopNavs (same tab) and update the local cache after save/reset. */
-export function broadcastNavLayout(layout: NavLayout | null) {
+export function broadcastNavLayout(layout: AnyNavLayout | null) {
   try {
     if (layout) localStorage.setItem(CACHE_KEY, JSON.stringify(layout))
     else localStorage.removeItem(CACHE_KEY)
   } catch { /* storage unavailable */ }
-  window.dispatchEvent(new CustomEvent<NavLayout | null>(CHANGE_EVENT, { detail: layout }))
+  window.dispatchEvent(new CustomEvent<AnyNavLayout | null>(CHANGE_EVENT, { detail: layout }))
 }
 
 /**
@@ -19,8 +19,8 @@ export function broadcastNavLayout(layout: NavLayout | null) {
  * Starts as null (default) so SSR/hydration match, then applies the last
  * cached layout immediately and refreshes from the server.
  */
-export function useNavLayout(): NavLayout | null {
-  const [layout, setLayout] = useState<NavLayout | null>(null)
+export function useNavLayout(): AnyNavLayout | null {
+  const [layout, setLayout] = useState<AnyNavLayout | null>(null)
 
   useEffect(() => {
     let cancelled = false
