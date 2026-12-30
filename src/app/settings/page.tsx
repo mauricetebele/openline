@@ -3683,6 +3683,26 @@ function ReconcileStockSection() {
   )
 }
 
+// One-line macOS installer command (curl avoids browser quarantine → no Gatekeeper block).
+function MacInstallCommand() {
+  const [copied, setCopied] = useState(false)
+  const [cmd, setCmd] = useState('curl -fsSL /api/desktop/install.sh | bash')
+  useEffect(() => {
+    if (typeof window !== 'undefined') setCmd(`curl -fsSL ${window.location.origin}/api/desktop/install.sh | bash`)
+  }, [])
+  function copy() {
+    navigator.clipboard.writeText(cmd).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) }).catch(() => {})
+  }
+  return (
+    <div className="flex items-stretch gap-2">
+      <code className="flex-1 min-w-0 overflow-x-auto whitespace-nowrap text-[12px] font-mono bg-gray-900 text-gray-100 rounded-lg px-3 py-2">{cmd}</code>
+      <button onClick={copy} className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-gray-300 px-3 text-xs font-medium text-gray-700 hover:bg-gray-50">
+        <Copy size={13} /> {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
+  )
+}
+
 // ─── Desktop App Section ──────────────────────────────────────────────────────
 function DesktopAppSection() {
   const [token, setToken] = useState<string | null>(null)
@@ -3720,21 +3740,23 @@ function DesktopAppSection() {
       {/* Step 1 — download */}
       <div className="rounded-lg border border-gray-200 p-4">
         <div className="text-sm font-semibold text-gray-900 mb-1">1. Install the app</div>
-        <p className="text-xs text-gray-500 mb-3">Download for your computer, run the installer, then sign in once inside the app and you’re set.</p>
-        <div className="flex flex-wrap gap-2">
-          <a href="/api/desktop/download?platform=win" target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 rounded-lg bg-amazon-blue text-white text-sm font-semibold px-4 py-2 hover:bg-blue-700">
-            <Download size={15} /> Download for Windows
-          </a>
-          <a href="/api/desktop/download?platform=mac" target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 rounded-lg bg-gray-900 text-white text-sm font-semibold px-4 py-2 hover:bg-black">
-            <Download size={15} /> Download for Mac
-          </a>
+
+        {/* Windows */}
+        <p className="text-xs text-gray-500 mb-2">Windows: download, run the installer (if SmartScreen warns, click “More info → Run anyway”), then sign in once.</p>
+        <a href="/api/desktop/download?platform=win" target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg bg-amazon-blue text-white text-sm font-semibold px-4 py-2 hover:bg-blue-700">
+          <Download size={15} /> Download for Windows
+        </a>
+
+        {/* Mac — one-line installer avoids the Gatekeeper block (no Apple account needed) */}
+        <div className="mt-4 pt-4 border-t border-gray-100">
+          <div className="text-xs font-medium text-gray-700 mb-1">Mac (recommended — no security warnings):</div>
+          <p className="text-[11px] text-gray-500 mb-2">Open Terminal, paste this one line, and press Enter. It installs Open Line Chat and opens it — no “unidentified developer” block.</p>
+          <MacInstallCommand />
+          <p className="text-[11px] text-gray-400 mt-2">
+            Prefer the installer? <a href="/api/desktop/download?platform=mac" target="_blank" rel="noopener noreferrer" className="text-amazon-blue font-medium hover:underline">Download the .dmg</a> — but macOS will flag the unsigned app; the Terminal command above avoids that.
+          </p>
         </div>
-        <p className="text-[11px] text-gray-400 mt-2">
-          If a download isn’t available yet, that platform’s installer is still being built — check back shortly.
-          The app is unsigned: on Windows click “More info → Run anyway”; on Mac right-click the app → Open the first time.
-        </p>
       </div>
 
       {/* Step 2 — pair (optional, for nudges) */}
