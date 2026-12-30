@@ -32,6 +32,14 @@ const PUBLIC_PATHS = [
   // eBay Marketplace Account Deletion/Closure challenge + notifications.
   // eBay calls this unauthenticated; the route verifies the challenge hash.
   '/api/ebay/account-deletion',
+  // Desktop app distribution + updater — fetched by curl / the app with no web
+  // session. install.sh is the one-line Mac installer; download serves the
+  // public installer blob; version feeds the updater; poll does its own Bearer
+  // (desktop-token) auth.
+  '/api/desktop/install.sh',
+  '/api/desktop/download',
+  '/api/desktop/version',
+  '/api/desktop/poll',
 ]
 
 function isCsBetaAlertsPath(pathname: string): boolean {
