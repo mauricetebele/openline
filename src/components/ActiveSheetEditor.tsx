@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ArrowLeft, Download, Loader2, Plus, Share2, Trash2, Upload, Users,
   Bold, Italic, Underline, Strikethrough, AlignLeft, AlignCenter, AlignRight,
-  Sigma, Baseline, PaintBucket, Eraser,
+  Sigma, Baseline, PaintBucket, Eraser, CopyCheck,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
@@ -209,6 +209,8 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   // True while the formula bar (above the grid) is driving the edit, so the
   // in-cell input doesn't steal focus mid-type.
   const [barMode, setBarMode] = useState(false)
+  // Transient "highlight duplicates" result (cell keys), client-only.
+  const [dupCells, setDupCells] = useState<Set<string>>(new Set())
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [viewers, setViewers] = useState<Viewer[]>([])
   const [ownerName, setOwnerName] = useState('')
@@ -738,6 +740,30 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     startEdit('=SUM(')
   }
 
+  // Highlight duplicates: flag every cell in the selection whose (trimmed,
+  // case-insensitive) value appears more than once. Click again to clear.
+  const highlightDuplicates = () => {
+    if (dupCells.size > 0) { setDupCells(new Set()); return }
+    const counts = new Map<string, number>()
+    const keysByVal = new Map<string, string[]>()
+    for (let r = norm.top; r <= norm.bottom; r++)
+      for (let c = norm.left; c <= norm.right; c++) {
+        const key = cellKey(r, c)
+        const shown = displayMap.get(`${r},${c}`) ?? cellsRef.current[key] ?? ''
+        const v = shown.trim().toLowerCase()
+        if (!v) continue
+        counts.set(v, (counts.get(v) ?? 0) + 1)
+        const arr = keysByVal.get(v) ?? []
+        arr.push(key)
+        keysByVal.set(v, arr)
+      }
+    const dup = new Set<string>()
+    for (const [v, n] of counts) if (n >= 2) for (const k of keysByVal.get(v)!) dup.add(k)
+    if (!dup.size) { toast('No duplicate values in the selection'); return }
+    setDupCells(dup)
+    toast.success(`${dup.size} duplicate cell${dup.size === 1 ? '' : 's'} highlighted`)
+  }
+
   const arrow = (e: React.KeyboardEvent, dr: number, dc: number) => {
     e.preventDefault()
     if (e.shiftKey) {
@@ -749,7 +775,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
 
   const onGridKeyDown = (e: React.KeyboardEvent) => {
     if (editing) return
-    if (e.key === 'Escape') { e.preventDefault(); setClip(null); return }
+    if (e.key === 'Escape') { e.preventDefault(); setClip(null); if (dupCells.size) setDupCells(new Set()); return }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); copySelection(); return }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'x' || e.key === 'X') && canEdit) { e.preventDefault(); cutSelection(); return }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) {
@@ -1135,6 +1161,14 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
           <button type="button" className="btn-ghost !py-1 !px-2 text-xs font-semibold" title="AutoSum" onClick={autoSum}>
             <Sigma className="h-3.5 w-3.5" /> Sum
           </button>
+          <button
+            type="button"
+            className={clsx('btn-ghost !py-1 !px-2 text-xs font-semibold', dupCells.size > 0 && '!bg-rose-100 !text-rose-700')}
+            title="Highlight duplicate values in the selection (click again to clear)"
+            onClick={highlightDuplicates}
+          >
+            <CopyCheck className="h-3.5 w-3.5" /> Duplicates
+          </button>
           <button type="button" className="btn-ghost !py-1 !px-1.5" title="Clear formatting" onClick={clearFormatting}>
             <Eraser className="h-3.5 w-3.5" />
           </button>
@@ -1244,13 +1278,16 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                   const fmt = formats[key]
                   const isErrCell = shown.startsWith('#') && value.startsWith('=')
                   const refColor = refCellColors.get(key)
+                  const isDup = dupCells.has(key)
                   const textStyle: CSSProperties = {
                     ...cellTextStyle(fmt),
                     justifyContent: fmt?.align === 'center' ? 'center' : fmt?.align === 'right' ? 'flex-end' : 'flex-start',
                   }
+                  if (isDup && !isErrCell && !fmt?.color) textStyle.color = '#9f1239'
                   if (isErrCell) textStyle.color = '#dc2626'
                   const tdStyle: CSSProperties = { height: rowH(r) }
                   if (fmt?.bg) tdStyle.backgroundColor = fmt.bg
+                  if (isDup) tdStyle.backgroundColor = '#ffd7de'
                   if (refColor) {
                     tdStyle.backgroundColor = hexA(refColor, 0.12)
                     tdStyle.boxShadow = `inset 0 0 0 2px ${refColor}`
