@@ -3,11 +3,12 @@
  * Settings → Top Nav Management.
  *
  * Shows the TopNav as a tree (Top Nav → desktop rows → buttons → dropdown
- * items) and lets admins rearrange it with native HTML5 drag-and-drop:
+ * items, including one nested subgroup level) and lets admins rearrange it
+ * with native HTML5 drag-and-drop:
  *   - reorder top-level buttons within a row or move them between rows;
- *   - move dropdown items between dropdowns, or out to the top level;
- *   - drop a top-level link into a dropdown;
- *   - create / rename / delete dropdowns.
+ *   - move dropdown items between dropdowns or subgroups, or out to the top level;
+ *   - drop a top-level link into a dropdown or subgroup;
+ *   - create / rename / delete dropdowns and subgroups.
  * Changes are local until Save. Reset removes the saved override so the nav
  * falls back to the code default (@/lib/nav/navDefinition).
  */
@@ -20,7 +21,8 @@ import {
 import { clsx } from 'clsx'
 import { useAuth } from '@/context/AuthContext'
 import {
-  CUSTOM_GROUP_ICON, isNavGroup, type NavAccess, type NavGroup, type NavLeaf, type NavTopItem,
+  CUSTOM_GROUP_ICON, isNavGroup, isNavLeaf, isNavSubgroup, navLeavesOf, navNodeId,
+  type NavAccess, type NavGroup, type NavGroupChild, type NavLeaf, type NavSubgroup, type NavTopItem,
 } from '@/lib/nav/navDefinition'
 import {
   layoutFromRows, newCustomGroupId, parseNavLayout, resolveNavLayout, sameNavStructure,
@@ -33,25 +35,40 @@ type Rows = NavTopItem[][]
 type DropTarget =
   | { kind: 'row'; row: number; index: number }
   | { kind: 'group'; groupId: string; index: number }
+  | { kind: 'subgroup'; subgroupId: string; index: number }
 
-const itemId = (i: NavTopItem) => (isNavGroup(i) ? i.id : i.href)
+const itemId = (i: NavTopItem | NavGroupChild) => navNodeId(i)
+
+function cloneChild(child: NavGroupChild): NavGroupChild {
+  return isNavSubgroup(child) ? { ...child, children: [...child.children] } : child
+}
 
 function cloneRows(rows: Rows): Rows {
-  return rows.map(r => r.map(i => (isNavGroup(i) ? { ...i, children: [...i.children] } : i)))
+  return rows.map(r => r.map(i => (isNavGroup(i) ? { ...i, children: i.children.map(cloneChild) } : i)))
 }
 
 type Location =
   | { kind: 'row'; row: number; index: number }
   | { kind: 'group'; groupId: string; row: number; groupIndex: number; index: number }
+  | { kind: 'subgroup'; subgroupId: string; groupId: string; row: number; groupIndex: number; subIndex: number; index: number }
 
 function locate(rows: Rows, id: string): Location | null {
   for (let r = 0; r < rows.length; r++) {
     for (let i = 0; i < rows[r].length; i++) {
       const item = rows[r][i]
       if (itemId(item) === id) return { kind: 'row', row: r, index: i }
-      if (isNavGroup(item)) {
-        const c = item.children.findIndex(ch => ch.href === id)
-        if (c !== -1) return { kind: 'group', groupId: item.id, row: r, groupIndex: i, index: c }
+      if (!isNavGroup(item)) continue
+      for (let c = 0; c < item.children.length; c++) {
+        const child = item.children[c]
+        if (itemId(child) === id) return { kind: 'group', groupId: item.id, row: r, groupIndex: i, index: c }
+        if (!isNavSubgroup(child)) continue
+        const li = child.children.findIndex(leaf => leaf.href === id)
+        if (li !== -1) {
+          return {
+            kind: 'subgroup', subgroupId: child.id, groupId: item.id,
+            row: r, groupIndex: i, subIndex: c, index: li,
+          }
+        }
       }
     }
   }
@@ -63,31 +80,59 @@ function findGroup(rows: Rows, groupId: string): NavGroup | undefined {
   return undefined
 }
 
+function findSubgroup(rows: Rows, subgroupId: string): { group: NavGroup; subgroup: NavSubgroup } | undefined {
+  for (const r of rows) {
+    for (const i of r) {
+      if (!isNavGroup(i)) continue
+      for (const child of i.children) {
+        if (isNavSubgroup(child) && child.id === subgroupId) return { group: i, subgroup: child }
+      }
+    }
+  }
+  return undefined
+}
+
 /** Moves item `id` to `target`. Returns the original rows if the move is invalid. */
 function moveItem(rows: Rows, id: string, target: DropTarget): Rows {
   const from = locate(rows, id)
   if (!from) return rows
   const next = cloneRows(rows)
-  let moving: NavTopItem
+  let moving: NavTopItem | NavGroupChild | NavLeaf
+
   if (from.kind === 'row') {
     moving = next[from.row][from.index]
-    if (isNavGroup(moving) && target.kind === 'group') return rows // no nested dropdowns
+    if (isNavGroup(moving) && target.kind !== 'row') return rows
     next[from.row].splice(from.index, 1)
-  } else {
+  } else if (from.kind === 'group') {
     const g = next[from.row][from.groupIndex] as NavGroup
     moving = g.children[from.index]
+    if (isNavSubgroup(moving) && target.kind === 'subgroup') return rows
+    if (isNavSubgroup(moving) && target.kind === 'row') return rows
     g.children.splice(from.index, 1)
+  } else {
+    const g = next[from.row][from.groupIndex] as NavGroup
+    const sub = g.children[from.subIndex] as NavSubgroup
+    moving = sub.children[from.index]
+    sub.children.splice(from.index, 1)
   }
 
   let index = target.index
   if (target.kind === 'row') {
     if (from.kind === 'row' && from.row === target.row && from.index < index) index--
-    next[target.row].splice(Math.max(0, Math.min(index, next[target.row].length)), 0, moving)
-  } else {
+    next[target.row].splice(Math.max(0, Math.min(index, next[target.row].length)), 0, moving as NavTopItem)
+  } else if (target.kind === 'group') {
     const g = findGroup(next, target.groupId)
     if (!g) return rows
+    if (isNavGroup(moving as NavTopItem)) return rows
     if (from.kind === 'group' && from.groupId === target.groupId && from.index < index) index--
-    g.children.splice(Math.max(0, Math.min(index, g.children.length)), 0, moving as NavLeaf)
+    g.children.splice(Math.max(0, Math.min(index, g.children.length)), 0, moving as NavGroupChild)
+  } else {
+    const hit = findSubgroup(next, target.subgroupId)
+    if (!hit) return rows
+    if (!isNavLeaf(moving as NavGroupChild) && !(moving as NavLeaf).href) return rows
+    if (isNavSubgroup(moving as NavGroupChild) || isNavGroup(moving as NavTopItem)) return rows
+    if (from.kind === 'subgroup' && from.subgroupId === target.subgroupId && from.index < index) index--
+    hit.subgroup.children.splice(Math.max(0, Math.min(index, hit.subgroup.children.length)), 0, moving as NavLeaf)
   }
   return next
 }
@@ -130,13 +175,13 @@ export default function TopNavManager() {
   const [editingGroup, setEditingGroup] = useState<{ id: string; label: string } | null>(null)
   const [newGroupRow, setNewGroupRow] = useState<number | null>(null)
   const [newGroupLabel, setNewGroupLabel] = useState('')
+  const [newSubgroupFor, setNewSubgroupFor] = useState<string | null>(null)
+  const [newSubgroupLabel, setNewSubgroupLabel] = useState('')
 
   const dirty = useMemo(() => !sameNavStructure(rows, baseline), [rows, baseline])
-  const dragIsGroup = useMemo(() => {
-    if (!dragId) return false
-    const loc = locate(rows, dragId)
-    return loc?.kind === 'row' && isNavGroup(rows[loc.row][loc.index])
-  }, [dragId, rows])
+  const dragLoc = dragId ? locate(rows, dragId) : null
+  const dragIsTopGroup = dragLoc?.kind === 'row' && isNavGroup(rows[dragLoc.row][dragLoc.index])
+  const dragIsSubgroup = dragLoc?.kind === 'group' && isNavSubgroup((rows[dragLoc.row][dragLoc.groupIndex] as NavGroup).children[dragLoc.index])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -158,15 +203,12 @@ export default function TopNavManager() {
 
   useEffect(() => { load() }, [load])
 
-  // Warn before leaving with unsaved changes.
   useEffect(() => {
     if (!dirty) return
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
     window.addEventListener('beforeunload', h)
     return () => window.removeEventListener('beforeunload', h)
   }, [dirty])
-
-  // ── Actions ────────────────────────────────────────────────────────────────
 
   async function handleSave() {
     setSaving(true)
@@ -237,30 +279,69 @@ export default function TopNavManager() {
     setSelectedId(id)
   }
 
+  function addSubgroup(groupId: string) {
+    const label = newSubgroupLabel.trim()
+    if (!label) return
+    const id = newCustomGroupId()
+    setRows(prev => {
+      const next = cloneRows(prev)
+      const g = findGroup(next, groupId)
+      if (g) g.children.push({ subgroup: true, id, label, icon: CUSTOM_GROUP_ICON, children: [] })
+      return next
+    })
+    setNewSubgroupFor(null)
+    setNewSubgroupLabel('')
+    setSelectedId(id)
+  }
+
   function renameGroup(id: string, label: string) {
     const clean = label.trim().slice(0, 60)
     if (!clean) return
-    setRows(prev => cloneRows(prev).map(r => r.map(i => (isNavGroup(i) && i.id === id ? { ...i, label: clean } : i))))
+    setRows(prev => cloneRows(prev).map(r => r.map(i => {
+      if (!isNavGroup(i)) return i
+      if (i.id === id) return { ...i, label: clean }
+      return {
+        ...i,
+        children: i.children.map(c => (isNavSubgroup(c) && c.id === id ? { ...c, label: clean } : c)),
+      }
+    })))
     setEditingGroup(null)
   }
 
   function deleteGroup(g: NavGroup) {
-    if (g.children.length > 0 &&
-      !confirm(`Delete the "${g.label}" dropdown? Its ${g.children.length} item(s) will become top-level buttons in its place.`)) return
-    setRows(prev => cloneRows(prev).map(r => r.flatMap(i => (isNavGroup(i) && i.id === g.id ? i.children : [i]))))
+    const leaves = navLeavesOf(g)
+    if (leaves.length > 0 &&
+      !confirm(`Delete the "${g.label}" dropdown? Its ${leaves.length} item(s) will become top-level buttons in its place.`)) return
+    setRows(prev => cloneRows(prev).map(r => r.flatMap(i => (isNavGroup(i) && i.id === g.id ? navLeavesOf(i) : [i]))))
     if (selectedId === g.id) setSelectedId(null)
   }
 
-  // ── Selection-based (keyboard/click) moves ─────────────────────────────────
+  function deleteSubgroup(groupId: string, sub: NavSubgroup) {
+    if (sub.children.length > 0 &&
+      !confirm(`Delete the "${sub.label}" submenu? Its ${sub.children.length} item(s) will move into the parent dropdown.`)) return
+    setRows(prev => cloneRows(prev).map(r => r.map(i => {
+      if (!isNavGroup(i) || i.id !== groupId) return i
+      return {
+        ...i,
+        children: i.children.flatMap(c => (isNavSubgroup(c) && c.id === sub.id ? c.children : [c])),
+      }
+    })))
+    if (selectedId === sub.id) setSelectedId(null)
+  }
 
   const selectedLoc = selectedId ? locate(rows, selectedId) : null
-  const selectedIsGroup = selectedLoc?.kind === 'row' && isNavGroup(rows[selectedLoc.row][selectedLoc.index])
+  const selectedIsTopGroup = selectedLoc?.kind === 'row' && isNavGroup(rows[selectedLoc.row][selectedLoc.index])
+  const selectedIsSubgroup = selectedLoc?.kind === 'group'
+    && isNavSubgroup((rows[selectedLoc.row][selectedLoc.groupIndex] as NavGroup).children[selectedLoc.index])
 
   function nudge(delta: -1 | 1) {
     if (!selectedId || !selectedLoc) return
+    const bump = delta > 0 ? 2 : -1
     const target: DropTarget = selectedLoc.kind === 'row'
-      ? { kind: 'row', row: selectedLoc.row, index: selectedLoc.index + (delta > 0 ? 2 : -1) }
-      : { kind: 'group', groupId: selectedLoc.groupId, index: selectedLoc.index + (delta > 0 ? 2 : -1) }
+      ? { kind: 'row', row: selectedLoc.row, index: selectedLoc.index + bump }
+      : selectedLoc.kind === 'group'
+        ? { kind: 'group', groupId: selectedLoc.groupId, index: selectedLoc.index + bump }
+        : { kind: 'subgroup', subgroupId: selectedLoc.subgroupId, index: selectedLoc.index + bump }
     if (target.index < 0) return
     setRows(prev => moveItem(prev, selectedId, target))
   }
@@ -268,19 +349,18 @@ export default function TopNavManager() {
   function moveSelectedTo(value: string) {
     if (!selectedId || !value) return
     const [kind, key] = value.split('|')
-    const target: DropTarget = kind === 'row'
-      ? { kind: 'row', row: Number(key), index: rows[Number(key)].length }
-      : { kind: 'group', groupId: key, index: findGroup(rows, key)?.children.length ?? 0 }
+    let target: DropTarget
+    if (kind === 'row') target = { kind: 'row', row: Number(key), index: rows[Number(key)].length }
+    else if (kind === 'subgroup') target = { kind: 'subgroup', subgroupId: key, index: findSubgroup(rows, key)?.subgroup.children.length ?? 0 }
+    else target = { kind: 'group', groupId: key, index: findGroup(rows, key)?.children.length ?? 0 }
     setRows(prev => moveItem(prev, selectedId, target))
   }
-
-  // ── Drag & drop ────────────────────────────────────────────────────────────
 
   function onDragStart(e: React.DragEvent, id: string) {
     if (!isAdmin) return
     e.stopPropagation()
     e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData('text/plain', id) // required by Firefox
+    e.dataTransfer.setData('text/plain', id)
     setDragId(id)
     setSelectedId(id)
   }
@@ -292,7 +372,9 @@ export default function TopNavManager() {
 
   function acceptDrop(e: React.DragEvent, target: DropTarget) {
     if (!dragId) return
-    if (target.kind === 'group' && dragIsGroup) return // dropdowns can't nest
+    if (target.kind !== 'row' && dragIsTopGroup) return
+    if (target.kind === 'subgroup' && (dragIsTopGroup || dragIsSubgroup)) return
+    if (target.kind === 'row' && dragIsSubgroup) return
     e.preventDefault()
     e.stopPropagation()
     e.dataTransfer.dropEffect = 'move'
@@ -311,27 +393,33 @@ export default function TopNavManager() {
     const after = e.clientX > rect.left + rect.width / 2
     acceptDrop(e, { kind: 'row', row, index: after ? index + 1 : index })
   }
-  const overChild = (e: React.DragEvent, groupId: string, index: number) => {
-    if (dragIsGroup) return
+  const overGroupChild = (e: React.DragEvent, groupId: string, index: number) => {
+    if (dragIsTopGroup) return
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
     const after = e.clientY > rect.top + rect.height / 2
     acceptDrop(e, { kind: 'group', groupId, index: after ? index + 1 : index })
+  }
+  const overSubChild = (e: React.DragEvent, subgroupId: string, index: number) => {
+    if (dragIsTopGroup || dragIsSubgroup) return
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const after = e.clientY > rect.top + rect.height / 2
+    acceptDrop(e, { kind: 'subgroup', subgroupId, index: after ? index + 1 : index })
   }
 
   const isRowTarget = (row: number, index: number) =>
     dropTarget?.kind === 'row' && dropTarget.row === row && dropTarget.index === index
   const isGroupTarget = (groupId: string, index: number) =>
     dropTarget?.kind === 'group' && dropTarget.groupId === groupId && dropTarget.index === index
+  const isSubTarget = (subgroupId: string, index: number) =>
+    dropTarget?.kind === 'subgroup' && dropTarget.subgroupId === subgroupId && dropTarget.index === index
 
-  // ── Render ─────────────────────────────────────────────────────────────────
-
-  const leafCount = rows.flat().reduce((n, i) => n + (isNavGroup(i) ? i.children.length : 1), 0)
+  const leafCount = rows.flat().reduce((n, i) => n + navLeavesOf(i).length, 0)
 
   if (loading) {
     return <div className="flex items-center gap-2 text-sm text-gray-500"><Loader2 size={14} className="animate-spin" /> Loading nav layout…</div>
   }
 
-  function renderChild(g: NavGroup, child: NavLeaf, ci: number) {
+  function renderLeaf(child: NavLeaf, over: (e: React.DragEvent) => void, showBefore: boolean, showAfter: boolean) {
     const Icon = child.icon
     const selected = selectedId === child.href
     return (
@@ -340,7 +428,7 @@ export default function TopNavManager() {
         draggable={isAdmin}
         onDragStart={e => onDragStart(e, child.href)}
         onDragEnd={onDragEnd}
-        onDragOver={e => overChild(e, g.id, ci)}
+        onDragOver={over}
         onDrop={onDrop}
         onClick={e => { e.stopPropagation(); setSelectedId(selected ? null : child.href) }}
         className={clsx(
@@ -350,13 +438,98 @@ export default function TopNavManager() {
           dragId === child.href && 'opacity-40',
         )}
       >
-        {isGroupTarget(g.id, ci) && <span className="absolute -top-[3px] left-0 right-0 h-[3px] rounded bg-blue-500" />}
-        {isGroupTarget(g.id, ci + 1) && ci === g.children.length - 1 && <span className="absolute -bottom-[3px] left-0 right-0 h-[3px] rounded bg-blue-500" />}
+        {showBefore && <span className="absolute -top-[3px] left-0 right-0 h-[3px] rounded bg-blue-500" />}
+        {showAfter && <span className="absolute -bottom-[3px] left-0 right-0 h-[3px] rounded bg-blue-500" />}
         {isAdmin && <GripVertical size={12} className="text-gray-300 shrink-0" />}
         <Icon size={12} className="text-gray-500 shrink-0" />
         <span className="text-gray-800 truncate">{child.label}</span>
         <span className="ml-auto pl-2 text-[10px] text-gray-400 font-mono truncate max-w-[110px]" title={child.href}>{child.href}</span>
         <AccessTag rule={child.requires} />
+      </div>
+    )
+  }
+
+  function renderSubgroup(g: NavGroup, sub: NavSubgroup, ci: number) {
+    const selected = selectedId === sub.id
+    const editing = editingGroup?.id === sub.id
+    const Icon = sub.icon
+    return (
+      <div
+        key={sub.id}
+        className={clsx(
+          'relative rounded border bg-white',
+          selected ? 'border-amazon-blue ring-1 ring-amazon-blue' : 'border-gray-200',
+          dragId === sub.id && 'opacity-40',
+        )}
+        draggable={isAdmin}
+        onDragStart={e => onDragStart(e, sub.id)}
+        onDragEnd={onDragEnd}
+        onDragOver={e => overGroupChild(e, g.id, ci)}
+        onDrop={onDrop}
+      >
+        {isGroupTarget(g.id, ci) && <span className="absolute -top-[3px] left-0 right-0 h-[3px] rounded bg-blue-500" />}
+        {isGroupTarget(g.id, ci + 1) && ci === g.children.length - 1 && <span className="absolute -bottom-[3px] left-0 right-0 h-[3px] rounded bg-blue-500" />}
+        <div
+          onClick={e => { e.stopPropagation(); setSelectedId(selected ? null : sub.id) }}
+          className={clsx('flex items-center gap-1.5 px-2 py-1.5 bg-slate-100 rounded-t', isAdmin && 'cursor-grab')}
+        >
+          {isAdmin && <GripVertical size={12} className="text-gray-400 shrink-0" />}
+          <Icon size={12} className="text-gray-600 shrink-0" />
+          {editing ? (
+            <form
+              className="flex items-center gap-1 flex-1"
+              onSubmit={e => { e.preventDefault(); renameGroup(sub.id, editingGroup.label) }}
+              onClick={e => e.stopPropagation()}
+            >
+              <input
+                autoFocus
+                value={editingGroup.label}
+                maxLength={60}
+                onChange={e => setEditingGroup({ id: sub.id, label: e.target.value })}
+                onKeyDown={e => { if (e.key === 'Escape') setEditingGroup(null) }}
+                className="flex-1 min-w-0 text-xs text-gray-900 rounded px-1 py-0.5"
+              />
+              <button type="submit" title="Apply" className="p-0.5 hover:bg-white rounded"><Check size={12} /></button>
+              <button type="button" title="Cancel" onClick={() => setEditingGroup(null)} className="p-0.5 hover:bg-white rounded"><X size={12} /></button>
+            </form>
+          ) : (
+            <>
+              <span className="text-xs font-semibold text-gray-800 truncate">{sub.label}</span>
+              <span className="ml-auto text-[10px] text-gray-400">{sub.children.length}</span>
+              {isAdmin && (
+                <>
+                  <button type="button" title="Rename submenu"
+                    onClick={e => { e.stopPropagation(); setEditingGroup({ id: sub.id, label: sub.label }) }}
+                    className="p-0.5 rounded hover:bg-white text-gray-500"><Pencil size={11} /></button>
+                  <button type="button" title="Delete submenu (items move to parent dropdown)"
+                    onClick={e => { e.stopPropagation(); deleteSubgroup(g.id, sub) }}
+                    className="p-0.5 rounded hover:bg-white text-gray-500 hover:text-red-500"><Trash2 size={11} /></button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+        {sub.requires && <div className="px-2 pt-1"><AccessTag rule={sub.requires} /></div>}
+        <div
+          className="flex flex-col gap-1 p-1.5"
+          onDragOver={e => { if (!dragIsTopGroup && !dragIsSubgroup) acceptDrop(e, { kind: 'subgroup', subgroupId: sub.id, index: sub.children.length }) }}
+          onDrop={onDrop}
+        >
+          {sub.children.map((leaf, li) => renderLeaf(
+            leaf,
+            e => overSubChild(e, sub.id, li),
+            isSubTarget(sub.id, li),
+            isSubTarget(sub.id, li + 1) && li === sub.children.length - 1,
+          ))}
+          {sub.children.length === 0 && (
+            <div className={clsx(
+              'text-[11px] italic text-center py-1.5 rounded border border-dashed',
+              isSubTarget(sub.id, 0) ? 'border-blue-500 bg-blue-50 text-blue-600' : 'border-gray-300 text-gray-400',
+            )}>
+              Empty submenu
+            </div>
+          )}
+        </div>
       </div>
     )
   }
@@ -414,12 +587,11 @@ export default function TopNavManager() {
           {...common}
           onDragOver={e => overTopCard(e, r, i)}
           className={clsx(
-            'flex flex-col rounded-lg border bg-gray-50 shadow-sm w-[260px]',
+            'flex flex-col rounded-lg border bg-gray-50 shadow-sm w-[280px]',
             selected ? 'border-amazon-blue ring-1 ring-amazon-blue' : 'border-gray-300',
             dragId === id && 'opacity-40',
           )}
         >
-          {/* Group header (drag handle for the whole dropdown) */}
           <div
             onClick={() => setSelectedId(selected ? null : id)}
             className={clsx(
@@ -451,7 +623,7 @@ export default function TopNavManager() {
                 <span className="text-sm font-semibold truncate">{item.label}</span>
                 <ChevronDown size={12} className="text-white/60 shrink-0" />
                 {custom && <span className="text-[9px] uppercase tracking-wide bg-white/15 rounded px-1">custom</span>}
-                <span className="ml-auto text-[10px] text-white/60 shrink-0">{item.children.length}</span>
+                <span className="ml-auto text-[10px] text-white/60 shrink-0">{navLeavesOf(item).length}</span>
                 {isAdmin && (
                   <>
                     <button type="button" title="Rename dropdown"
@@ -467,16 +639,24 @@ export default function TopNavManager() {
           </div>
           {item.requires && <div className="px-2.5 pt-1.5"><AccessTag rule={item.requires} /></div>}
 
-          {/* Children (drop zone for links) */}
           <div
             className={clsx(
               'flex flex-col gap-1 p-2 border-l-2 ml-3 my-1',
-              dragId && !dragIsGroup ? 'border-blue-200' : 'border-gray-200',
+              dragId && !dragIsTopGroup ? 'border-blue-200' : 'border-gray-200',
             )}
-            onDragOver={e => { if (!dragIsGroup) acceptDrop(e, { kind: 'group', groupId: item.id, index: item.children.length }) }}
+            onDragOver={e => { if (!dragIsTopGroup) acceptDrop(e, { kind: 'group', groupId: item.id, index: item.children.length }) }}
             onDrop={onDrop}
           >
-            {item.children.map((c, ci) => renderChild(item, c, ci))}
+            {item.children.map((c, ci) => (
+              isNavSubgroup(c)
+                ? renderSubgroup(item, c, ci)
+                : renderLeaf(
+                  c,
+                  e => overGroupChild(e, item.id, ci),
+                  isGroupTarget(item.id, ci),
+                  isGroupTarget(item.id, ci + 1) && ci === item.children.length - 1,
+                )
+            ))}
             {item.children.length === 0 && (
               <div className={clsx(
                 'text-[11px] italic text-center py-2 rounded border border-dashed',
@@ -485,14 +665,26 @@ export default function TopNavManager() {
                 Empty — drop links here (hidden in nav while empty)
               </div>
             )}
-            {item.children.length > 0 && dragId && !dragIsGroup && (
-              <div className={clsx(
-                'text-[10px] text-center py-1 rounded border border-dashed',
-                isGroupTarget(item.id, item.children.length) ? 'border-blue-500 bg-blue-50 text-blue-600' : 'border-gray-300 text-gray-400',
-              )}>
-                Drop to add to “{item.label}”
-              </div>
-            )}
+            {isAdmin && (newSubgroupFor === item.id ? (
+              <form
+                onSubmit={e => { e.preventDefault(); addSubgroup(item.id) }}
+                className="flex items-center gap-1"
+              >
+                <input autoFocus value={newSubgroupLabel} maxLength={60} placeholder="Submenu name"
+                  onChange={e => setNewSubgroupLabel(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Escape') { setNewSubgroupFor(null); setNewSubgroupLabel('') } }}
+                  className="text-xs border border-gray-300 rounded px-2 py-1 flex-1" />
+                <button type="submit" disabled={!newSubgroupLabel.trim()}
+                  className="p-1 rounded bg-amazon-blue text-white disabled:opacity-40"><Check size={12} /></button>
+                <button type="button" onClick={() => { setNewSubgroupFor(null); setNewSubgroupLabel('') }}
+                  className="p-1 rounded border border-gray-300 text-gray-600"><X size={12} /></button>
+              </form>
+            ) : (
+              <button type="button" onClick={() => { setNewSubgroupFor(item.id); setNewSubgroupLabel('') }}
+                className="flex items-center justify-center gap-1 text-[11px] text-gray-500 hover:text-amazon-blue px-2 py-1 rounded border border-dashed border-gray-300 hover:border-amazon-blue">
+                <Plus size={11} /> New submenu
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -500,21 +692,28 @@ export default function TopNavManager() {
   }
 
   const moveOptions = selectedId ? [
-    ...rows.map((_, r) => ({ value: `row|${r}`, label: `${ROW_LABELS[r] ?? `Row ${r + 1}`} (top level)` })),
-    ...(selectedIsGroup ? [] : rows.flat().filter(isNavGroup).map(g => ({ value: `group|${g.id}`, label: `Dropdown: ${g.label}` }))),
+    ...(!selectedIsTopGroup && !selectedIsSubgroup ? rows.map((_, r) => ({ value: `row|${r}`, label: `${ROW_LABELS[r] ?? `Row ${r + 1}`} (top level)` })) : []),
+    ...(selectedIsTopGroup ? [] : rows.flat().filter(isNavGroup).map(g => ({ value: `group|${g.id}`, label: `Dropdown: ${g.label}` }))),
+    ...(!selectedIsTopGroup && !selectedIsSubgroup
+      ? rows.flat().filter(isNavGroup).flatMap(g => g.children.filter(isNavSubgroup).map(s => ({ value: `subgroup|${s.id}`, label: `Submenu: ${g.label} → ${s.label}` })))
+      : []),
   ] : []
   const selectedLabel = selectedId
     ? (() => {
         const loc = selectedLoc
         if (!loc) return null
         if (loc.kind === 'row') return rows[loc.row][loc.index].label
-        return (rows[loc.row][loc.groupIndex] as NavGroup).children[loc.index].label
+        const group = rows[loc.row][loc.groupIndex] as NavGroup
+        if (loc.kind === 'group') {
+          const child = group.children[loc.index]
+          return isNavSubgroup(child) ? child.label : child.label
+        }
+        return (group.children[loc.subIndex] as NavSubgroup).children[loc.index].label
       })()
     : null
 
   return (
     <div className="space-y-4">
-      {/* Status + actions */}
       <div className="flex flex-wrap items-center gap-2">
         <span className={clsx(
           'text-xs font-medium rounded-full px-2 py-0.5 border',
@@ -555,13 +754,12 @@ export default function TopNavManager() {
 
       {isAdmin && (
         <p className="text-xs text-gray-500">
-          Drag buttons to reorder them or move them between rows. Drag dropdown items into another dropdown, or out onto a row to make them top-level buttons.
-          Drop a top-level link onto a dropdown’s item list to nest it. Or click an item and use the controls below.
+          Drag buttons to reorder them or move them between rows. Drag dropdown items into another dropdown or submenu, or out onto a row to make them top-level buttons.
+          Drop a top-level link onto a dropdown’s item list to nest it. Submenus can move between dropdowns. Or click an item and use the controls below.
           Items restricted by role stay restricted wherever they’re placed.
         </p>
       )}
 
-      {/* Selection toolbar (non-drag alternative) */}
       {isAdmin && selectedId && selectedLoc && (
         <div className="flex flex-wrap items-center gap-2 text-xs bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
           <span className="text-gray-600">Selected:</span>
@@ -582,7 +780,6 @@ export default function TopNavManager() {
         </div>
       )}
 
-      {/* Tree chart */}
       <div className="rounded-xl border border-gray-200 bg-white p-4 overflow-x-auto">
         <div className="inline-flex items-center gap-2 rounded-lg bg-slate-900 text-white px-3 py-1.5 text-sm font-semibold">
           <Navigation size={14} /> Top Nav
@@ -592,7 +789,6 @@ export default function TopNavManager() {
         <div className="ml-4 border-l-2 border-gray-200">
           {rows.map((row, r) => (
             <div key={r} className="relative pl-6 pt-4">
-              {/* connector */}
               <span className="absolute left-0 top-[30px] w-5 border-t-2 border-gray-200" />
               <div className="flex items-center gap-2 mb-2">
                 <span className="text-[11px] font-bold uppercase tracking-widest text-gray-500">{ROW_LABELS[r] ?? `Row ${r + 1}`}</span>
