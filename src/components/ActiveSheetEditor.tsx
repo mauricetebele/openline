@@ -206,6 +206,9 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const colW = useCallback((c: number) => colWidths[c] ?? 120, [colWidths])
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
+  // True while the formula bar (above the grid) is driving the edit, so the
+  // in-cell input doesn't steal focus mid-type.
+  const [barMode, setBarMode] = useState(false)
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [viewers, setViewers] = useState<Viewer[]>([])
   const [ownerName, setOwnerName] = useState('')
@@ -561,8 +564,12 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     if (!canEditRef.current) return
     const current = cells[cellKey(selected.row, selected.col)] ?? ''
     setEditValue(seed != null ? seed : current)
+    setBarMode(false)
     setEditing(true)
   }, [cells, selected.col, selected.row])
+
+  // Leaving edit mode always drops bar mode too.
+  useEffect(() => { if (!editing) setBarMode(false) }, [editing])
 
   // Excel model: a selected cell is a highlighted box (NO caret) — you edit only
   // on double-click / F2 / typing. Keep the grid focused for keyboard + copy when
@@ -668,7 +675,9 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
 
   // Shift+Arrow extends the selection from the anchor; plain Arrow moves.
   // ── Formatting toolbar state + actions ──────────────────────────────────────
-  const selFmt: CellFormat = formats[cellKey(selected.row, selected.col)] ?? {}
+  const selKey = cellKey(selected.row, selected.col)
+  const selFmt: CellFormat = formats[selKey] ?? {}
+  const barValue = editing ? editValue : (cells[selKey] ?? '')
   const toggleMark = (m: 'b' | 'i' | 'u' | 's') => applyFormat((f) => ({ ...f, [m]: !selFmt[m] }))
   const setAlign = (a: 'left' | 'center' | 'right') => applyFormat((f) => ({ ...f, align: f.align === a ? undefined : a }))
   const setFont = (ff: string) => applyFormat((f) => ({ ...f, ff: ff || undefined }))
@@ -1114,6 +1123,26 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
         </div>
       )}
 
+      <div className="border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 px-2 sm:px-3 py-1 flex items-center gap-2">
+        <div className="w-16 shrink-0 text-xs font-semibold text-gray-600 dark:text-gray-300 text-center border border-gray-200 dark:border-gray-700 rounded px-1 py-1 select-none">
+          {colLabel(selected.col)}{selected.row + 1}
+        </div>
+        <span className="shrink-0 text-gray-400 text-sm italic font-serif select-none pr-1 border-r border-gray-200 dark:border-gray-700">fx</span>
+        <input
+          className="flex-1 min-w-0 bg-transparent text-sm font-mono px-1 py-1 outline-none disabled:text-gray-500"
+          placeholder={canEdit ? 'Enter a value or =formula' : ''}
+          disabled={!canEdit}
+          value={barValue}
+          onChange={(e) => { if (!editing) setEditing(true); setBarMode(true); setEditValue(e.target.value) }}
+          onFocus={() => { if (canEdit) setBarMode(true) }}
+          onBlur={() => { if (editing && barMode) commitEdit(editValue, 'none') }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commitEdit(editing ? editValue : barValue, 'down') }
+            else if (e.key === 'Escape') { e.preventDefault(); setEditValue(cells[selKey] ?? ''); setEditing(false) }
+          }}
+        />
+      </div>
+
       <div
         ref={gridRef}
         tabIndex={0}
@@ -1253,7 +1282,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                       {isSel && canEdit && editing ? (
                         <input
                           ref={cellInputRef}
-                          autoFocus
+                          autoFocus={!barMode}
                           className="w-full h-full min-h-[30px] px-2 text-sm outline-none bg-white dark:bg-gray-950"
                           style={{ ...cellTextStyle(fmt), textAlign: fmt?.align ?? 'left' }}
                           value={editing ? editValue : value}
