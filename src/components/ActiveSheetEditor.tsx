@@ -62,6 +62,13 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const draggingRef = useRef(false)
   const anchorRef = useRef({ row: 0, col: 0 })
   const cellInputRef = useRef<HTMLInputElement | null>(null)
+  // Custom column widths + the "marching ants" copied range (null = nothing copied).
+  const [colWidths, setColWidths] = useState<Record<number, number>>({})
+  const [clip, setClip] = useState<{ top: number; left: number; bottom: number; right: number } | null>(null)
+  const [antsBox, setAntsBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  const resizeRef = useRef<{ col: number; startX: number; startW: number } | null>(null)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const colW = useCallback((c: number) => colWidths[c] ?? 120, [colWidths])
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
   const [saveState, setSaveState] = useState<SaveState>('saved')
@@ -266,7 +273,23 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
       lines.push(row.join('\t'))
     }
     navigator.clipboard?.writeText(lines.join('\n')).catch(() => {})
+    setClip({ top: norm.top, left: norm.left, bottom: norm.bottom, right: norm.right }) // marching ants
   }, [cells, norm])
+
+  // Measure the copied ("marching ants") rectangle so the animated outline tracks
+  // it through scroll / column resize.
+  const measureAnts = useCallback(() => {
+    const wrap = wrapRef.current
+    if (!wrap || !clip) { setAntsBox(null); return }
+    const tl = wrap.querySelector(`[data-rc="${clip.top}-${clip.left}"]`) as HTMLElement | null
+    const br = wrap.querySelector(`[data-rc="${clip.bottom}-${clip.right}"]`) as HTMLElement | null
+    if (!tl || !br) { setAntsBox(null); return }
+    const wr = wrap.getBoundingClientRect()
+    const a = tl.getBoundingClientRect()
+    const b = br.getBoundingClientRect()
+    setAntsBox({ left: a.left - wr.left, top: a.top - wr.top, width: b.right - a.left, height: b.bottom - a.top })
+  }, [clip])
+  useEffect(() => { measureAnts() }, [measureAnts, colWidths, rowCount, colCount])
 
   const clearRange = useCallback(() => {
     if (!canEditRef.current) return
@@ -289,18 +312,60 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     setEditing(true)
   }, [cells, selected.col, selected.row])
 
-  // The single active cell is a live, focused input with a blinking caret
-  // (Excel-style ready-to-type). Skipped during a multi-cell range selection.
+  // Excel model: a selected cell is a highlighted box (NO caret) — you edit only
+  // on double-click / F2 / typing. Keep the grid focused for keyboard + copy when
+  // not editing.
   useEffect(() => {
-    if (!canEdit || isMulti) return
-    setEditValue(cells[cellKey(selected.row, selected.col)] ?? '')
-    setEditing(true)
-    // Focus the active cell's input so the caret shows immediately.
-    requestAnimationFrame(() => {
-      const el = cellInputRef.current
-      if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n) } catch { /* */ } }
-    })
-  }, [canEdit, isMulti, selected.row, selected.col]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!editing) gridRef.current?.focus()
+  }, [selected.row, selected.col, editing])
+
+  // Column resize drag (dragging the right edge of a column header).
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const rz = resizeRef.current
+      if (!rz) return
+      const w = Math.max(44, rz.startW + (e.clientX - rz.startX))
+      setColWidths((prev) => ({ ...prev, [rz.col]: w }))
+    }
+    const onUp = () => { resizeRef.current = null; document.body.style.cursor = '' }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
+  }, [])
+
+  const autofitCol = useCallback((c: number) => {
+    let max = colLabel(c).length
+    for (let r = 0; r < sizeRef.current.rowCount; r++) {
+      const v = cells[cellKey(r, c)] ?? ''
+      if (v.length > max) max = v.length
+    }
+    setColWidths((prev) => ({ ...prev, [c]: Math.min(460, Math.max(60, max * 8 + 24)) }))
+  }, [cells])
+
+  const selectCol = useCallback((c: number, extend: boolean) => {
+    const last = sizeRef.current.rowCount - 1
+    if (extend) {
+      setRange({ r1: 0, c1: anchorRef.current.col, r2: last, c2: c })
+      setSelected({ row: 0, col: c })
+    } else {
+      anchorRef.current = { row: 0, col: c }
+      setSelected({ row: 0, col: c })
+      setRange({ r1: 0, c1: c, r2: last, c2: c })
+    }
+    setEditing(false)
+  }, [])
+  const selectRow = useCallback((r: number, extend: boolean) => {
+    const last = sizeRef.current.colCount - 1
+    if (extend) {
+      setRange({ r1: anchorRef.current.row, c1: 0, r2: r, c2: last })
+      setSelected({ row: r, col: 0 })
+    } else {
+      anchorRef.current = { row: r, col: 0 }
+      setSelected({ row: r, col: 0 })
+      setRange({ r1: r, c1: 0, r2: r, c2: last })
+    }
+    setEditing(false)
+  }, [])
 
   const applyPaste = useCallback(async (text: string) => {
     if (!canEditRef.current) return
@@ -326,6 +391,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
       return next
     })
     setSaveState('unsaved')
+    setClip(null) // clear the marching-ants after a paste
     if (saveTimer.current) clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => { flushSave() }, AUTOSAVE_DEBOUNCE_MS)
   }, [flushSave, range.r1, range.r2, range.c1, range.c2])
@@ -341,7 +407,8 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   }
 
   const onGridKeyDown = (e: React.KeyboardEvent) => {
-    if (editing && !isMulti) return
+    if (editing) return
+    if (e.key === 'Escape') { e.preventDefault(); setClip(null); return }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); copySelection(); return }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) {
       e.preventDefault(); anchorRef.current = { row: 0, col: 0 }
@@ -664,24 +731,56 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
         tabIndex={0}
         onKeyDown={onGridKeyDown}
         onPaste={onPaste}
+        onScroll={measureAnts}
         onCopy={(e) => { if (isMulti) { e.preventDefault(); copySelection() } }}
         className="flex-1 overflow-auto outline-none bg-white dark:bg-gray-950 select-none"
       >
-        <table className="border-collapse text-sm min-w-full">
+        <style>{`@keyframes olmAnts{to{background-position:16px 0,-16px 100%,0 -16px,100% 16px}}`}</style>
+        <div ref={wrapRef} className="relative w-max min-w-full">
+        <table className="border-collapse text-sm table-fixed w-max">
+          <colgroup>
+            <col style={{ width: 48 }} />
+            {Array.from({ length: colCount }, (_, c) => <col key={c} style={{ width: colW(c) }} />)}
+          </colgroup>
           <thead className="sticky top-0 z-10">
             <tr>
-              <th className="sticky left-0 z-20 w-12 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium" />
-              {Array.from({ length: colCount }, (_, c) => (
-                <th key={c} className="min-w-[120px] bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 px-2 py-1 text-[11px] font-semibold text-gray-500">
-                  {colLabel(c)}
-                </th>
-              ))}
+              <th className="sticky left-0 z-20 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium" />
+              {Array.from({ length: colCount }, (_, c) => {
+                const colSel = norm.left <= c && c <= norm.right
+                return (
+                  <th
+                    key={c}
+                    onMouseDown={(e) => { e.preventDefault(); selectCol(c, e.shiftKey) }}
+                    title="Click to select column · drag edge to resize · double-click edge to auto-fit"
+                    className={clsx(
+                      'relative bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 px-2 py-1 text-[11px] font-semibold text-gray-500 cursor-pointer',
+                      colSel && 'bg-amazon-blue/20 dark:bg-amazon-blue/30 text-amazon-blue',
+                    )}
+                  >
+                    {colLabel(c)}
+                    <span
+                      onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); resizeRef.current = { col: c, startX: e.clientX, startW: colW(c) }; document.body.style.cursor = 'col-resize' }}
+                      onDoubleClick={(e) => { e.preventDefault(); e.stopPropagation(); autofitCol(c) }}
+                      className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-amazon-blue/50"
+                    />
+                  </th>
+                )
+              })}
             </tr>
           </thead>
           <tbody>
-            {Array.from({ length: rowCount }, (_, r) => (
+            {Array.from({ length: rowCount }, (_, r) => {
+              const rowSel = norm.top <= r && r <= norm.bottom
+              return (
               <tr key={r} className={r === 0 ? 'bg-slate-50 dark:bg-gray-900/50' : ''}>
-                <th className="sticky left-0 z-10 w-12 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium">
+                <th
+                  onMouseDown={(e) => { e.preventDefault(); selectRow(r, e.shiftKey) }}
+                  title="Click to select row"
+                  className={clsx(
+                    'sticky left-0 z-10 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium cursor-pointer',
+                    rowSel && 'bg-amazon-blue/20 dark:bg-amazon-blue/30 text-amazon-blue',
+                  )}
+                >
                   {r + 1}
                 </th>
                 {Array.from({ length: colCount }, (_, c) => {
@@ -692,6 +791,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                   return (
                     <td
                       key={c}
+                      data-rc={`${r}-${c}`}
                       className={clsx(
                         'border border-gray-200 dark:border-gray-800 px-0 py-0 h-8 relative',
                         inRange && isMulti && !isSel && 'bg-amazon-blue/10 dark:bg-amazon-blue/20',
@@ -711,6 +811,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                           anchorRef.current = { row: r, col: c }
                         }
                         setEditing(false)
+                        gridRef.current?.focus()
                       }}
                       onMouseEnter={() => {
                         if (draggingRef.current && (anchorRef.current.row !== r || anchorRef.current.col !== c || isMulti)) {
@@ -719,7 +820,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                       }}
                       onDoubleClick={() => { selectCell(r, c); startEdit() }}
                     >
-                      {isSel && canEdit && !isMulti ? (
+                      {isSel && canEdit && editing ? (
                         <input
                           ref={cellInputRef}
                           autoFocus
@@ -776,9 +877,24 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                   )
                 })}
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
+        {antsBox && (
+          <div
+            className="pointer-events-none absolute z-20"
+            style={{
+              left: antsBox.left, top: antsBox.top, width: antsBox.width, height: antsBox.height,
+              backgroundImage: 'repeating-linear-gradient(90deg,#1B5EA6 0 6px,transparent 6px 12px),repeating-linear-gradient(90deg,#1B5EA6 0 6px,transparent 6px 12px),repeating-linear-gradient(0deg,#1B5EA6 0 6px,transparent 6px 12px),repeating-linear-gradient(0deg,#1B5EA6 0 6px,transparent 6px 12px)',
+              backgroundSize: '12px 2px,12px 2px,2px 12px,2px 12px',
+              backgroundPosition: '0 0,0 100%,0 0,100% 0',
+              backgroundRepeat: 'no-repeat',
+              animation: 'olmAnts 0.6s linear infinite',
+            }}
+          />
+        )}
+        </div>
       </div>
 
       {shareOpen && (
