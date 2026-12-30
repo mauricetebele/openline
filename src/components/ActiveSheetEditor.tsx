@@ -1,0 +1,746 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
+import {
+  ArrowLeft, Download, Loader2, Plus, Share2, Trash2, Upload, Users,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { clsx } from 'clsx'
+import * as XLSX from 'xlsx'
+import {
+  AUTOSAVE_DEBOUNCE_MS,
+  POLL_INTERVAL_MS,
+  cellKey,
+  colLabel,
+  mergeRemoteCells,
+  parseClipboardGrid,
+  patchesFromPaste,
+} from '@/lib/active-sheets'
+
+type Access = 'OWNER' | 'EDIT' | 'VIEW'
+type SaveState = 'saved' | 'saving' | 'unsaved' | 'error'
+type ShareRow = { userId: string; name: string; email: string; permission: 'VIEW' | 'EDIT' }
+type TeamUser = { id: string; name: string; email: string }
+type Viewer = { id: string; name: string }
+
+function cellsToMap(cells: Array<{ row: number; col: number; value: string }>): Record<string, string> {
+  const map: Record<string, string> = {}
+  for (const cell of cells) {
+    if (cell.value) map[cellKey(cell.row, cell.col)] = cell.value
+  }
+  return map
+}
+
+export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const gridRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingRef = useRef<Map<string, { row: number; col: number; value: string }>>(new Map())
+  const editingKeyRef = useRef<string | null>(null)
+  const versionRef = useRef(1)
+  const canEditRef = useRef(false)
+  const sizeRef = useRef({ rowCount: 40, colCount: 8 })
+
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [setupRequired, setSetupRequired] = useState(false)
+  const [name, setName] = useState('')
+  const [nameDraft, setNameDraft] = useState('')
+  const [access, setAccess] = useState<Access>('VIEW')
+  const [canEdit, setCanEdit] = useState(false)
+  const [canManage, setCanManage] = useState(false)
+  const [rowCount, setRowCount] = useState(40)
+  const [colCount, setColCount] = useState(8)
+  const [cells, setCells] = useState<Record<string, string>>({})
+  const [selected, setSelected] = useState({ row: 0, col: 0 })
+  const [editing, setEditing] = useState(false)
+  const [editValue, setEditValue] = useState('')
+  const [saveState, setSaveState] = useState<SaveState>('saved')
+  const [viewers, setViewers] = useState<Viewer[]>([])
+  const [ownerName, setOwnerName] = useState('')
+  const [shares, setShares] = useState<ShareRow[]>([])
+  const [shareOpen, setShareOpen] = useState(false)
+  const [team, setTeam] = useState<TeamUser[]>([])
+  const [shareDraft, setShareDraft] = useState<Record<string, 'VIEW' | 'EDIT' | ''>>({})
+
+  canEditRef.current = canEdit
+  sizeRef.current = { rowCount, colCount }
+  editingKeyRef.current = editing ? cellKey(selected.row, selected.col) : null
+
+  const applySheet = useCallback((data: {
+    name: string
+    access: Access
+    canEdit: boolean
+    canManage: boolean
+    rowCount: number
+    colCount: number
+    version: number
+    ownerName?: string
+    cells: Array<{ row: number; col: number; value: string }>
+    shares?: ShareRow[]
+    viewers?: Viewer[]
+  }, replaceCells: boolean) => {
+    setName(data.name)
+    setNameDraft(data.name)
+    setAccess(data.access)
+    setCanEdit(data.canEdit)
+    setCanManage(data.canManage)
+    setRowCount(data.rowCount)
+    setColCount(data.colCount)
+    versionRef.current = data.version
+    if (data.ownerName) setOwnerName(data.ownerName)
+    if (data.shares) setShares(data.shares)
+    if (data.viewers) setViewers(data.viewers)
+    if (replaceCells) {
+      setCells((prev) => mergeRemoteCells(prev, flattenSnapshot(data.cells, data.rowCount, data.colCount, prev), {
+        pendingKeys: Array.from(pendingRef.current.keys()),
+        editingKey: editingKeyRef.current,
+      }))
+    }
+  }, [])
+
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      const res = await fetch(`/api/active-sheets/${sheetId}`)
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 503 && data.setupRequired) {
+        setSetupRequired(true)
+        return
+      }
+      if (!res.ok) throw new Error(data.error || 'Could not open sheet')
+      setSetupRequired(false)
+      setCells(cellsToMap(data.cells ?? []))
+      applySheet(data, false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open sheet')
+    } finally {
+      setLoading(false)
+    }
+  }, [applySheet, sheetId])
+
+  useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    if (searchParams.get('share') === '1' && canManage) setShareOpen(true)
+  }, [searchParams, canManage])
+
+  useEffect(() => {
+    if (!shareOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShareOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [shareOpen])
+
+  const flushSave = useCallback(async () => {
+    if (!canEditRef.current) return
+    const patches = Array.from(pendingRef.current.values())
+    if (patches.length === 0) {
+      setSaveState('saved')
+      return
+    }
+    pendingRef.current = new Map()
+    setSaveState('saving')
+    try {
+      const res = await fetch(`/api/active-sheets/${sheetId}/cells`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patches,
+          rowCount: sizeRef.current.rowCount,
+          colCount: sizeRef.current.colCount,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Save failed')
+      versionRef.current = data.version ?? versionRef.current
+      if (data.rowCount) setRowCount(data.rowCount)
+      if (data.colCount) setColCount(data.colCount)
+      setSaveState(pendingRef.current.size ? 'unsaved' : 'saved')
+    } catch (err) {
+      for (const patch of patches) pendingRef.current.set(cellKey(patch.row, patch.col), patch)
+      setSaveState('error')
+      toast.error(err instanceof Error ? err.message : 'Save failed')
+    }
+  }, [sheetId])
+
+  const queuePatch = useCallback((row: number, col: number, value: string) => {
+    if (!canEditRef.current) return
+    setCells((prev) => {
+      const next = { ...prev }
+      const key = cellKey(row, col)
+      if (value) next[key] = value
+      else delete next[key]
+      return next
+    })
+    pendingRef.current.set(cellKey(row, col), { row, col, value })
+    setSaveState('unsaved')
+    if (saveTimer.current) clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(() => { flushSave() }, AUTOSAVE_DEBOUNCE_MS)
+  }, [flushSave])
+
+  useEffect(() => {
+    const onHide = () => { if (pendingRef.current.size) flushSave() }
+    window.addEventListener('beforeunload', onHide)
+    return () => {
+      window.removeEventListener('beforeunload', onHide)
+      if (saveTimer.current) clearTimeout(saveTimer.current)
+      if (pendingRef.current.size) flushSave()
+    }
+  }, [flushSave])
+
+  useEffect(() => {
+    if (loading || setupRequired) return
+    let cancelled = false
+    const tick = async () => {
+      try {
+        const res = await fetch(`/api/active-sheets/${sheetId}/sync?since=${versionRef.current}`)
+        if (!res.ok || cancelled) return
+        const data = await res.json()
+        if (cancelled) return
+        setViewers(data.viewers ?? [])
+        if (data.unchanged) return
+        applySheet(data, true)
+      } catch {
+        /* keep the last good snapshot */
+      }
+    }
+    const id = setInterval(tick, POLL_INTERVAL_MS)
+    return () => { cancelled = true; clearInterval(id) }
+  }, [applySheet, loading, setupRequired, sheetId])
+
+  const move = useCallback((dRow: number, dCol: number) => {
+    setSelected((prev) => ({
+      row: Math.min(sizeRef.current.rowCount - 1, Math.max(0, prev.row + dRow)),
+      col: Math.min(sizeRef.current.colCount - 1, Math.max(0, prev.col + dCol)),
+    }))
+    setEditing(false)
+  }, [])
+
+  const commitEdit = useCallback((value: string, after?: 'down' | 'right' | 'none') => {
+    queuePatch(selected.row, selected.col, value)
+    setEditing(false)
+    if (after === 'down') move(1, 0)
+    if (after === 'right') move(0, 1)
+    gridRef.current?.focus()
+  }, [move, queuePatch, selected.col, selected.row])
+
+  const startEdit = useCallback((seed?: string) => {
+    if (!canEditRef.current) return
+    const current = cells[cellKey(selected.row, selected.col)] ?? ''
+    setEditValue(seed != null ? seed : current)
+    setEditing(true)
+  }, [cells, selected.col, selected.row])
+
+  useEffect(() => {
+    if (!canEdit) return
+    setEditValue(cells[cellKey(selected.row, selected.col)] ?? '')
+    setEditing(true)
+  }, [canEdit, selected.row, selected.col]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const applyPaste = useCallback(async (text: string) => {
+    if (!canEditRef.current) return
+    const grid = parseClipboardGrid(text)
+    if (!grid.length) return
+    const pasted = patchesFromPaste(grid, selected.row, selected.col, sizeRef.current.rowCount, sizeRef.current.colCount)
+    if (pasted.rowCount !== sizeRef.current.rowCount || pasted.colCount !== sizeRef.current.colCount) {
+      setRowCount(pasted.rowCount)
+      setColCount(pasted.colCount)
+      sizeRef.current = { rowCount: pasted.rowCount, colCount: pasted.colCount }
+    }
+    setCells((prev) => {
+      const next = { ...prev }
+      for (const patch of pasted.patches) {
+        const key = cellKey(patch.row, patch.col)
+        if (patch.value) next[key] = patch.value
+        else delete next[key]
+        pendingRef.current.set(key, patch)
+      }
+      return next
+    })
+    setSaveState('unsaved')
+    if (saveTimer.current) clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(() => { flushSave() }, AUTOSAVE_DEBOUNCE_MS)
+  }, [flushSave, selected.col, selected.row])
+
+  const onGridKeyDown = (e: React.KeyboardEvent) => {
+    if (editing) return
+    if (e.key === 'ArrowUp') { e.preventDefault(); move(-1, 0) }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); move(1, 0) }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); move(0, -1) }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); move(0, 1) }
+    else if (e.key === 'Tab') { e.preventDefault(); move(0, e.shiftKey ? -1 : 1) }
+    else if (e.key === 'Enter') { e.preventDefault(); move(1, 0) }
+    else if (e.key === 'F2') { e.preventDefault(); startEdit() }
+    else if ((e.key === 'Backspace' || e.key === 'Delete') && canEdit) {
+      e.preventDefault()
+      queuePatch(selected.row, selected.col, '')
+    } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && canEdit) {
+      e.preventDefault()
+      startEdit(e.key)
+    }
+  }
+
+  const onPaste = (e: React.ClipboardEvent) => {
+    if (!canEdit) return
+    const text = e.clipboardData.getData('text/plain')
+    if (!text) return
+    e.preventDefault()
+    applyPaste(text)
+  }
+
+  async function rename() {
+    const next = nameDraft.trim()
+    if (!next || next === name || !canEdit) {
+      setNameDraft(name)
+      return
+    }
+    const res = await fetch(`/api/active-sheets/${sheetId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: next }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      toast.error(data.error || 'Could not rename')
+      setNameDraft(name)
+      return
+    }
+    setName(data.name)
+    versionRef.current = data.version ?? versionRef.current
+  }
+
+  async function changeStructure(action: 'insert-row' | 'delete-row' | 'insert-col' | 'delete-col') {
+    if (!canEdit) return
+    await flushSave()
+    const index = action.endsWith('row') ? selected.row : selected.col
+    const res = await fetch(`/api/active-sheets/${sheetId}/structure`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, index }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      toast.error(data.error || 'Could not update the grid')
+      return
+    }
+    versionRef.current = data.version
+    setRowCount(data.rowCount)
+    setColCount(data.colCount)
+    setCells(cellsToMap(data.cells ?? []))
+    setSelected((prev) => ({
+      row: Math.min(prev.row, data.rowCount - 1),
+      col: Math.min(prev.col, data.colCount - 1),
+    }))
+  }
+
+  async function addRow() {
+    if (!canEdit) return
+    await flushSave()
+    const res = await fetch(`/api/active-sheets/${sheetId}/structure`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'insert-row', index: rowCount }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) { toast.error(data.error || 'Could not add row'); return }
+    versionRef.current = data.version
+    setRowCount(data.rowCount)
+    setCells(cellsToMap(data.cells ?? []))
+  }
+
+  async function addCol() {
+    if (!canEdit) return
+    await flushSave()
+    const res = await fetch(`/api/active-sheets/${sheetId}/structure`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'insert-col', index: colCount }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) { toast.error(data.error || 'Could not add column'); return }
+    versionRef.current = data.version
+    setColCount(data.colCount)
+    setCells(cellsToMap(data.cells ?? []))
+  }
+
+  function exportGrid(kind: 'csv' | 'xlsx') {
+    const aoa: string[][] = []
+    for (let r = 0; r < rowCount; r++) {
+      const row: string[] = []
+      for (let c = 0; c < colCount; c++) row.push(cells[cellKey(r, c)] ?? '')
+      aoa.push(row)
+    }
+    const ws = XLSX.utils.aoa_to_sheet(aoa)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')
+    const safe = name.replace(/[^\w\- ]+/g, '').trim() || 'activesheet'
+    XLSX.writeFile(wb, `${safe}.${kind}`)
+  }
+
+  async function importFile(file: File) {
+    if (!canEdit) return
+    try {
+      const buf = await file.arrayBuffer()
+      const wb = XLSX.read(buf, { type: 'array' })
+      const sheet = wb.Sheets[wb.SheetNames[0]]
+      const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(sheet, { header: 1, raw: false }) as unknown[][]
+      if (!window.confirm('Import replaces the current sheet contents. Continue?')) return
+      await flushSave()
+      const res = await fetch(`/api/active-sheets/${sheetId}/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Import failed')
+      versionRef.current = data.version
+      setRowCount(data.rowCount)
+      setColCount(data.colCount)
+      setCells(cellsToMap(data.cells ?? []))
+      toast.success('Imported')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Import failed')
+    }
+  }
+
+  async function openShare() {
+    setShareOpen(true)
+    const [usersRes, sharesRes] = await Promise.all([
+      fetch('/api/active-sheets/users'),
+      fetch(`/api/active-sheets/${sheetId}/shares`),
+    ])
+    const usersData = await usersRes.json().catch(() => ({}))
+    const sharesData = await sharesRes.json().catch(() => ({}))
+    const nextTeam: TeamUser[] = usersData.users ?? []
+    const nextShares: ShareRow[] = sharesData.shares ?? []
+    setTeam(nextTeam)
+    setShares(nextShares)
+    const draft: Record<string, 'VIEW' | 'EDIT' | ''> = {}
+    for (const u of nextTeam) draft[u.id] = ''
+    for (const s of nextShares) draft[s.userId] = s.permission
+    setShareDraft(draft)
+  }
+
+  async function saveShares() {
+    const next = Object.entries(shareDraft)
+      .filter(([, permission]) => permission === 'VIEW' || permission === 'EDIT')
+      .map(([userId, permission]) => ({ userId, permission }))
+    const res = await fetch(`/api/active-sheets/${sheetId}/shares`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shares: next }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      toast.error(data.error || 'Could not update sharing')
+      return
+    }
+    setShares(data.shares ?? [])
+    setShareOpen(false)
+    toast.success('Sharing updated')
+  }
+
+  async function deleteSheet() {
+    if (!canManage) return
+    if (!window.confirm(`Delete “${name}”? This cannot be undone.`)) return
+    const res = await fetch(`/api/active-sheets/${sheetId}`, { method: 'DELETE' })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      toast.error(data.error || 'Could not delete')
+      return
+    }
+    router.push('/active-sheets')
+  }
+
+  const saveLabel = useMemo(() => {
+    if (saveState === 'saving') return 'Saving…'
+    if (saveState === 'unsaved') return 'Unsaved changes'
+    if (saveState === 'error') return 'Save failed'
+    return 'Saved'
+  }, [saveState])
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center gap-2 text-gray-500 py-20">
+        <Loader2 className="h-5 w-5 animate-spin" /> Opening sheet…
+      </div>
+    )
+  }
+
+  if (setupRequired) {
+    return (
+      <div className="p-6 max-w-xl mx-auto">
+        <div className="card p-4 text-sm text-amber-900 bg-amber-50 border-amber-200">
+          ActiveSheets tables are not on this database yet. Apply the SQL migration and reload.
+        </div>
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="p-6 max-w-xl mx-auto space-y-3">
+        <div className="card p-4 text-sm text-red-800 bg-red-50 border-red-200">{error}</div>
+        <Link href="/active-sheets" className="btn-ghost">Back to ActiveSheets</Link>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col min-h-[70vh]" style={{ height: 'calc(100dvh - 7.5rem)' }}>
+      <div className="border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 px-3 sm:px-4 py-2 flex flex-wrap items-center gap-2">
+        <Link
+          href="/active-sheets"
+          className="btn-ghost !px-2 !py-1.5"
+          title="Back"
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+        <input
+          className="input !py-1.5 max-w-xs font-medium"
+          value={nameDraft}
+          disabled={!canEdit}
+          onChange={(e) => setNameDraft(e.target.value)}
+          onBlur={rename}
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+        />
+        <span className={clsx(
+          'text-xs font-medium px-2 py-1 rounded-full',
+          saveState === 'saved' && 'bg-emerald-50 text-emerald-700',
+          saveState === 'saving' && 'bg-blue-50 text-blue-700',
+          saveState === 'unsaved' && 'bg-amber-50 text-amber-800',
+          saveState === 'error' && 'bg-red-50 text-red-700',
+        )}>
+          {saveLabel}
+        </span>
+        <span className="text-xs text-gray-500 hidden sm:inline">
+          {access === 'OWNER' ? 'Owner' : access === 'EDIT' ? 'Can edit' : 'View only'}
+          {ownerName ? ` · ${ownerName}` : ''}
+        </span>
+        <div className="flex items-center gap-1 text-xs text-gray-500 ml-auto">
+          <Users className="h-3.5 w-3.5" />
+          {viewers.length === 0 ? 'Only you here' : `Also here: ${viewers.map((v) => v.name).join(', ')}`}
+        </div>
+      </div>
+
+      <div
+        className="border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/40 px-3 sm:px-4 py-2 flex flex-wrap items-center gap-2"
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest('button, a, input, select, label')) e.preventDefault()
+        }}
+      >
+        {canEdit && (
+          <>
+            <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={addRow}><Plus className="h-3.5 w-3.5" /> Row</button>
+            <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={addCol}><Plus className="h-3.5 w-3.5" /> Column</button>
+            <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={() => changeStructure('insert-row')}>Insert row</button>
+            <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={() => changeStructure('delete-row')}>Delete row</button>
+            <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={() => changeStructure('insert-col')}>Insert col</button>
+            <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={() => changeStructure('delete-col')}>Delete col</button>
+            <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={() => fileRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5" /> Import
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,.xlsx,.xls"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) importFile(file)
+                e.target.value = ''
+              }}
+            />
+          </>
+        )}
+        <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={() => exportGrid('csv')}>
+          <Download className="h-3.5 w-3.5" /> CSV
+        </button>
+        <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={() => exportGrid('xlsx')}>
+          <Download className="h-3.5 w-3.5" /> XLSX
+        </button>
+        {canManage && (
+          <button type="button" className="btn-ghost !py-1 !px-2 text-xs" onClick={openShare}>
+            <Share2 className="h-3.5 w-3.5" /> Share
+          </button>
+        )}
+        {canManage && (
+          <button type="button" className="btn-ghost !py-1 !px-2 text-xs text-red-600" onClick={deleteSheet}>
+            <Trash2 className="h-3.5 w-3.5" /> Delete
+          </button>
+        )}
+        <span className="text-[11px] text-gray-400 ml-auto hidden md:inline">
+          Arrows, Tab, Enter · paste a column of serials · scanners type then Enter
+        </span>
+      </div>
+
+      <div
+        ref={gridRef}
+        tabIndex={0}
+        onKeyDown={onGridKeyDown}
+        onPaste={onPaste}
+        className="flex-1 overflow-auto outline-none bg-white dark:bg-gray-950"
+      >
+        <table className="border-collapse text-sm min-w-full">
+          <thead className="sticky top-0 z-10">
+            <tr>
+              <th className="sticky left-0 z-20 w-12 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium" />
+              {Array.from({ length: colCount }, (_, c) => (
+                <th key={c} className="min-w-[120px] bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 px-2 py-1 text-[11px] font-semibold text-gray-500">
+                  {colLabel(c)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Array.from({ length: rowCount }, (_, r) => (
+              <tr key={r} className={r === 0 ? 'bg-slate-50 dark:bg-gray-900/50' : ''}>
+                <th className="sticky left-0 z-10 w-12 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium">
+                  {r + 1}
+                </th>
+                {Array.from({ length: colCount }, (_, c) => {
+                  const key = cellKey(r, c)
+                  const isSel = selected.row === r && selected.col === c
+                  const value = cells[key] ?? ''
+                  return (
+                    <td
+                      key={c}
+                      className={clsx(
+                        'border border-gray-200 dark:border-gray-800 px-0 py-0 h-8 relative',
+                        isSel && 'ring-2 ring-inset ring-amazon-blue',
+                        r === 0 && 'font-semibold',
+                      )}
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        if (editing && (selected.row !== r || selected.col !== c)) {
+                          commitEdit(editValue, 'none')
+                        }
+                        setSelected({ row: r, col: c })
+                        setEditing(false)
+                        gridRef.current?.focus()
+                      }}
+                      onDoubleClick={() => { setSelected({ row: r, col: c }); startEdit() }}
+                    >
+                      {isSel && canEdit ? (
+                        <input
+                          autoFocus
+                          className="w-full h-8 px-2 text-sm outline-none bg-white dark:bg-gray-950"
+                          value={editing ? editValue : value}
+                          onChange={(e) => { setEditing(true); setEditValue(e.target.value) }}
+                          onBlur={() => commitEdit(editing ? editValue : value, 'none')}
+                          onPaste={(e) => {
+                            const text = e.clipboardData.getData('text/plain')
+                            if (text.includes('\n') || text.includes('\t')) {
+                              e.preventDefault()
+                              applyPaste(text)
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              commitEdit(editing ? editValue : value, 'down')
+                            } else if (e.key === 'Tab') {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              commitEdit(editing ? editValue : value, e.shiftKey ? 'none' : 'right')
+                              if (e.shiftKey) move(0, -1)
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setEditValue(value)
+                              setEditing(false)
+                            } else if (e.key === 'ArrowUp') {
+                              e.preventDefault()
+                              commitEdit(editing ? editValue : value, 'none')
+                              move(-1, 0)
+                            } else if (e.key === 'ArrowDown') {
+                              e.preventDefault()
+                              commitEdit(editing ? editValue : value, 'none')
+                              move(1, 0)
+                            } else if (e.key === 'ArrowLeft' && (e.currentTarget.selectionStart ?? 0) === 0) {
+                              e.preventDefault()
+                              commitEdit(editing ? editValue : value, 'none')
+                              move(0, -1)
+                            } else if (e.key === 'ArrowRight' && (e.currentTarget.selectionStart ?? 0) === (e.currentTarget.value.length)) {
+                              e.preventDefault()
+                              commitEdit(editing ? editValue : value, 'none')
+                              move(0, 1)
+                            }
+                          }}
+                        />
+                      ) : (
+                        <div className="px-2 h-8 flex items-center truncate">{value}</div>
+                      )}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {shareOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+          onClick={() => setShareOpen(false)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setShareOpen(false) }}
+        >
+          <div className="card w-full max-w-lg p-5 max-h-[80vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-lg font-semibold mb-1">Share “{name}”</h2>
+            <p className="text-sm text-gray-500 mb-4">Only the owner can change sharing. Teammates need view or edit access.</p>
+            <div className="space-y-2">
+              {team.map((u) => (
+                <div key={u.id} className="flex items-center justify-between gap-3 border border-gray-100 rounded-lg px-3 py-2">
+                  <div>
+                    <div className="text-sm font-medium">{u.name}</div>
+                    <div className="text-xs text-gray-500">{u.email}</div>
+                  </div>
+                  <select
+                    className="input !w-32 !py-1"
+                    value={shareDraft[u.id] ?? ''}
+                    onChange={(e) => setShareDraft((prev) => ({ ...prev, [u.id]: e.target.value as 'VIEW' | 'EDIT' | '' }))}
+                  >
+                    <option value="">No access</option>
+                    <option value="VIEW">View</option>
+                    <option value="EDIT">Edit</option>
+                  </select>
+                </div>
+              ))}
+              {team.length === 0 && <p className="text-sm text-gray-500">No other team members found.</p>}
+            </div>
+            <div className="flex justify-end gap-2 mt-4">
+              <button type="button" className="btn-ghost" onClick={() => setShareOpen(false)}>Cancel</button>
+              <button type="button" className="btn-primary" onClick={saveShares}>Save sharing</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function flattenSnapshot(
+  remote: Array<{ row: number; col: number; value: string }>,
+  rowCount: number,
+  colCount: number,
+  local: Record<string, string>,
+): Array<{ row: number; col: number; value: string }> {
+  const remoteMap = new Map(remote.map((c) => [cellKey(c.row, c.col), c.value]))
+  const keys = Array.from(new Set([...Object.keys(local), ...Array.from(remoteMap.keys())]))
+  const out: Array<{ row: number; col: number; value: string }> = []
+  for (const key of keys) {
+    const [rs, cs] = key.split(':')
+    const row = Number(rs)
+    const col = Number(cs)
+    if (row >= rowCount || col >= colCount) continue
+    out.push({ row, col, value: remoteMap.get(key) ?? '' })
+  }
+  return out
+}

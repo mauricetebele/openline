@@ -60,6 +60,12 @@ model User {
   fbaRemovalCases       FbaRemovalCase[]
   assignedMailboxes     EmailAccount[]     @relation("MailAssignee")
 
+  ownedActiveSheets      ActiveSheet[]         @relation("ActiveSheetOwner")
+  lastEditedActiveSheets ActiveSheet[]         @relation("ActiveSheetLastEditor")
+  activeSheetShares      ActiveSheetShare[]
+  activeSheetCells       ActiveSheetCell[]
+  activeSheetPresence    ActiveSheetPresence[]
+
   @@map("users")
 }
 
@@ -4151,4 +4157,77 @@ model GwsBotRunLog {
   @@index([createdAt])
   @@index([productId])
   @@map("gws_bot_run_logs")
+}
+
+// ─── ActiveSheets (in-app shared spreadsheets) ───────────────────────────────
+
+enum ActiveSheetPermission {
+  VIEW
+  EDIT
+}
+
+model ActiveSheet {
+  id             String   @id @default(cuid())
+  name           String
+  ownerId        String
+  owner          User     @relation("ActiveSheetOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  lastEditedById String?
+  lastEditedBy   User?    @relation("ActiveSheetLastEditor", fields: [lastEditedById], references: [id], onDelete: SetNull)
+  lastEditedAt   DateTime @default(now())
+  version        Int      @default(1)
+  rowCount       Int      @default(40)
+  colCount       Int      @default(8)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  shares   ActiveSheetShare[]
+  cells    ActiveSheetCell[]
+  presence ActiveSheetPresence[]
+
+  @@index([ownerId])
+  @@index([lastEditedAt])
+  @@map("active_sheets")
+}
+
+model ActiveSheetShare {
+  id         String                 @id @default(cuid())
+  sheetId    String
+  sheet      ActiveSheet            @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission ActiveSheetPermission  @default(EDIT)
+  createdAt  DateTime               @default(now())
+
+  @@unique([sheetId, userId])
+  @@index([userId])
+  @@map("active_sheet_shares")
+}
+
+model ActiveSheetCell {
+  id          String      @id @default(cuid())
+  sheetId     String
+  sheet       ActiveSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  row         Int
+  col         Int
+  value       String      @db.Text
+  version     Int         @default(1)
+  updatedAt   DateTime    @default(now())
+  updatedById String?
+  updatedBy   User?       @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([sheetId, row, col])
+  @@index([sheetId, version])
+  @@map("active_sheet_cells")
+}
+
+model ActiveSheetPresence {
+  sheetId    String
+  sheet      ActiveSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastSeenAt DateTime    @default(now())
+
+  @@id([sheetId, userId])
+  @@index([lastSeenAt])
+  @@map("active_sheet_presence")
 }
