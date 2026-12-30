@@ -18,6 +18,7 @@ import {
   parseClipboardGrid,
   patchesFromPaste,
 } from '@/lib/active-sheets'
+import { buildDisplayMap } from '@/lib/active-sheets-formula'
 
 type Access = 'OWNER' | 'EDIT' | 'VIEW'
 type SaveState = 'saved' | 'saving' | 'unsaved' | 'error'
@@ -62,6 +63,10 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const draggingRef = useRef(false)
   const anchorRef = useRef({ row: 0, col: 0 })
   const cellInputRef = useRef<HTMLInputElement | null>(null)
+  // Pending cut (source range cleared on next paste) + Excel-style "point to a
+  // cell while writing a formula" drag state.
+  const cutRef = useRef<{ top: number; left: number; bottom: number; right: number } | null>(null)
+  const refDragRef = useRef<{ anchorR: number; anchorC: number; prefix: string; suffix: string } | null>(null)
   // Custom column widths / row heights + the "marching ants" copied range.
   const [colWidths, setColWidths] = useState<Record<number, number>>({})
   const [rowHeights, setRowHeights] = useState<Record<number, number>>({})
@@ -246,6 +251,15 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   }), [range])
   const isMulti = norm.top !== norm.bottom || norm.left !== norm.right
 
+  // Computed display values: cells beginning with "=" are formulas evaluated
+  // from the raw cell map (refs, ranges, arithmetic, SUM/IF/… — see
+  // active-sheets-formula). The stored value stays the raw formula; only what we
+  // paint is the result.
+  const displayMap = useMemo(
+    () => buildDisplayMap((r, c) => cells[cellKey(r, c)] ?? '', rowCount, colCount),
+    [cells, rowCount, colCount],
+  )
+
   const selectCell = useCallback((row: number, col: number) => {
     anchorRef.current = { row, col }
     setSelected({ row, col })
@@ -260,7 +274,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
 
   // End any range drag when the mouse is released anywhere.
   useEffect(() => {
-    const up = () => { draggingRef.current = false }
+    const up = () => { draggingRef.current = false; refDragRef.current = null }
     window.addEventListener('mouseup', up)
     return () => window.removeEventListener('mouseup', up)
   }, [])
@@ -278,6 +292,59 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     navigator.clipboard?.writeText(lines.join('\n')).catch(() => {})
     setClip({ top: norm.top, left: norm.left, bottom: norm.bottom, right: norm.right }) // marching ants
   }, [cells, norm])
+
+  // Cut = copy + remember the source so the next paste clears it (Excel move).
+  const cutSelection = useCallback(() => {
+    copySelection()
+    cutRef.current = { top: norm.top, left: norm.left, bottom: norm.bottom, right: norm.right }
+  }, [copySelection, norm])
+
+  // "Pointing mode": while typing a formula, if the caret sits right after "=",
+  // an operator, "(" or "," then clicking/dragging a cell inserts its A1
+  // reference instead of moving the selection.
+  const isFormulaRefMode = useCallback(() => {
+    if (!editing) return false
+    const v = editValue
+    if (!v.trimStart().startsWith('=')) return false
+    const el = cellInputRef.current
+    const caret = el ? (el.selectionStart ?? v.length) : v.length
+    const before = v.slice(0, caret).replace(/\s+$/, '')
+    if (!before) return false
+    return '=+-*/^&(<>,%'.includes(before[before.length - 1])
+  }, [editing, editValue])
+
+  const insertRef = useCallback((r: number, c: number) => {
+    const el = cellInputRef.current
+    const v = editValue
+    const caret = el ? (el.selectionStart ?? v.length) : v.length
+    const prefix = v.slice(0, caret)
+    const suffix = v.slice(caret)
+    const ref = `${colLabel(c)}${r + 1}`
+    refDragRef.current = { anchorR: r, anchorC: c, prefix, suffix }
+    setEditValue(prefix + ref + suffix)
+    const pos = (prefix + ref).length
+    requestAnimationFrame(() => {
+      const e2 = cellInputRef.current
+      if (e2) { e2.focus(); try { e2.setSelectionRange(pos, pos) } catch { /* noop */ } }
+    })
+  }, [editValue])
+
+  // Dragging after an inserted reference turns it into a range (A1:B3).
+  const extendRef = useCallback((r: number, c: number) => {
+    const d = refDragRef.current
+    if (!d) return
+    const r1 = Math.min(d.anchorR, r), r2 = Math.max(d.anchorR, r)
+    const c1 = Math.min(d.anchorC, c), c2 = Math.max(d.anchorC, c)
+    const refStr = r1 === r2 && c1 === c2
+      ? `${colLabel(c1)}${r1 + 1}`
+      : `${colLabel(c1)}${r1 + 1}:${colLabel(c2)}${r2 + 1}`
+    setEditValue(d.prefix + refStr + d.suffix)
+    const pos = (d.prefix + refStr).length
+    requestAnimationFrame(() => {
+      const e2 = cellInputRef.current
+      if (e2) { e2.focus(); try { e2.setSelectionRange(pos, pos) } catch { /* noop */ } }
+    })
+  }, [])
 
   // Measure the copied ("marching ants") rectangle so the animated outline tracks
   // it through scroll / column resize.
@@ -388,9 +455,22 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
       setColCount(pasted.colCount)
       sizeRef.current = { rowCount: pasted.rowCount, colCount: pasted.colCount }
     }
+    // If this paste is completing a cut, clear the source cells that the paste
+    // didn't overwrite (Excel move semantics).
+    const allPatches = [...pasted.patches]
+    const cut = cutRef.current
+    if (cut) {
+      const destKeys = new Set(pasted.patches.map((p) => cellKey(p.row, p.col)))
+      for (let r = cut.top; r <= cut.bottom; r++)
+        for (let c = cut.left; c <= cut.right; c++) {
+          const k = cellKey(r, c)
+          if (!destKeys.has(k)) allPatches.push({ row: r, col: c, value: '' })
+        }
+      cutRef.current = null
+    }
     setCells((prev) => {
       const next = { ...prev }
-      for (const patch of pasted.patches) {
+      for (const patch of allPatches) {
         const key = cellKey(patch.row, patch.col)
         if (patch.value) next[key] = patch.value
         else delete next[key]
@@ -418,6 +498,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     if (editing) return
     if (e.key === 'Escape') { e.preventDefault(); setClip(null); return }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); copySelection(); return }
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'x' || e.key === 'X') && canEdit) { e.preventDefault(); cutSelection(); return }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) {
       e.preventDefault(); anchorRef.current = { row: 0, col: 0 }
       setRange({ r1: 0, c1: 0, r2: sizeRef.current.rowCount - 1, c2: sizeRef.current.colCount - 1 }); return
@@ -526,7 +607,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     const aoa: string[][] = []
     for (let r = 0; r < rowCount; r++) {
       const row: string[] = []
-      for (let c = 0; c < colCount; c++) row.push(cells[cellKey(r, c)] ?? '')
+      for (let c = 0; c < colCount; c++) row.push(displayMap.get(`${r},${c}`) ?? cells[cellKey(r, c)] ?? '')
       aoa.push(row)
     }
     const ws = XLSX.utils.aoa_to_sheet(aoa)
@@ -730,7 +811,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
           </button>
         )}
         <span className="text-[11px] text-gray-400 ml-auto hidden md:inline">
-          Arrows, Tab, Enter · paste a column of serials · scanners type then Enter
+          Arrows, Tab, Enter · =SUM(A1:A5) formulas · click a cell to reference it · ⌘/Ctrl+X cut · ⌘/Ctrl+C copy
         </span>
       </div>
 
@@ -752,7 +833,18 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
           </colgroup>
           <thead className="sticky top-0 z-10">
             <tr>
-              <th className="sticky left-0 z-20 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium" />
+              <th
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  anchorRef.current = { row: 0, col: 0 }
+                  setSelected({ row: 0, col: 0 })
+                  setRange({ r1: 0, c1: 0, r2: sizeRef.current.rowCount - 1, c2: sizeRef.current.colCount - 1 })
+                  setEditing(false)
+                  gridRef.current?.focus()
+                }}
+                title="Select all"
+                className="sticky left-0 z-20 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-800"
+              />
               {Array.from({ length: colCount }, (_, c) => {
                 const colSel = norm.left <= c && c <= norm.right
                 return (
@@ -802,6 +894,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                   const isSel = selected.row === r && selected.col === c
                   const inRange = r >= norm.top && r <= norm.bottom && c >= norm.left && c <= norm.right
                   const value = cells[key] ?? ''
+                  const shown = displayMap.get(`${r},${c}`) ?? value
                   return (
                     <td
                       key={c}
@@ -814,6 +907,13 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                         r === 0 && 'font-semibold',
                       )}
                       onMouseDown={(e) => {
+                        // Pointing mode: insert this cell's reference into the
+                        // formula being typed instead of moving the selection.
+                        if (editing && canEdit && isFormulaRefMode()) {
+                          e.preventDefault()
+                          insertRef(r, c)
+                          return
+                        }
                         e.preventDefault()
                         if (editing && (selected.row !== r || selected.col !== c)) {
                           commitEdit(editValue, 'none')
@@ -829,6 +929,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                         gridRef.current?.focus()
                       }}
                       onMouseEnter={() => {
+                        if (refDragRef.current) { extendRef(r, c); return }
                         if (draggingRef.current && (anchorRef.current.row !== r || anchorRef.current.col !== c || isMulti)) {
                           extendTo(r, c)
                         }
@@ -886,7 +987,15 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                           }}
                         />
                       ) : (
-                        <div className="px-2 h-full flex items-center truncate">{value}</div>
+                        <div
+                          className={clsx(
+                            'px-2 h-full flex items-center truncate',
+                            shown.startsWith('#') && value.startsWith('=') && 'text-red-600',
+                          )}
+                          title={value.startsWith('=') ? value : undefined}
+                        >
+                          {shown}
+                        </div>
                       )}
                     </td>
                   )
