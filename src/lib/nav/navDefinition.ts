@@ -112,7 +112,7 @@ const NAV_ITEMS: NavTopItem[] = [
   {
     group: true,
     id: 'group:fulfillment',
-    label: 'Fulfillment',
+    label: 'Shipping',
     icon: Package,
     children: [
       { href: '/fba-shipments',     label: 'FBA Shipments', icon: Truck },

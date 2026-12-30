@@ -221,6 +221,17 @@ function childId(child: SavedNavGroupChild): string {
   return typeof child === 'string' ? child : child.id
 }
 
+/** Old default labels that should follow a renamed default group. */
+const RENAMED_DEFAULT_GROUP_LABELS: Record<string, string> = {
+  'group:fulfillment': 'Fulfillment',
+}
+
+function migratedGroupLabel(id: string, savedLabel: string, defLabel: string | undefined): string {
+  const trimmed = savedLabel.trim()
+  if (defLabel && RENAMED_DEFAULT_GROUP_LABELS[id] === trimmed) return defLabel
+  return trimmed || defLabel || 'Untitled'
+}
+
 function cloneDefaultRow(row: NavTopItem[], index: NavIndex): NavTopItem[] {
   return row.map(item => {
     if (isNavGroup(item)) return index.groups.get(item.id)!.group
@@ -401,7 +412,7 @@ export function resolveNavLayout(
       target.push({
         group: true,
         id: node.id,
-        label: node.label.trim() || defGroup?.label || 'Untitled',
+        label: migratedGroupLabel(node.id, node.label, defGroup?.label),
         icon: defGroup?.icon ?? CUSTOM_GROUP_ICON,
         requires: defGroup?.requires,
         children,

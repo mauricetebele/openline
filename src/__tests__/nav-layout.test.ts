@@ -170,7 +170,7 @@ describe('nav layout', () => {
     expect(hrefs.sort()).toEqual([...EXPECTED_HREFS].sort())
     expect(new Set(hrefs).size).toBe(hrefs.length)
     expect(DEFAULT_NAV_ROWS.flat().map(i => (isNavGroup(i) ? i.label : i.label))).toEqual([
-      'Order Fulfillment', 'Fulfillment', 'Inventory', 'Products', 'Marketplace', 'Returns',
+      'Order Fulfillment', 'Shipping', 'Inventory', 'Products', 'Marketplace', 'Returns',
       'Purchasing', 'Wholesale', 'Reports', 'Special Tools', 'Mail', 'OLI', 'Resolution Center', 'MAXIMUS',
     ])
     expect(DEFAULT_NAV_ROWS.flat()[0]).toMatchObject({ href: '/unshipped-orders', label: 'Order Fulfillment' })
@@ -275,6 +275,7 @@ describe('nav layout', () => {
     expect(new Set(hrefs).size).toBe(hrefs.length)
     expect(findGroup(out, 'group:customers')).toBeUndefined()
     expect(findGroup(out, 'group:vendors')).toBeUndefined()
+    expect(findGroup(out, 'group:fulfillment')?.label).toBe('Shipping')
     expect(hrefs).toEqual(expect.arrayContaining(['/cs-beta', '/cs-beta/holdover', '/cs-beta/alerts', '/removal-shipments']))
   })
 

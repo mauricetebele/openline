@@ -10,6 +10,7 @@
 export const ES: Record<string, string> = {
   // ── Top-level nav + groups ────────────────────────────────────────────────
   'Fulfillment': 'Cumplimiento',
+  'Shipping': 'Envíos',
   'Amazon': 'Amazon',
   'Back Market': 'Back Market',
   'Inventory': 'Inventario',
