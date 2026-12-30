@@ -132,7 +132,10 @@ async function autoProcessPendingOrders(accountId: string): Promise<string[]> {
           where: { sellerSku: item.sellerSku },
         })
 
-        const gradeId = msku?.gradeId ?? null
+        // Grade source of truth: the order item's own grade, then the MSKU
+        // mapping, else ungraded. We must NOT let an unresolved grade become a
+        // wildcard — that silently reserves a wrong-grade unit (see OLM-48722).
+        const gradeId = item.gradeId ?? msku?.gradeId ?? null
         let productId: string | null = null
 
         // Try direct SKU match first
@@ -148,12 +151,13 @@ async function autoProcessPendingOrders(accountId: string): Promise<string[]> {
 
         if (!productId) { canFulfill = false; break }
 
-        // Find a finished-goods location with enough stock
+        // Find a finished-goods location with enough stock of the EXACT grade
+        // (gradeId null matches only the ungraded bucket, never any grade).
         const inv = await prisma.inventoryItem.findFirst({
           where: {
             productId,
             qty: { gte: item.quantityOrdered },
-            ...(gradeId ? { gradeId } : {}),
+            gradeId,
             location: { isFinishedGoods: true },
           },
           orderBy: { qty: 'desc' },
