@@ -224,6 +224,8 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   cellsRef.current = cells
   formatsRef.current = formats
   sizeRef.current = { rowCount, colCount }
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
   editingKeyRef.current = editing ? cellKey(selected.row, selected.col) : null
 
   const applySheet = useCallback((data: {
@@ -386,13 +388,19 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   }, [applySheet, loading, setupRequired, sheetId])
 
   const move = useCallback((dRow: number, dCol: number) => {
-    setSelected((prev) => {
-      const row = Math.min(sizeRef.current.rowCount - 1, Math.max(0, prev.row + dRow))
-      const col = Math.min(sizeRef.current.colCount - 1, Math.max(0, prev.col + dCol))
-      anchorRef.current = { row, col }
-      setRange({ r1: row, c1: col, r2: row, c2: col }) // moving collapses the selection
-      return { row, col }
-    })
+    const cur = selectedRef.current
+    const target = cur.row + dRow
+    // Auto-grow downward past the last row, Excel-style (no 40-row wall).
+    if (dRow > 0 && target > sizeRef.current.rowCount - 1 && sizeRef.current.rowCount < MAX_ROW_COUNT) {
+      const newCount = Math.min(MAX_ROW_COUNT, target + 1)
+      sizeRef.current = { ...sizeRef.current, rowCount: newCount }
+      setRowCount(newCount)
+    }
+    const row = Math.min(sizeRef.current.rowCount - 1, Math.max(0, target))
+    const col = Math.min(sizeRef.current.colCount - 1, Math.max(0, cur.col + dCol))
+    anchorRef.current = { row, col }
+    setSelected({ row, col })
+    setRange({ r1: row, c1: col, r2: row, c2: col }) // moving collapses the selection
     setEditing(false)
   }, [])
 

@@ -12,7 +12,7 @@ export const ACTIVE_SHEET_ROLES = ['ADMIN', 'EMPLOYEE'] as const
 
 export const DEFAULT_ROW_COUNT = 40
 export const DEFAULT_COL_COUNT = 8
-export const MAX_ROW_COUNT = 2000
+export const MAX_ROW_COUNT = 1_000_000
 export const MAX_COL_COUNT = 50
 export const MAX_SHEET_NAME = 120
 export const MAX_CELL_VALUE = 4000
