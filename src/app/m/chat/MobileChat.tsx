@@ -23,7 +23,7 @@ interface GroupRow { id: string; title: string; members: { id: string; name: str
 interface ChatReplyPreview { id: string; senderName: string; snippet: string; deleted: boolean }
 interface ChatMsg { id: string; senderId: string; senderName: string; mine: boolean; kind: string; body: string | null; fileName: string | null; fileUrl: string | null; fileSize: number | null; fileMimeType: string | null; readAt: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; replyTo?: ChatReplyPreview | null; reactions?: ChatReactionSummary[] }
 
-const EDIT_WINDOW_MS = 5 * 60 * 1000
+const EDIT_WINDOW_MS = 3 * 60 * 60 * 1000
 function withinEditWindow(createdAt: string) { return Date.now() - new Date(createdAt).getTime() < EDIT_WINDOW_MS }
 function replySnippet(m: ChatMsg): string { return m.deleted ? 'Unsent message' : (m.body ?? (m.fileName ? `📎 ${m.fileName}` : '')).slice(0, 140) }
 
