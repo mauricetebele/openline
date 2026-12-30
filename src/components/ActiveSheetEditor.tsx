@@ -14,6 +14,7 @@ import { clsx } from 'clsx'
 import * as XLSX from 'xlsx'
 import {
   AUTOSAVE_DEBOUNCE_MS,
+  MAX_ROW_COUNT,
   POLL_INTERVAL_MS,
   cellKey,
   colLabel,
@@ -21,7 +22,7 @@ import {
   parseClipboardGrid,
   patchesFromPaste,
 } from '@/lib/active-sheets'
-import { buildDisplayMap } from '@/lib/active-sheets-formula'
+import { buildDisplayMap, colToIndex } from '@/lib/active-sheets-formula'
 
 // Per-cell text formatting. Stored as a compact JSON blob in active_sheet_cells.format.
 type CellFormat = {
@@ -76,6 +77,13 @@ function normalizeFormat(f: CellFormat): CellFormat | null {
 function serializeFormat(f: CellFormat | null): string | null {
   return f ? JSON.stringify(f) : null
 }
+// Distinct colors for each referenced range in a formula (Excel-style).
+const REF_COLORS = ['#2563eb', '#16a34a', '#db2777', '#ea580c', '#7c3aed', '#0891b2']
+function hexA(hex: string, a: number): string {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
+}
+
 function cellTextStyle(f?: CellFormat): CSSProperties {
   if (!f) return {}
   const s: CSSProperties = {}
@@ -409,6 +417,31 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
       }
   }, [norm, queueCell])
 
+  // While a formula is being typed/pointed, light up every cell it references —
+  // each distinct range in its own color, like Excel.
+  const refCellColors = useMemo(() => {
+    const map = new Map<string, string>()
+    if (!editing || !editValue.trimStart().startsWith('=')) return map
+    const re = /([A-Za-z]{1,3})(\d{1,7})(?::([A-Za-z]{1,3})(\d{1,7}))?/g
+    const seen = new Map<string, string>()
+    let m: RegExpExecArray | null
+    let idx = 0
+    while ((m = re.exec(editValue))) {
+      const r1 = parseInt(m[2], 10) - 1
+      const c1 = colToIndex(m[1])
+      const r2 = m[4] != null ? parseInt(m[4], 10) - 1 : r1
+      const c2 = m[3] != null ? colToIndex(m[3]) : c1
+      const top = Math.min(r1, r2), bottom = Math.max(r1, r2)
+      const left = Math.min(c1, c2), right = Math.max(c1, c2)
+      const rangeKey = `${top}-${left}-${bottom}-${right}`
+      let color = seen.get(rangeKey)
+      if (!color) { color = REF_COLORS[idx % REF_COLORS.length]; seen.set(rangeKey, color); idx++ }
+      for (let r = top; r <= bottom; r++)
+        for (let c = left; c <= right; c++) map.set(cellKey(r, c), color)
+    }
+    return map
+  }, [editing, editValue])
+
   const selectCell = useCallback((row: number, col: number) => {
     anchorRef.current = { row, col }
     setSelected({ row, col })
@@ -660,9 +693,24 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     return t !== '' && /^-?\$?[\d,]*\.?\d+%?$/.test(t)
   }
 
-  // AutoSum: =SUM() over the contiguous numbers above the cell, else to its left.
+  // AutoSum. With a highlighted range: sum exactly those cells and drop the
+  // result in the first blank cell below the selection. With a single cell:
+  // sum the contiguous numbers above it (else to its left).
   const autoSum = () => {
     if (!canEdit) return
+    if (isMulti) {
+      const formula = `=SUM(${colLabel(norm.left)}${norm.top + 1}:${colLabel(norm.right)}${norm.bottom + 1})`
+      let targetRow = norm.bottom + 1
+      while (targetRow < MAX_ROW_COUNT && (cellsRef.current[cellKey(targetRow, norm.left)] ?? '') !== '') targetRow++
+      if (targetRow >= sizeRef.current.rowCount) {
+        const n = targetRow + 1
+        setRowCount(n)
+        sizeRef.current = { ...sizeRef.current, rowCount: n }
+      }
+      queueCell(targetRow, norm.left, formula, formatsRef.current[cellKey(targetRow, norm.left)] ?? null)
+      selectCell(targetRow, norm.left)
+      return
+    }
     const { row, col } = selected
     let top = row
     while (top - 1 >= 0 && isNumericCell(top - 1, col)) top--
@@ -1148,16 +1196,24 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                   const shown = displayMap.get(`${r},${c}`) ?? value
                   const fmt = formats[key]
                   const isErrCell = shown.startsWith('#') && value.startsWith('=')
+                  const refColor = refCellColors.get(key)
                   const textStyle: CSSProperties = {
                     ...cellTextStyle(fmt),
                     justifyContent: fmt?.align === 'center' ? 'center' : fmt?.align === 'right' ? 'flex-end' : 'flex-start',
                   }
                   if (isErrCell) textStyle.color = '#dc2626'
+                  const tdStyle: CSSProperties = { height: rowH(r) }
+                  if (fmt?.bg) tdStyle.backgroundColor = fmt.bg
+                  if (refColor) {
+                    tdStyle.backgroundColor = hexA(refColor, 0.12)
+                    tdStyle.boxShadow = `inset 0 0 0 2px ${refColor}`
+                    tdStyle.zIndex = 2
+                  }
                   return (
                     <td
                       key={c}
                       data-rc={`${r}-${c}`}
-                      style={{ height: rowH(r), ...(fmt?.bg ? { backgroundColor: fmt.bg } : {}) }}
+                      style={tdStyle}
                       className={clsx(
                         'border border-gray-200 dark:border-gray-800 px-0 py-0 relative align-middle',
                         inRange && isMulti && !isSel && 'bg-amazon-blue/10 dark:bg-amazon-blue/20',
