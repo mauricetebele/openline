@@ -20,6 +20,7 @@ import {
   Plus, PlusCircle, Search, ArrowRightLeft, Settings, History,
   Undo2, Upload, BookOpen, TrendingUp, Archive, CreditCard, FolderOpen, Brain, AlertCircle, Mail,
   Sparkles, Receipt, Ban, Wrench, KeyRound, MessageSquare, Hash, Activity, Bot, Bell, ShoppingBasket,
+  Table2,
 } from 'lucide-react'
 
 /**
@@ -92,6 +93,7 @@ const NAV_ITEMS: NavTopItem[] = [
       { href: '/inventory/events',    label: 'Transaction History', icon: History },
       { href: '/inventory/migrate',   label: 'Migration Tool',      icon: Upload },
       { href: '/warehouse-supplies',  label: 'Warehouse Supplies',  icon: Boxes },
+      { href: '/active-sheets',       label: 'ActiveSheets',        icon: Table2 },
       { href: '/legacy-po',           label: 'Legacy PO Data',      icon: Archive },
       { href: '/legacy-invoices',     label: 'Legacy Invoices',     icon: FileText },
     ],
