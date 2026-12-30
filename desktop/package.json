@@ -35,7 +35,10 @@
       "target": ["dmg"],
       "icon": "build/icon.png",
       "category": "public.app-category.business",
-      "identity": null,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "artifactName": "OpenLine-${version}.${ext}"
     },
     "dmg": {
