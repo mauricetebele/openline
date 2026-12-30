@@ -62,8 +62,11 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const draggingRef = useRef(false)
   const anchorRef = useRef({ row: 0, col: 0 })
   const cellInputRef = useRef<HTMLInputElement | null>(null)
-  // Custom column widths + the "marching ants" copied range (null = nothing copied).
+  // Custom column widths / row heights + the "marching ants" copied range.
   const [colWidths, setColWidths] = useState<Record<number, number>>({})
+  const [rowHeights, setRowHeights] = useState<Record<number, number>>({})
+  const rowH = useCallback((r: number) => rowHeights[r] ?? 32, [rowHeights])
+  const resizeRowRef = useRef<{ row: number; startY: number; startH: number } | null>(null)
   const [clip, setClip] = useState<{ top: number; left: number; bottom: number; right: number } | null>(null)
   const [antsBox, setAntsBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   const resizeRef = useRef<{ col: number; startX: number; startW: number } | null>(null)
@@ -289,7 +292,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     const b = br.getBoundingClientRect()
     setAntsBox({ left: a.left - wr.left, top: a.top - wr.top, width: b.right - a.left, height: b.bottom - a.top })
   }, [clip])
-  useEffect(() => { measureAnts() }, [measureAnts, colWidths, rowCount, colCount])
+  useEffect(() => { measureAnts() }, [measureAnts, colWidths, rowHeights, rowCount, colCount])
 
   const clearRange = useCallback(() => {
     if (!canEditRef.current) return
@@ -319,15 +322,15 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     if (!editing) gridRef.current?.focus()
   }, [selected.row, selected.col, editing])
 
-  // Column resize drag (dragging the right edge of a column header).
+  // Column / row resize drag (dragging a header's right / bottom edge).
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
-      const rz = resizeRef.current
-      if (!rz) return
-      const w = Math.max(44, rz.startW + (e.clientX - rz.startX))
-      setColWidths((prev) => ({ ...prev, [rz.col]: w }))
+      const cz = resizeRef.current
+      if (cz) { setColWidths((prev) => ({ ...prev, [cz.col]: Math.max(44, cz.startW + (e.clientX - cz.startX)) })); return }
+      const rz = resizeRowRef.current
+      if (rz) setRowHeights((prev) => ({ ...prev, [rz.row]: Math.max(20, rz.startH + (e.clientY - rz.startY)) }))
     }
-    const onUp = () => { resizeRef.current = null; document.body.style.cursor = '' }
+    const onUp = () => { resizeRef.current = null; resizeRowRef.current = null; document.body.style.cursor = '' }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
     return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
@@ -341,6 +344,11 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     }
     setColWidths((prev) => ({ ...prev, [c]: Math.min(460, Math.max(60, max * 8 + 24)) }))
   }, [cells])
+
+  // Auto-fit a row back to the default single-line height.
+  const autofitRow = useCallback((r: number) => {
+    setRowHeights((prev) => { const next = { ...prev }; delete next[r]; return next })
+  }, [])
 
   const selectCol = useCallback((c: number, extend: boolean) => {
     const last = sizeRef.current.rowCount - 1
@@ -775,13 +783,19 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
               <tr key={r} className={r === 0 ? 'bg-slate-50 dark:bg-gray-900/50' : ''}>
                 <th
                   onMouseDown={(e) => { e.preventDefault(); selectRow(r, e.shiftKey) }}
-                  title="Click to select row"
+                  title="Click to select row · drag bottom edge to resize · double-click edge to auto-fit"
+                  style={{ height: rowH(r) }}
                   className={clsx(
-                    'sticky left-0 z-10 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium cursor-pointer',
+                    'relative sticky left-0 z-10 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-400 font-medium cursor-pointer',
                     rowSel && 'bg-amazon-blue/20 dark:bg-amazon-blue/30 text-amazon-blue',
                   )}
                 >
                   {r + 1}
+                  <span
+                    onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); resizeRowRef.current = { row: r, startY: e.clientY, startH: rowH(r) }; document.body.style.cursor = 'row-resize' }}
+                    onDoubleClick={(e) => { e.preventDefault(); e.stopPropagation(); autofitRow(r) }}
+                    className="absolute left-0 bottom-0 w-full h-1.5 cursor-row-resize hover:bg-amazon-blue/50"
+                  />
                 </th>
                 {Array.from({ length: colCount }, (_, c) => {
                   const key = cellKey(r, c)
@@ -792,8 +806,9 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                     <td
                       key={c}
                       data-rc={`${r}-${c}`}
+                      style={{ height: rowH(r) }}
                       className={clsx(
-                        'border border-gray-200 dark:border-gray-800 px-0 py-0 h-8 relative',
+                        'border border-gray-200 dark:border-gray-800 px-0 py-0 relative align-middle',
                         inRange && isMulti && !isSel && 'bg-amazon-blue/10 dark:bg-amazon-blue/20',
                         isSel && 'ring-2 ring-inset ring-amazon-blue z-[1]',
                         r === 0 && 'font-semibold',
@@ -824,7 +839,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                         <input
                           ref={cellInputRef}
                           autoFocus
-                          className="w-full h-8 px-2 text-sm outline-none bg-white dark:bg-gray-950"
+                          className="w-full h-full min-h-[30px] px-2 text-sm outline-none bg-white dark:bg-gray-950"
                           value={editing ? editValue : value}
                           onChange={(e) => { setEditing(true); setEditValue(e.target.value) }}
                           onBlur={() => commitEdit(editing ? editValue : value, 'none')}
@@ -871,7 +886,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                           }}
                         />
                       ) : (
-                        <div className="px-2 h-8 flex items-center truncate">{value}</div>
+                        <div className="px-2 h-full flex items-center truncate">{value}</div>
                       )}
                     </td>
                   )
