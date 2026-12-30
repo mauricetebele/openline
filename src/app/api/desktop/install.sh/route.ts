@@ -31,8 +31,14 @@ cp -R "$MP/$APP" "/Applications/"
 hdiutil detach "$MP" >/dev/null || true
 rm -rf "$TMP"
 
-# Strip any quarantine flag just in case, then launch.
-xattr -dr com.apple.quarantine "/Applications/$APP" 2>/dev/null || true
+# Clear all extended attributes (quarantine etc.) and give the app a fresh local
+# ad-hoc signature. On Apple Silicon + recent macOS, an unsigned/invalidly signed
+# app is blocked ("malware/damaged") even without quarantine; a local ad-hoc
+# re-sign makes macOS trust and run it — no Apple Developer account needed.
+echo "Preparing the app to run on this Mac…"
+xattr -cr "/Applications/$APP" 2>/dev/null || true
+codesign --force --deep --sign - "/Applications/$APP" 2>/dev/null || true
+
 open "/Applications/$APP"
 echo ""
 echo "✅ Open Line Chat is installed in your Applications folder and running."
