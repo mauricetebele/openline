@@ -109,7 +109,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
       const cells = await tx.activeSheetCell.findMany({
         where: { sheetId: params.id },
-        select: { row: true, col: true, value: true, version: true },
+        select: { row: true, col: true, value: true, format: true, version: true },
       })
 
       return {

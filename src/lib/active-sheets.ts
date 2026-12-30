@@ -16,6 +16,7 @@ export const MAX_ROW_COUNT = 2000
 export const MAX_COL_COUNT = 50
 export const MAX_SHEET_NAME = 120
 export const MAX_CELL_VALUE = 4000
+export const MAX_CELL_FORMAT = 600
 export const MAX_PATCHES_PER_SAVE = 5000
 export const PRESENCE_WINDOW_MS = 12_000
 export const POLL_INTERVAL_MS = 1000
@@ -38,12 +39,16 @@ export type CellPatch = {
   row: number
   col: number
   value: string
+  // undefined = leave the cell's existing format untouched (plain text edit);
+  // null = clear formatting; string = a JSON-encoded CellFormat.
+  format?: string | null
 }
 
 export type StoredCell = {
   row: number
   col: number
   value: string
+  format: string | null
   version: number
   updatedAt: number
   updatedById: string | null
@@ -116,6 +121,15 @@ export function sanitizeCellValue(raw: unknown): string {
   return value.length > MAX_CELL_VALUE ? value.slice(0, MAX_CELL_VALUE) : value
 }
 
+/** A JSON-encoded cell format string, length-capped; null (or empty "{}") clears. */
+export function sanitizeCellFormat(raw: unknown): string | null {
+  if (raw == null) return null
+  const value = String(raw)
+  if (!value || value === '{}' || value.length > MAX_CELL_FORMAT) return null
+  try { if (!Object.keys(JSON.parse(value)).length) return null } catch { return null }
+  return value
+}
+
 export function parseCellPatches(
   raw: unknown,
   rowCount: number,
@@ -134,12 +148,16 @@ export function parseCellPatches(
     }
     const key = cellKey(row, col)
     const value = sanitizeCellValue((item as CellPatch).value)
+    const hasFormat = Object.prototype.hasOwnProperty.call(item, 'format')
+    const patch: CellPatch = hasFormat
+      ? { row, col, value, format: sanitizeCellFormat((item as CellPatch).format) }
+      : { row, col, value }
     if (seen.has(key)) {
       const idx = patches.findIndex((p) => p.row === row && p.col === col)
-      if (idx >= 0) patches[idx] = { row, col, value }
+      if (idx >= 0) patches[idx] = patch
     } else {
       seen.add(key)
-      patches.push({ row, col, value })
+      patches.push(patch)
     }
   }
   return { ok: true, patches }
@@ -170,9 +188,11 @@ export function applyCellPatches(
   for (const patch of patches) {
     const key = cellKey(patch.row, patch.col)
     const prev = map.get(key)
-    if ((prev?.value ?? '') === patch.value) continue
+    // format undefined on a patch means "leave the existing format".
+    const nextFormat = patch.format === undefined ? (prev?.format ?? null) : patch.format
+    if ((prev?.value ?? '') === patch.value && (prev?.format ?? null) === nextFormat) continue
     version += 1
-    if (patch.value === '') {
+    if (patch.value === '' && !nextFormat) {
       if (prev) {
         map.delete(key)
         deleted.push({ row: patch.row, col: patch.col })
@@ -183,6 +203,7 @@ export function applyCellPatches(
       row: patch.row,
       col: patch.col,
       value: patch.value,
+      format: nextFormat,
       version,
       updatedAt: opts.now,
       updatedById: opts.userId,

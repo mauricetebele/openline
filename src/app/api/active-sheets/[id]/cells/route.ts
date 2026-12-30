@@ -60,13 +60,14 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
       const existing = await tx.activeSheetCell.findMany({
         where: { sheetId: params.id },
-        select: { row: true, col: true, value: true, version: true, updatedAt: true, updatedById: true },
+        select: { row: true, col: true, value: true, format: true, version: true, updatedAt: true, updatedById: true },
       })
       const merged = applyCellPatches(
         existing.map((c) => ({
           row: c.row,
           col: c.col,
           value: c.value,
+          format: c.format,
           version: c.version,
           updatedAt: c.updatedAt.getTime(),
           updatedById: c.updatedById,
@@ -85,6 +86,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
           where: { sheetId_row_col: { sheetId: params.id, row: cell.row, col: cell.col } },
           update: {
             value: cell.value,
+            format: cell.format,
             version: cell.version,
             updatedAt: new Date(cell.updatedAt),
             updatedById: cell.updatedById,
@@ -94,6 +96,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
             row: cell.row,
             col: cell.col,
             value: cell.value,
+            format: cell.format,
             version: cell.version,
             updatedById: cell.updatedById,
           },
@@ -120,7 +123,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         version,
         rowCount,
         colCount,
-        changed: merged.changed.map((c) => ({ row: c.row, col: c.col, value: c.value, version: c.version })),
+        changed: merged.changed.map((c) => ({ row: c.row, col: c.col, value: c.value, format: c.format, version: c.version })),
         deleted: merged.deleted,
       }
     })

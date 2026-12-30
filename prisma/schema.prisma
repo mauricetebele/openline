@@ -4210,6 +4210,7 @@ model ActiveSheetCell {
   row         Int
   col         Int
   value       String      @db.Text
+  format      String?     @db.Text
   version     Int         @default(1)
   updatedAt   DateTime    @default(now())
   updatedById String?

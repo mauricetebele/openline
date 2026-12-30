@@ -1,10 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ArrowLeft, Download, Loader2, Plus, Share2, Trash2, Upload, Users,
+  Bold, Italic, Underline, Strikethrough, AlignLeft, AlignCenter, AlignRight,
+  Sigma, Baseline, PaintBucket, Eraser,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
@@ -20,6 +23,72 @@ import {
 } from '@/lib/active-sheets'
 import { buildDisplayMap } from '@/lib/active-sheets-formula'
 
+// Per-cell text formatting. Stored as a compact JSON blob in active_sheet_cells.format.
+type CellFormat = {
+  b?: boolean          // bold
+  i?: boolean          // italic
+  u?: boolean          // underline
+  s?: boolean          // strikethrough
+  ff?: string          // font-family key (see FONTS)
+  fs?: number          // font size (px)
+  color?: string       // text color
+  bg?: string          // fill color
+  align?: 'left' | 'center' | 'right'
+}
+
+const FONTS: Record<string, string> = {
+  sans: 'ui-sans-serif, system-ui, sans-serif',
+  serif: 'Georgia, "Times New Roman", serif',
+  mono: 'ui-monospace, Menlo, Consolas, monospace',
+  arial: 'Arial, Helvetica, sans-serif',
+  georgia: 'Georgia, serif',
+  times: '"Times New Roman", Times, serif',
+  courier: '"Courier New", Courier, monospace',
+  verdana: 'Verdana, Geneva, sans-serif',
+}
+const FONT_OPTIONS: Array<[string, string]> = [
+  ['', 'Default'], ['sans', 'Sans'], ['serif', 'Serif'], ['mono', 'Mono'],
+  ['arial', 'Arial'], ['georgia', 'Georgia'], ['times', 'Times'], ['courier', 'Courier'], ['verdana', 'Verdana'],
+]
+const FONT_SIZES = [10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32]
+const SWATCHES = ['#000000', '#dc2626', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#db2777', '#6b7280', '#ffffff']
+
+function parseFormat(raw?: string | null): CellFormat | null {
+  if (!raw) return null
+  try {
+    const o = JSON.parse(raw)
+    return o && typeof o === 'object' && Object.keys(o).length ? (o as CellFormat) : null
+  } catch { return null }
+}
+function normalizeFormat(f: CellFormat): CellFormat | null {
+  const out: CellFormat = {}
+  if (f.b) out.b = true
+  if (f.i) out.i = true
+  if (f.u) out.u = true
+  if (f.s) out.s = true
+  if (f.ff) out.ff = f.ff
+  if (f.fs) out.fs = f.fs
+  if (f.color) out.color = f.color
+  if (f.bg) out.bg = f.bg
+  if (f.align && f.align !== 'left') out.align = f.align
+  return Object.keys(out).length ? out : null
+}
+function serializeFormat(f: CellFormat | null): string | null {
+  return f ? JSON.stringify(f) : null
+}
+function cellTextStyle(f?: CellFormat): CSSProperties {
+  if (!f) return {}
+  const s: CSSProperties = {}
+  if (f.b) s.fontWeight = 700
+  if (f.i) s.fontStyle = 'italic'
+  const deco = [f.u ? 'underline' : '', f.s ? 'line-through' : ''].filter(Boolean).join(' ')
+  if (deco) s.textDecoration = deco
+  if (f.ff) s.fontFamily = FONTS[f.ff] ?? f.ff
+  if (f.fs) s.fontSize = f.fs
+  if (f.color) s.color = f.color
+  return s
+}
+
 type Access = 'OWNER' | 'EDIT' | 'VIEW'
 type SaveState = 'saved' | 'saving' | 'unsaved' | 'error'
 type ShareRow = { userId: string; name: string; email: string; permission: 'VIEW' | 'EDIT' }
@@ -34,13 +103,60 @@ function cellsToMap(cells: Array<{ row: number; col: number; value: string }>): 
   return map
 }
 
+function FmtBtn({ active, onClick, title, children }: { active: boolean; onClick: () => void; title: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onClick}
+      className={clsx(
+        'inline-flex items-center justify-center rounded px-1.5 py-1 transition-colors',
+        active
+          ? 'bg-amazon-blue/20 text-amazon-blue'
+          : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800',
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+function formatsFromCells(cells: Array<{ row: number; col: number; format?: string | null }>): Record<string, CellFormat> {
+  const map: Record<string, CellFormat> = {}
+  for (const c of cells) {
+    const f = parseFormat(c.format)
+    if (f) map[cellKey(c.row, c.col)] = f
+  }
+  return map
+}
+
+// Sync returns a full snapshot, so rebuild formats from it while keeping any
+// cell with a pending local change (or the one being edited) untouched.
+function mergeRemoteFormats(
+  local: Record<string, CellFormat>,
+  remote: Array<{ row: number; col: number; format?: string | null }>,
+  opts: { pendingKeys: Iterable<string>; editingKey?: string | null },
+): Record<string, CellFormat> {
+  const pending = new Set(opts.pendingKeys)
+  if (opts.editingKey) pending.add(opts.editingKey)
+  const next: Record<string, CellFormat> = {}
+  for (const k of pending) if (local[k]) next[k] = local[k]
+  for (const c of remote) {
+    const key = cellKey(c.row, c.col)
+    if (pending.has(key)) continue
+    const f = parseFormat(c.format)
+    if (f) next[key] = f
+  }
+  return next
+}
+
 export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const gridRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingRef = useRef<Map<string, { row: number; col: number; value: string }>>(new Map())
+  const pendingRef = useRef<Map<string, { row: number; col: number; value: string; format?: string | null }>>(new Map())
   const editingKeyRef = useRef<string | null>(null)
   const versionRef = useRef(1)
   const canEditRef = useRef(false)
@@ -57,6 +173,9 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const [rowCount, setRowCount] = useState(40)
   const [colCount, setColCount] = useState(8)
   const [cells, setCells] = useState<Record<string, string>>({})
+  const [formats, setFormats] = useState<Record<string, CellFormat>>({})
+  const cellsRef = useRef<Record<string, string>>({})
+  const formatsRef = useRef<Record<string, CellFormat>>({})
   const [selected, setSelected] = useState({ row: 0, col: 0 })
   // Excel-style rectangular selection (anchor = where the drag/extend started).
   const [range, setRange] = useState({ r1: 0, c1: 0, r2: 0, c2: 0 })
@@ -88,6 +207,8 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const [shareDraft, setShareDraft] = useState<Record<string, 'VIEW' | 'EDIT' | ''>>({})
 
   canEditRef.current = canEdit
+  cellsRef.current = cells
+  formatsRef.current = formats
   sizeRef.current = { rowCount, colCount }
   editingKeyRef.current = editing ? cellKey(selected.row, selected.col) : null
 
@@ -100,7 +221,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     colCount: number
     version: number
     ownerName?: string
-    cells: Array<{ row: number; col: number; value: string }>
+    cells: Array<{ row: number; col: number; value: string; format?: string | null }>
     shares?: ShareRow[]
     viewers?: Viewer[]
   }, replaceCells: boolean) => {
@@ -120,6 +241,10 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
         pendingKeys: Array.from(pendingRef.current.keys()),
         editingKey: editingKeyRef.current,
       }))
+      setFormats((prev) => mergeRemoteFormats(prev, data.cells, {
+        pendingKeys: Array.from(pendingRef.current.keys()),
+        editingKey: editingKeyRef.current,
+      }))
     }
   }, [])
 
@@ -135,6 +260,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
       if (!res.ok) throw new Error(data.error || 'Could not open sheet')
       setSetupRequired(false)
       setCells(cellsToMap(data.cells ?? []))
+      setFormats(formatsFromCells(data.cells ?? []))
       applySheet(data, false)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open sheet')
@@ -188,20 +314,32 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     }
   }, [sheetId])
 
-  const queuePatch = useCallback((row: number, col: number, value: string) => {
+  // Write a cell's full state (value + format) and queue it for save.
+  const queueCell = useCallback((row: number, col: number, value: string, format: CellFormat | null) => {
     if (!canEditRef.current) return
+    const key = cellKey(row, col)
     setCells((prev) => {
       const next = { ...prev }
-      const key = cellKey(row, col)
       if (value) next[key] = value
       else delete next[key]
       return next
     })
-    pendingRef.current.set(cellKey(row, col), { row, col, value })
+    setFormats((prev) => {
+      const next = { ...prev }
+      if (format) next[key] = format
+      else delete next[key]
+      return next
+    })
+    pendingRef.current.set(key, { row, col, value, format: serializeFormat(format) })
     setSaveState('unsaved')
     if (saveTimer.current) clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => { flushSave() }, AUTOSAVE_DEBOUNCE_MS)
   }, [flushSave])
+
+  // A plain content edit/clear — keeps the cell's existing formatting.
+  const queuePatch = useCallback((row: number, col: number, value: string) => {
+    queueCell(row, col, value, formatsRef.current[cellKey(row, col)] ?? null)
+  }, [queueCell])
 
   useEffect(() => {
     const onHide = () => { if (pendingRef.current.size) flushSave() }
@@ -259,6 +397,17 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     () => buildDisplayMap((r, c) => cells[cellKey(r, c)] ?? '', rowCount, colCount),
     [cells, rowCount, colCount],
   )
+
+  // Apply a formatting change across the current selection (values preserved).
+  const applyFormat = useCallback((mut: (f: CellFormat) => CellFormat) => {
+    if (!canEditRef.current) return
+    for (let r = norm.top; r <= norm.bottom; r++)
+      for (let c = norm.left; c <= norm.right; c++) {
+        const key = cellKey(r, c)
+        const next = normalizeFormat(mut({ ...(formatsRef.current[key] ?? {}) }))
+        queueCell(r, c, cellsRef.current[key] ?? '', next)
+      }
+  }, [norm, queueCell])
 
   const selectCell = useCallback((row: number, col: number) => {
     anchorRef.current = { row, col }
@@ -485,6 +634,52 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   }, [flushSave, range.r1, range.r2, range.c1, range.c2])
 
   // Shift+Arrow extends the selection from the anchor; plain Arrow moves.
+  // ── Formatting toolbar state + actions ──────────────────────────────────────
+  const selFmt: CellFormat = formats[cellKey(selected.row, selected.col)] ?? {}
+  const toggleMark = (m: 'b' | 'i' | 'u' | 's') => applyFormat((f) => ({ ...f, [m]: !selFmt[m] }))
+  const setAlign = (a: 'left' | 'center' | 'right') => applyFormat((f) => ({ ...f, align: f.align === a ? undefined : a }))
+  const setFont = (ff: string) => applyFormat((f) => ({ ...f, ff: ff || undefined }))
+  const setSize = (fs: number) => applyFormat((f) => ({ ...f, fs: fs || undefined }))
+  const setColor = (color: string) => applyFormat((f) => ({ ...f, color: color || undefined }))
+  const setBg = (bg: string) => applyFormat((f) => ({ ...f, bg: bg || undefined }))
+  const clearFormatting = () => applyFormat(() => ({}))
+
+  // Handle Ctrl/Cmd+B / I / U from anywhere (grid or while editing a cell).
+  const handleFormatShortcut = (e: React.KeyboardEvent): boolean => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || !canEdit) return false
+    const k = e.key.toLowerCase()
+    if (k === 'b') { e.preventDefault(); toggleMark('b'); return true }
+    if (k === 'i') { e.preventDefault(); toggleMark('i'); return true }
+    if (k === 'u') { e.preventDefault(); toggleMark('u'); return true }
+    return false
+  }
+
+  const isNumericCell = (r: number, c: number): boolean => {
+    const v = displayMap.get(`${r},${c}`) ?? cellsRef.current[cellKey(r, c)] ?? ''
+    const t = v.trim()
+    return t !== '' && /^-?\$?[\d,]*\.?\d+%?$/.test(t)
+  }
+
+  // AutoSum: =SUM() over the contiguous numbers above the cell, else to its left.
+  const autoSum = () => {
+    if (!canEdit) return
+    const { row, col } = selected
+    let top = row
+    while (top - 1 >= 0 && isNumericCell(top - 1, col)) top--
+    if (top < row) {
+      queueCell(row, col, `=SUM(${colLabel(col)}${top + 1}:${colLabel(col)}${row})`, formatsRef.current[cellKey(row, col)] ?? null)
+      return
+    }
+    let left = col
+    while (left - 1 >= 0 && isNumericCell(row, left - 1)) left--
+    if (left < col) {
+      queueCell(row, col, `=SUM(${colLabel(left)}${row + 1}:${colLabel(col - 1)}${row + 1})`, formatsRef.current[cellKey(row, col)] ?? null)
+      return
+    }
+    selectCell(row, col)
+    startEdit('=SUM(')
+  }
+
   const arrow = (e: React.KeyboardEvent, dr: number, dc: number) => {
     e.preventDefault()
     if (e.shiftKey) {
@@ -503,6 +698,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
       e.preventDefault(); anchorRef.current = { row: 0, col: 0 }
       setRange({ r1: 0, c1: 0, r2: sizeRef.current.rowCount - 1, c2: sizeRef.current.colCount - 1 }); return
     }
+    if (handleFormatShortcut(e)) return
     if (e.key === 'ArrowUp') arrow(e, -1, 0)
     else if (e.key === 'ArrowDown') arrow(e, 1, 0)
     else if (e.key === 'ArrowLeft') arrow(e, 0, -1)
@@ -567,6 +763,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     setRowCount(data.rowCount)
     setColCount(data.colCount)
     setCells(cellsToMap(data.cells ?? []))
+    setFormats(formatsFromCells(data.cells ?? []))
     setSelected((prev) => ({
       row: Math.min(prev.row, data.rowCount - 1),
       col: Math.min(prev.col, data.colCount - 1),
@@ -586,6 +783,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     versionRef.current = data.version
     setRowCount(data.rowCount)
     setCells(cellsToMap(data.cells ?? []))
+    setFormats(formatsFromCells(data.cells ?? []))
   }
 
   async function addCol() {
@@ -601,6 +799,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     versionRef.current = data.version
     setColCount(data.colCount)
     setCells(cellsToMap(data.cells ?? []))
+    setFormats(formatsFromCells(data.cells ?? []))
   }
 
   function exportGrid(kind: 'csv' | 'xlsx') {
@@ -637,6 +836,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
       setRowCount(data.rowCount)
       setColCount(data.colCount)
       setCells(cellsToMap(data.cells ?? []))
+      setFormats(formatsFromCells(data.cells ?? []))
       toast.success('Imported')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Import failed')
@@ -815,6 +1015,57 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
         </span>
       </div>
 
+      {canEdit && (
+        <div className="border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 px-3 sm:px-4 py-1.5 flex items-center gap-1 overflow-x-auto">
+          {/* Selection lives in React state, so toolbar focus changes don't lose it. */}
+          <select
+            className="input !py-1 !px-1.5 text-xs !w-auto"
+            title="Font"
+            value={selFmt.ff ?? ''}
+            onChange={(e) => setFont(e.target.value)}
+            style={{ fontFamily: selFmt.ff ? FONTS[selFmt.ff] : undefined }}
+          >
+            {FONT_OPTIONS.map(([k, label]) => (
+              <option key={k} value={k} style={{ fontFamily: k ? FONTS[k] : undefined }}>{label}</option>
+            ))}
+          </select>
+          <select
+            className="input !py-1 !px-1.5 text-xs !w-auto"
+            title="Font size"
+            value={selFmt.fs ?? 14}
+            onChange={(e) => setSize(Number(e.target.value))}
+          >
+            {FONT_SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+          <div className="w-px h-5 bg-gray-200 dark:bg-gray-700 mx-0.5" />
+          <FmtBtn active={!!selFmt.b} onClick={() => toggleMark('b')} title="Bold (⌘/Ctrl+B)"><Bold className="h-3.5 w-3.5" /></FmtBtn>
+          <FmtBtn active={!!selFmt.i} onClick={() => toggleMark('i')} title="Italic (⌘/Ctrl+I)"><Italic className="h-3.5 w-3.5" /></FmtBtn>
+          <FmtBtn active={!!selFmt.u} onClick={() => toggleMark('u')} title="Underline (⌘/Ctrl+U)"><Underline className="h-3.5 w-3.5" /></FmtBtn>
+          <FmtBtn active={!!selFmt.s} onClick={() => toggleMark('s')} title="Strikethrough"><Strikethrough className="h-3.5 w-3.5" /></FmtBtn>
+          <div className="w-px h-5 bg-gray-200 dark:bg-gray-700 mx-0.5" />
+          <label className="btn-ghost !py-1 !px-1.5 cursor-pointer relative" title="Text color">
+            <Baseline className="h-3.5 w-3.5" style={{ color: selFmt.color }} />
+            <input type="color" className="absolute inset-0 opacity-0 cursor-pointer" value={selFmt.color ?? '#000000'} onChange={(e) => setColor(e.target.value)} />
+          </label>
+          <label className="btn-ghost !py-1 !px-1.5 cursor-pointer relative" title="Fill color">
+            <PaintBucket className="h-3.5 w-3.5" style={{ color: selFmt.bg }} />
+            <input type="color" className="absolute inset-0 opacity-0 cursor-pointer" value={selFmt.bg ?? '#ffffff'} onChange={(e) => setBg(e.target.value)} />
+          </label>
+          <button type="button" className="btn-ghost !py-1 !px-1 text-[10px] text-gray-500" title="No fill" onClick={() => setBg('')}>none</button>
+          <div className="w-px h-5 bg-gray-200 dark:bg-gray-700 mx-0.5" />
+          <FmtBtn active={selFmt.align === 'left' || !selFmt.align} onClick={() => setAlign('left')} title="Align left"><AlignLeft className="h-3.5 w-3.5" /></FmtBtn>
+          <FmtBtn active={selFmt.align === 'center'} onClick={() => setAlign('center')} title="Align center"><AlignCenter className="h-3.5 w-3.5" /></FmtBtn>
+          <FmtBtn active={selFmt.align === 'right'} onClick={() => setAlign('right')} title="Align right"><AlignRight className="h-3.5 w-3.5" /></FmtBtn>
+          <div className="w-px h-5 bg-gray-200 dark:bg-gray-700 mx-0.5" />
+          <button type="button" className="btn-ghost !py-1 !px-2 text-xs font-semibold" title="AutoSum" onClick={autoSum}>
+            <Sigma className="h-3.5 w-3.5" /> Sum
+          </button>
+          <button type="button" className="btn-ghost !py-1 !px-1.5" title="Clear formatting" onClick={clearFormatting}>
+            <Eraser className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <div
         ref={gridRef}
         tabIndex={0}
@@ -895,11 +1146,18 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                   const inRange = r >= norm.top && r <= norm.bottom && c >= norm.left && c <= norm.right
                   const value = cells[key] ?? ''
                   const shown = displayMap.get(`${r},${c}`) ?? value
+                  const fmt = formats[key]
+                  const isErrCell = shown.startsWith('#') && value.startsWith('=')
+                  const textStyle: CSSProperties = {
+                    ...cellTextStyle(fmt),
+                    justifyContent: fmt?.align === 'center' ? 'center' : fmt?.align === 'right' ? 'flex-end' : 'flex-start',
+                  }
+                  if (isErrCell) textStyle.color = '#dc2626'
                   return (
                     <td
                       key={c}
                       data-rc={`${r}-${c}`}
-                      style={{ height: rowH(r) }}
+                      style={{ height: rowH(r), ...(fmt?.bg ? { backgroundColor: fmt.bg } : {}) }}
                       className={clsx(
                         'border border-gray-200 dark:border-gray-800 px-0 py-0 relative align-middle',
                         inRange && isMulti && !isSel && 'bg-amazon-blue/10 dark:bg-amazon-blue/20',
@@ -941,6 +1199,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                           ref={cellInputRef}
                           autoFocus
                           className="w-full h-full min-h-[30px] px-2 text-sm outline-none bg-white dark:bg-gray-950"
+                          style={{ ...cellTextStyle(fmt), textAlign: fmt?.align ?? 'left' }}
                           value={editing ? editValue : value}
                           onChange={(e) => { setEditing(true); setEditValue(e.target.value) }}
                           onBlur={() => commitEdit(editing ? editValue : value, 'none')}
@@ -953,6 +1212,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                           }}
                           onKeyDown={(e) => {
                             const el = e.currentTarget
+                            if (handleFormatShortcut(e)) return
                             const extendArrow = (dr: number, dc: number) => {
                               e.preventDefault(); e.stopPropagation()
                               commitEdit(editing ? editValue : value, 'none')
@@ -988,10 +1248,8 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                         />
                       ) : (
                         <div
-                          className={clsx(
-                            'px-2 h-full flex items-center truncate',
-                            shown.startsWith('#') && value.startsWith('=') && 'text-red-600',
-                          )}
+                          className="px-2 h-full flex items-center truncate"
+                          style={textStyle}
                           title={value.startsWith('=') ? value : undefined}
                         >
                           {shown}

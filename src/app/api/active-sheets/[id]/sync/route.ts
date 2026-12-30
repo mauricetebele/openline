@@ -35,7 +35,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     const [cells, presence] = await Promise.all([
       prisma.activeSheetCell.findMany({
         where: { sheetId: params.id },
-        select: { row: true, col: true, value: true, version: true },
+        select: { row: true, col: true, value: true, format: true, version: true },
       }),
       prisma.activeSheetPresence.findMany({
         where: {
@@ -58,7 +58,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       canManage: canManageSheet(user.dbId, sheet!),
       unchanged: sheet!.version === since,
       full: true,
-      cells: cells.map((c) => ({ row: c.row, col: c.col, value: c.value, version: c.version })),
+      cells: cells.map((c) => ({ row: c.row, col: c.col, value: c.value, format: c.format, version: c.version })),
       viewers: presence
         .filter((p) => p.userId !== user.dbId)
         .map((p) => ({ id: p.user.id, name: p.user.name })),

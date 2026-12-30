@@ -40,7 +40,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     const [cells, shares, presence] = await Promise.all([
       prisma.activeSheetCell.findMany({
         where: { sheetId: params.id },
-        select: { row: true, col: true, value: true, version: true, updatedAt: true, updatedById: true },
+        select: { row: true, col: true, value: true, format: true, version: true, updatedAt: true, updatedById: true },
       }),
       prisma.activeSheetShare.findMany({
         where: { sheetId: params.id },
@@ -70,6 +70,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         row: c.row,
         col: c.col,
         value: c.value,
+        format: c.format,
         version: c.version,
         updatedAt: c.updatedAt.toISOString(),
         updatedById: c.updatedById,
