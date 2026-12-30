@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
-  Loader2, Plus, Table2, Trash2, Users, Pencil, Share2,
+  Loader2, Plus, Table2, Trash2, Users, Pencil, Share2, Link2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
@@ -248,6 +248,23 @@ function SheetTable({
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          className="p-1.5 rounded hover:bg-gray-100 text-gray-500"
+                          title="Copy link to share"
+                          onClick={() => {
+                            const url = `${window.location.origin}/active-sheets/${sheet.id}`
+                            if (navigator.clipboard?.writeText) {
+                              navigator.clipboard.writeText(url)
+                                .then(() => toast.success('Link copied — paste it in chat to share'))
+                                .catch(() => toast.error('Could not copy link'))
+                            } else {
+                              toast.error('Clipboard not available')
+                            }
+                          }}
+                        >
+                          <Link2 className="h-4 w-4" />
+                        </button>
                         {(sheet.permission === 'OWNER' || sheet.permission === 'EDIT') && (
                           <button type="button" className="p-1.5 rounded hover:bg-gray-100 text-gray-500" title="Rename" onClick={() => onRename(sheet)}>
                             <Pencil className="h-4 w-4" />

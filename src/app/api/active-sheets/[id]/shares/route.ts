@@ -12,6 +12,8 @@ import {
   loadSheetAccess,
   withActiveSheetsDb,
 } from '@/lib/active-sheets-db'
+import { getOrCreateConversation } from '@/lib/chat'
+import { notifyChatMessagePush } from '@/lib/chat-push'
 
 export const dynamic = 'force-dynamic'
 
@@ -83,6 +85,10 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
       }
     }
 
+    // Users who weren't shared before this save → they get a chat notification.
+    const alreadyShared = new Set(sheet!.shares.map((s) => s.userId))
+    const newlyAdded = cleaned.filter((s) => !alreadyShared.has(s.userId)).map((s) => s.userId)
+
     await prisma.$transaction(async (tx) => {
       await tx.activeSheetShare.deleteMany({ where: { sheetId: params.id } })
       if (cleaned.length) {
@@ -99,6 +105,31 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
         data: { version: { increment: 1 } },
       })
     })
+
+    // Best-effort: tell each newly-added teammate in chat, with a link that
+    // opens the sheet. Never let a notification failure break the share save.
+    if (newlyAdded.length) {
+      const senderName = sheet!.owner.name || 'A teammate'
+      const sheetUrl = `${req.nextUrl.origin}/active-sheets/${params.id}`
+      const bodyText = `📄 ${senderName} shared "${sheet!.name}" with you\n${sheetUrl}`
+      for (const toId of newlyAdded) {
+        try {
+          const conversationId = await getOrCreateConversation(user.dbId, toId)
+          await prisma.chatMessage.create({
+            data: { conversationId, senderId: user.dbId, kind: 'MESSAGE', body: bodyText },
+          })
+          await prisma.chatConversation.update({
+            where: { id: conversationId },
+            data: { lastMessageAt: new Date() },
+          })
+          await notifyChatMessagePush({
+            conversationId, senderId: user.dbId, senderName, body: bodyText, fallbackToUserId: toId,
+          }).catch(() => {})
+        } catch {
+          /* best-effort notification */
+        }
+      }
+    }
 
     const shares = await prisma.activeSheetShare.findMany({
       where: { sheetId: params.id },
