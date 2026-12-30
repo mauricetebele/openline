@@ -57,6 +57,11 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const [colCount, setColCount] = useState(8)
   const [cells, setCells] = useState<Record<string, string>>({})
   const [selected, setSelected] = useState({ row: 0, col: 0 })
+  // Excel-style rectangular selection (anchor = where the drag/extend started).
+  const [range, setRange] = useState({ r1: 0, c1: 0, r2: 0, c2: 0 })
+  const draggingRef = useRef(false)
+  const anchorRef = useRef({ row: 0, col: 0 })
+  const cellInputRef = useRef<HTMLInputElement | null>(null)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
   const [saveState, setSaveState] = useState<SaveState>('saved')
@@ -214,12 +219,60 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   }, [applySheet, loading, setupRequired, sheetId])
 
   const move = useCallback((dRow: number, dCol: number) => {
-    setSelected((prev) => ({
-      row: Math.min(sizeRef.current.rowCount - 1, Math.max(0, prev.row + dRow)),
-      col: Math.min(sizeRef.current.colCount - 1, Math.max(0, prev.col + dCol)),
-    }))
+    setSelected((prev) => {
+      const row = Math.min(sizeRef.current.rowCount - 1, Math.max(0, prev.row + dRow))
+      const col = Math.min(sizeRef.current.colCount - 1, Math.max(0, prev.col + dCol))
+      anchorRef.current = { row, col }
+      setRange({ r1: row, c1: col, r2: row, c2: col }) // moving collapses the selection
+      return { row, col }
+    })
     setEditing(false)
   }, [])
+
+  // Excel-style selection: normalized rectangle + helpers.
+  const norm = useMemo(() => ({
+    top: Math.min(range.r1, range.r2), bottom: Math.max(range.r1, range.r2),
+    left: Math.min(range.c1, range.c2), right: Math.max(range.c1, range.c2),
+  }), [range])
+  const isMulti = norm.top !== norm.bottom || norm.left !== norm.right
+
+  const selectCell = useCallback((row: number, col: number) => {
+    anchorRef.current = { row, col }
+    setSelected({ row, col })
+    setRange({ r1: row, c1: col, r2: row, c2: col })
+  }, [])
+  const extendTo = useCallback((row: number, col: number) => {
+    const a = anchorRef.current
+    setSelected({ row, col })
+    setRange({ r1: a.row, c1: a.col, r2: row, c2: col })
+    setEditing(false)
+  }, [])
+
+  // End any range drag when the mouse is released anywhere.
+  useEffect(() => {
+    const up = () => { draggingRef.current = false }
+    window.addEventListener('mouseup', up)
+    return () => window.removeEventListener('mouseup', up)
+  }, [])
+
+  // Keep the grid focused during a multi-cell selection so copy/delete/arrow work.
+  useEffect(() => { if (isMulti) gridRef.current?.focus() }, [isMulti])
+
+  const copySelection = useCallback(() => {
+    const lines: string[] = []
+    for (let r = norm.top; r <= norm.bottom; r++) {
+      const row: string[] = []
+      for (let c = norm.left; c <= norm.right; c++) row.push(cells[cellKey(r, c)] ?? '')
+      lines.push(row.join('\t'))
+    }
+    navigator.clipboard?.writeText(lines.join('\n')).catch(() => {})
+  }, [cells, norm])
+
+  const clearRange = useCallback(() => {
+    if (!canEditRef.current) return
+    for (let r = norm.top; r <= norm.bottom; r++)
+      for (let c = norm.left; c <= norm.right; c++) queuePatch(r, c, '')
+  }, [norm, queuePatch])
 
   const commitEdit = useCallback((value: string, after?: 'down' | 'right' | 'none') => {
     queuePatch(selected.row, selected.col, value)
@@ -236,17 +289,27 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     setEditing(true)
   }, [cells, selected.col, selected.row])
 
+  // The single active cell is a live, focused input with a blinking caret
+  // (Excel-style ready-to-type). Skipped during a multi-cell range selection.
   useEffect(() => {
-    if (!canEdit) return
+    if (!canEdit || isMulti) return
     setEditValue(cells[cellKey(selected.row, selected.col)] ?? '')
     setEditing(true)
-  }, [canEdit, selected.row, selected.col]) // eslint-disable-line react-hooks/exhaustive-deps
+    // Focus the active cell's input so the caret shows immediately.
+    requestAnimationFrame(() => {
+      const el = cellInputRef.current
+      if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n) } catch { /* */ } }
+    })
+  }, [canEdit, isMulti, selected.row, selected.col]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const applyPaste = useCallback(async (text: string) => {
     if (!canEditRef.current) return
     const grid = parseClipboardGrid(text)
     if (!grid.length) return
-    const pasted = patchesFromPaste(grid, selected.row, selected.col, sizeRef.current.rowCount, sizeRef.current.colCount)
+    // Paste anchored at the top-left of the current selection (Excel-style).
+    const anchorRow = Math.min(range.r1, range.r2)
+    const anchorCol = Math.min(range.c1, range.c2)
+    const pasted = patchesFromPaste(grid, anchorRow, anchorCol, sizeRef.current.rowCount, sizeRef.current.colCount)
     if (pasted.rowCount !== sizeRef.current.rowCount || pasted.colCount !== sizeRef.current.colCount) {
       setRowCount(pasted.rowCount)
       setColCount(pasted.colCount)
@@ -265,22 +328,38 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
     setSaveState('unsaved')
     if (saveTimer.current) clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => { flushSave() }, AUTOSAVE_DEBOUNCE_MS)
-  }, [flushSave, selected.col, selected.row])
+  }, [flushSave, range.r1, range.r2, range.c1, range.c2])
+
+  // Shift+Arrow extends the selection from the anchor; plain Arrow moves.
+  const arrow = (e: React.KeyboardEvent, dr: number, dc: number) => {
+    e.preventDefault()
+    if (e.shiftKey) {
+      const row = Math.min(sizeRef.current.rowCount - 1, Math.max(0, selected.row + dr))
+      const col = Math.min(sizeRef.current.colCount - 1, Math.max(0, selected.col + dc))
+      extendTo(row, col)
+    } else move(dr, dc)
+  }
 
   const onGridKeyDown = (e: React.KeyboardEvent) => {
-    if (editing) return
-    if (e.key === 'ArrowUp') { e.preventDefault(); move(-1, 0) }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); move(1, 0) }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); move(0, -1) }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); move(0, 1) }
+    if (editing && !isMulti) return
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); copySelection(); return }
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) {
+      e.preventDefault(); anchorRef.current = { row: 0, col: 0 }
+      setRange({ r1: 0, c1: 0, r2: sizeRef.current.rowCount - 1, c2: sizeRef.current.colCount - 1 }); return
+    }
+    if (e.key === 'ArrowUp') arrow(e, -1, 0)
+    else if (e.key === 'ArrowDown') arrow(e, 1, 0)
+    else if (e.key === 'ArrowLeft') arrow(e, 0, -1)
+    else if (e.key === 'ArrowRight') arrow(e, 0, 1)
     else if (e.key === 'Tab') { e.preventDefault(); move(0, e.shiftKey ? -1 : 1) }
     else if (e.key === 'Enter') { e.preventDefault(); move(1, 0) }
     else if (e.key === 'F2') { e.preventDefault(); startEdit() }
     else if ((e.key === 'Backspace' || e.key === 'Delete') && canEdit) {
       e.preventDefault()
-      queuePatch(selected.row, selected.col, '')
+      if (isMulti) clearRange(); else queuePatch(selected.row, selected.col, '')
     } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && canEdit) {
       e.preventDefault()
+      selectCell(selected.row, selected.col)
       startEdit(e.key)
     }
   }
@@ -585,7 +664,8 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
         tabIndex={0}
         onKeyDown={onGridKeyDown}
         onPaste={onPaste}
-        className="flex-1 overflow-auto outline-none bg-white dark:bg-gray-950"
+        onCopy={(e) => { if (isMulti) { e.preventDefault(); copySelection() } }}
+        className="flex-1 overflow-auto outline-none bg-white dark:bg-gray-950 select-none"
       >
         <table className="border-collapse text-sm min-w-full">
           <thead className="sticky top-0 z-10">
@@ -607,13 +687,15 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                 {Array.from({ length: colCount }, (_, c) => {
                   const key = cellKey(r, c)
                   const isSel = selected.row === r && selected.col === c
+                  const inRange = r >= norm.top && r <= norm.bottom && c >= norm.left && c <= norm.right
                   const value = cells[key] ?? ''
                   return (
                     <td
                       key={c}
                       className={clsx(
                         'border border-gray-200 dark:border-gray-800 px-0 py-0 h-8 relative',
-                        isSel && 'ring-2 ring-inset ring-amazon-blue',
+                        inRange && isMulti && !isSel && 'bg-amazon-blue/10 dark:bg-amazon-blue/20',
+                        isSel && 'ring-2 ring-inset ring-amazon-blue z-[1]',
                         r === 0 && 'font-semibold',
                       )}
                       onMouseDown={(e) => {
@@ -621,14 +703,25 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                         if (editing && (selected.row !== r || selected.col !== c)) {
                           commitEdit(editValue, 'none')
                         }
-                        setSelected({ row: r, col: c })
+                        if (e.shiftKey) {
+                          extendTo(r, c)
+                        } else {
+                          selectCell(r, c)
+                          draggingRef.current = true
+                          anchorRef.current = { row: r, col: c }
+                        }
                         setEditing(false)
-                        gridRef.current?.focus()
                       }}
-                      onDoubleClick={() => { setSelected({ row: r, col: c }); startEdit() }}
+                      onMouseEnter={() => {
+                        if (draggingRef.current && (anchorRef.current.row !== r || anchorRef.current.col !== c || isMulti)) {
+                          extendTo(r, c)
+                        }
+                      }}
+                      onDoubleClick={() => { selectCell(r, c); startEdit() }}
                     >
-                      {isSel && canEdit ? (
+                      {isSel && canEdit && !isMulti ? (
                         <input
+                          ref={cellInputRef}
                           autoFocus
                           className="w-full h-8 px-2 text-sm outline-none bg-white dark:bg-gray-950"
                           value={editing ? editValue : value}
@@ -642,35 +735,37 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                             }
                           }}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              e.stopPropagation()
+                            const el = e.currentTarget
+                            const extendArrow = (dr: number, dc: number) => {
+                              e.preventDefault(); e.stopPropagation()
+                              commitEdit(editing ? editValue : value, 'none')
+                              const row = Math.min(sizeRef.current.rowCount - 1, Math.max(0, selected.row + dr))
+                              const col = Math.min(sizeRef.current.colCount - 1, Math.max(0, selected.col + dc))
+                              extendTo(row, col); gridRef.current?.focus()
+                            }
+                            if ((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C')) {
+                              if ((el.selectionStart ?? 0) === (el.selectionEnd ?? 0)) { e.preventDefault(); copySelection() }
+                            } else if (e.key === 'Enter') {
+                              e.preventDefault(); e.stopPropagation()
                               commitEdit(editing ? editValue : value, 'down')
                             } else if (e.key === 'Tab') {
-                              e.preventDefault()
-                              e.stopPropagation()
+                              e.preventDefault(); e.stopPropagation()
                               commitEdit(editing ? editValue : value, e.shiftKey ? 'none' : 'right')
                               if (e.shiftKey) move(0, -1)
                             } else if (e.key === 'Escape') {
-                              e.preventDefault()
-                              setEditValue(value)
-                              setEditing(false)
+                              e.preventDefault(); setEditValue(value); setEditing(false)
                             } else if (e.key === 'ArrowUp') {
-                              e.preventDefault()
-                              commitEdit(editing ? editValue : value, 'none')
-                              move(-1, 0)
+                              if (e.shiftKey) extendArrow(-1, 0)
+                              else { e.preventDefault(); commitEdit(editing ? editValue : value, 'none'); move(-1, 0) }
                             } else if (e.key === 'ArrowDown') {
-                              e.preventDefault()
-                              commitEdit(editing ? editValue : value, 'none')
-                              move(1, 0)
-                            } else if (e.key === 'ArrowLeft' && (e.currentTarget.selectionStart ?? 0) === 0) {
-                              e.preventDefault()
-                              commitEdit(editing ? editValue : value, 'none')
-                              move(0, -1)
-                            } else if (e.key === 'ArrowRight' && (e.currentTarget.selectionStart ?? 0) === (e.currentTarget.value.length)) {
-                              e.preventDefault()
-                              commitEdit(editing ? editValue : value, 'none')
-                              move(0, 1)
+                              if (e.shiftKey) extendArrow(1, 0)
+                              else { e.preventDefault(); commitEdit(editing ? editValue : value, 'none'); move(1, 0) }
+                            } else if (e.key === 'ArrowLeft' && (e.shiftKey || (el.selectionStart ?? 0) === 0)) {
+                              if (e.shiftKey) extendArrow(0, -1)
+                              else { e.preventDefault(); commitEdit(editing ? editValue : value, 'none'); move(0, -1) }
+                            } else if (e.key === 'ArrowRight' && (e.shiftKey || (el.selectionStart ?? 0) === el.value.length)) {
+                              if (e.shiftKey) extendArrow(0, 1)
+                              else { e.preventDefault(); commitEdit(editing ? editValue : value, 'none'); move(0, 1) }
                             }
                           }}
                         />
