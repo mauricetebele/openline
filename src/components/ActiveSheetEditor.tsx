@@ -735,7 +735,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
         onCopy={(e) => { if (isMulti) { e.preventDefault(); copySelection() } }}
         className="flex-1 overflow-auto outline-none bg-white dark:bg-gray-950 select-none"
       >
-        <style>{`@keyframes olmAnts{to{background-position:16px 0,-16px 100%,0 -16px,100% 16px}}`}</style>
+        <style>{`@keyframes olmAnts{to{background-position:20px 0,-20px 100%,0 -20px,100% 20px}}`}</style>
         <div ref={wrapRef} className="relative w-max min-w-full">
         <table className="border-collapse text-sm table-fixed w-max">
           <colgroup>
@@ -885,12 +885,13 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
           <div
             className="pointer-events-none absolute z-20"
             style={{
-              left: antsBox.left, top: antsBox.top, width: antsBox.width, height: antsBox.height,
-              backgroundImage: 'repeating-linear-gradient(90deg,#1B5EA6 0 6px,transparent 6px 12px),repeating-linear-gradient(90deg,#1B5EA6 0 6px,transparent 6px 12px),repeating-linear-gradient(0deg,#1B5EA6 0 6px,transparent 6px 12px),repeating-linear-gradient(0deg,#1B5EA6 0 6px,transparent 6px 12px)',
-              backgroundSize: '12px 2px,12px 2px,2px 12px,2px 12px',
+              left: antsBox.left - 1, top: antsBox.top - 1, width: antsBox.width + 2, height: antsBox.height + 2,
+              backgroundImage: 'repeating-linear-gradient(90deg,#1554d1 0 10px,#fff 10px 20px),repeating-linear-gradient(90deg,#1554d1 0 10px,#fff 10px 20px),repeating-linear-gradient(0deg,#1554d1 0 10px,#fff 10px 20px),repeating-linear-gradient(0deg,#1554d1 0 10px,#fff 10px 20px)',
+              backgroundSize: '20px 3px,20px 3px,3px 20px,3px 20px',
               backgroundPosition: '0 0,0 100%,0 0,100% 0',
-              backgroundRepeat: 'no-repeat',
-              animation: 'olmAnts 0.6s linear infinite',
+              backgroundRepeat: 'repeat-x,repeat-x,repeat-y,repeat-y',
+              animation: 'olmAnts 0.4s linear infinite',
+              filter: 'drop-shadow(0 0 1.5px rgba(0,0,0,0.45))',
             }}
           />
         )}
