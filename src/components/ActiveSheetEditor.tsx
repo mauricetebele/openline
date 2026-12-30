@@ -216,6 +216,7 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
   const [shareOpen, setShareOpen] = useState(false)
   const [team, setTeam] = useState<TeamUser[]>([])
   const [shareDraft, setShareDraft] = useState<Record<string, 'VIEW' | 'EDIT' | ''>>({})
+  const [shareLoading, setShareLoading] = useState(false)
 
   canEditRef.current = canEdit
   cellsRef.current = cells
@@ -902,20 +903,37 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
 
   async function openShare() {
     setShareOpen(true)
-    const [usersRes, sharesRes] = await Promise.all([
-      fetch('/api/active-sheets/users'),
-      fetch(`/api/active-sheets/${sheetId}/shares`),
-    ])
-    const usersData = await usersRes.json().catch(() => ({}))
-    const sharesData = await sharesRes.json().catch(() => ({}))
-    const nextTeam: TeamUser[] = usersData.users ?? []
-    const nextShares: ShareRow[] = sharesData.shares ?? []
-    setTeam(nextTeam)
-    setShares(nextShares)
+    setShareLoading(true)
+    // Load the team list and current shares independently: a failure in one must
+    // not blank out the other (the old Promise.all silently wiped the team list).
+    let nextTeam: TeamUser[] = team
+    try {
+      const usersRes = await fetch('/api/active-sheets/users', { cache: 'no-store' })
+      if (!usersRes.ok) throw new Error(`users ${usersRes.status}`)
+      const usersData = await usersRes.json()
+      nextTeam = Array.isArray(usersData.users) ? usersData.users : []
+      setTeam(nextTeam)
+    } catch (err) {
+      toast.error(`Could not load teammates${err instanceof Error ? ` (${err.message})` : ''}`)
+    }
+
+    let nextShares: ShareRow[] = shares
+    try {
+      const sharesRes = await fetch(`/api/active-sheets/${sheetId}/shares`, { cache: 'no-store' })
+      if (sharesRes.ok) {
+        const sharesData = await sharesRes.json()
+        nextShares = Array.isArray(sharesData.shares) ? sharesData.shares : []
+        setShares(nextShares)
+      }
+    } catch {
+      /* keep whatever shares we already have */
+    }
+
     const draft: Record<string, 'VIEW' | 'EDIT' | ''> = {}
     for (const u of nextTeam) draft[u.id] = ''
     for (const s of nextShares) draft[s.userId] = s.permission
     setShareDraft(draft)
+    setShareLoading(false)
   }
 
   async function saveShares() {
@@ -1392,7 +1410,10 @@ export default function ActiveSheetEditor({ sheetId }: { sheetId: string }) {
                   </select>
                 </div>
               ))}
-              {team.length === 0 && <p className="text-sm text-gray-500">No other team members found.</p>}
+              {shareLoading && (
+                <p className="text-sm text-gray-500 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading teammates…</p>
+              )}
+              {!shareLoading && team.length === 0 && <p className="text-sm text-gray-500">No other team members found.</p>}
             </div>
             <div className="flex justify-end gap-2 mt-4">
               <button type="button" className="btn-ghost" onClick={() => setShareOpen(false)}>Cancel</button>
