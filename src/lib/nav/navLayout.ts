@@ -316,14 +316,9 @@ function rehomeV1Leaves(rows: NavTopItem[][], index: NavIndex, placed: Set<strin
       }
     }
   }
-  // Drop top-level links that belong in a default parent; they get re-placed.
+  // Drop non-custom top-level links; they get re-placed into the current default.
   for (let r = 0; r < rows.length; r++) {
-    rows[r] = rows[r].filter(item => {
-      if (!isNavLeaf(item)) return true
-      if (customHeld.has(item.href)) return true
-      const info = index.leaves.get(item.href)
-      return !info?.parentId
-    })
+    rows[r] = rows[r].filter(item => !isNavLeaf(item) || customHeld.has(item.href))
   }
 
   for (const id of index.orderedIds) {

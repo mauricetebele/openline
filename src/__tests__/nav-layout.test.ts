@@ -165,10 +165,22 @@ describe('nav layout', () => {
     expect(sameNavStructure(resolveNavLayout(null), DEFAULT_NAV_ROWS)).toBe(true)
   })
 
-  it('default nav lists every page exactly once', () => {
+  it('default nav lists every page exactly once in the approved order', () => {
     const hrefs = hrefsOf(DEFAULT_NAV_ROWS)
     expect(hrefs.sort()).toEqual([...EXPECTED_HREFS].sort())
     expect(new Set(hrefs).size).toBe(hrefs.length)
+    expect(DEFAULT_NAV_ROWS.flat().map(i => (isNavGroup(i) ? i.label : i.label))).toEqual([
+      'Order Fulfillment', 'Fulfillment', 'Inventory', 'Products', 'Marketplace', 'Returns',
+      'Purchasing', 'Wholesale', 'Reports', 'Special Tools', 'Mail', 'OLI', 'Resolution Center', 'MAXIMUS',
+    ])
+    expect(DEFAULT_NAV_ROWS.flat()[0]).toMatchObject({ href: '/unshipped-orders', label: 'Order Fulfillment' })
+    const returns = findGroup(resolveNavLayout(null), 'group:returns')
+    expect(returns?.children.map(c => (isNavSubgroup(c) ? c.id : c.href))).toEqual([
+      '/process-returns', '/marketplace-returns', '/removal-shipments',
+      '/wholesale/customer-rma', '/vendor-rma', '/returns/forecast',
+    ])
+    const changeLog = navLeavesOf(findGroup(resolveNavLayout(null), 'group:reports')!).find(l => l.href === '/audit')
+    expect(changeLog?.label).toBe('Change Log')
   })
 
   it('resolves nested subgroups from the default definition', () => {
@@ -261,9 +273,9 @@ describe('nav layout', () => {
     const hrefs = hrefsOf(out)
     expect(hrefs.sort()).toEqual([...EXPECTED_HREFS].sort())
     expect(new Set(hrefs).size).toBe(hrefs.length)
-    expect(findGroup(out, 'group:fulfillment')).toBeUndefined()
-    expect(findGroup(out, 'group:special-tools')).toBeUndefined()
-    expect(hrefs).toEqual(expect.arrayContaining(['/cs-beta', '/cs-beta/holdover', '/cs-beta/alerts']))
+    expect(findGroup(out, 'group:customers')).toBeUndefined()
+    expect(findGroup(out, 'group:vendors')).toBeUndefined()
+    expect(hrefs).toEqual(expect.arrayContaining(['/cs-beta', '/cs-beta/holdover', '/cs-beta/alerts', '/removal-shipments']))
   })
 
   it('keeps custom dropdowns from a v1 layout', () => {
@@ -347,6 +359,12 @@ describe('nav access rules', () => {
     expect(hrefs).toContain('/shipping-rules')
     expect(hrefs).toContain('/nori')
     expect(hrefs).toContain('/audit')
+    for (const href of [
+      '/fba-refunds', '/returns', '/lost-inbound-reimbursements',
+      '/incoming-return-labels', '/free-replacements', '/inventory/events',
+    ]) {
+      expect(hrefs).toContain(href)
+    }
   })
 
   it('shows notEmployee pages to managers and admins', () => {
