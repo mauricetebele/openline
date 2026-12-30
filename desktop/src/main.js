@@ -11,7 +11,7 @@ const path = require('path')
 const fs = require('fs')
 
 const APP_ID = 'us.openline.desktop'
-const DEFAULT_APP_URL = 'https://openlinemobility.vercel.app'
+const DEFAULT_APP_URL = 'https://app.openline.us'
 const POLL_MS = 5000
 const ICON = path.join(__dirname, '..', 'build', 'icon.png')
 
