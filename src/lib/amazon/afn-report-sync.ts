@@ -30,7 +30,8 @@
  *  - The deadline is checked before every step, and the SP-API client gives up
  *    on retries that would cross it.
  *  - Failures are counted on the cursor (consecutiveFailures/lastError) and
- *    returned to the caller, which fails the cron run.
+ *    returned to the caller, which fails the cron run. A routine CANCELLED
+ *    (no-data) report is not a failure — see CANCELLED_AS_EMPTY_AFTER.
  */
 import { randomUUID } from 'crypto'
 import {
@@ -98,10 +99,12 @@ const REPORT_RECHECK_MS = 60_000
 /** A report still IN_QUEUE/IN_PROGRESS after this is treated as stuck and re-requested. */
 const REPORT_STUCK_MS = 2 * HOUR
 /**
- * Amazon auto-CANCELS a report when there is no data for the period. A
- * CANCELLED report is counted as a failure and re-requested; after this many
- * CANCELLED results for the same windowStart the window is treated as empty
- * and committed, so a genuinely empty window can't stall the cursor forever.
+ * Amazon auto-CANCELS a report when there is no data for the period. This is
+ * routine, so a CANCELLED report is NOT counted as a failure: the cursor goes
+ * back to IDLE (requestAttempts + 1) and the report is re-requested on the next
+ * invocation. After this many CANCELLED results for the same windowStart the
+ * window is treated as empty and committed, so a genuinely empty window can't
+ * stall the cursor forever.
  */
 const CANCELLED_AS_EMPTY_AFTER = 3
 const STAGE_CHUNK = 1000
@@ -402,9 +405,14 @@ async function step(deps: AfnSyncDeps, owner: string, w: Work, log: (m: string) 
           await commitWindow(deps, owner, w)
           return 'progress'
         }
+        // Routine (no data), not a failure: don't touch consecutiveFailures. 'idle'
+        // stops this cursor for the rest of the invocation, so the re-request
+        // happens on the next tick and the 3 attempts stay spaced across ticks.
         const id = w.c.reportId
         await save(deps, owner, w, { ...RESET_REPORT, requestAttempts: attempts })
-        throw new Error(`Report ${id} CANCELLED by Amazon (attempt ${attempts}/${CANCELLED_AS_EMPTY_AFTER}); will re-request`)
+        w.res.actions.push(`report ${id} CANCELLED (attempt ${attempts}/${CANCELLED_AS_EMPTY_AFTER}); will re-request next run`)
+        log(`${tag}: report ${id} CANCELLED by Amazon (attempt ${attempts}/${CANCELLED_AS_EMPTY_AFTER}); will re-request next run`)
+        return 'idle'
       }
       const id = w.c.reportId
       await save(deps, owner, w, RESET_REPORT)
