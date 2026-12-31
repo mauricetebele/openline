@@ -307,16 +307,67 @@ describe('cursor progression', () => {
     assertMatchesWorld(env, false)
   })
 
-  it('CANCELLED (no data) is a counted failure and re-requested; after 3 for the same window it is committed as empty', async () => {
+  it('CANCELLED (no data) is not a failure: re-requested on a later tick; after 3 for the same window it is committed as empty', async () => {
     const env = makeEnv()
     const type = STREAM_CONFIG['afn-shipments'].reportType
     env.amazon.forcedStatus.push({ type, status: 'CANCELLED' }, { type, status: 'CANCELLED' }, { type, status: 'CANCELLED' })
+    const shipReqs = () => env.amazon.requests.filter(r => r.type === type).length
+    const ship = () => env.store.cursor('afn-shipments')!
+    await tick(env) // creates the cursors and requests the 1st report
     const results: AfnSyncResult[] = []
-    for (let i = 0; i < 6; i++) results.push((await tick(env)).result!)
-    const s = env.store.cursor('afn-shipments')!
-    expect(results.flatMap(r => r.failures).filter(f => f.stream === 'afn-shipments')).toHaveLength(2)
+
+    // Attempts 1 and 2: cursor back to IDLE with the attempt counted, no failure.
+    for (const attempt of [1, 2]) {
+      for (let i = 0; i < 4 && ship().requestAttempts < attempt; i++) {
+        const before = shipReqs()
+        results.push((await tick(env)).result!)
+        expect(shipReqs() - before).toBeLessThanOrEqual(1) // never burns through re-requests within one tick
+      }
+      const s = ship()
+      expect(s.requestAttempts).toBe(attempt)
+      expect(s.phase).toBe('IDLE')
+      expect(s.reportId).toBeNull()
+      expect(s.windowStart.getTime()).toBe(AFN_SEED.getTime())
+      expect(s.consecutiveFailures).toBe(0)
+      expect(s.lastError).toBeNull()
+    }
+    expect(shipReqs()).toBe(2)
+
+    // Attempt 3: the window is committed as empty and the counters reset.
+    for (let i = 0; i < 4 && ship().windowStart.getTime() === AFN_SEED.getTime(); i++) results.push((await tick(env)).result!)
+    const s = ship()
     expect(s.windowStart.getTime()).toBeGreaterThan(AFN_SEED.getTime())
+    expect(s.requestAttempts).toBe(0)
     expect(s.consecutiveFailures).toBe(0)
+    expect(results.flatMap(r => r.failures).filter(f => f.stream === 'afn-shipments')).toHaveLength(0)
+  })
+
+  it('two CANCELLED reports plus a real error (429) count as ONE failure, not three', async () => {
+    const env = makeEnv()
+    const type = STREAM_CONFIG['afn-shipments'].reportType
+    env.amazon.forcedStatus.push({ type, status: 'CANCELLED' }, { type, status: 'CANCELLED' }, { type, status: 'CANCELLED' })
+    const ship = () => env.store.cursor('afn-shipments')!
+    await tick(env) // creates the cursors and requests the 1st report
+    for (let i = 0; i < 8 && ship().requestAttempts < 2; i++) await tick(env)
+    expect(ship().requestAttempts).toBe(2)
+    expect(ship().phase).toBe('IDLE')
+    expect(ship().consecutiveFailures).toBe(0)
+
+    env.amazon.failCreate.set(type, 'SP-API error (429): {"errors":[{"code":"QuotaExceeded","message":"You exceeded your quota for the requested resource."}]}')
+    const t = await tick(env)
+    let s = ship()
+    expect(t.result!.failures.some(f => f.stream === 'afn-shipments' && /429/.test(f.error))).toBe(true)
+    expect(s.consecutiveFailures).toBe(1)
+    expect(s.lastError).toMatch(/429/)
+    expect(s.requestAttempts).toBe(2) // a real failure doesn't reset the CANCELLED count
+
+    env.amazon.failCreate.clear()
+    for (let i = 0; i < 4 && ship().windowStart.getTime() === AFN_SEED.getTime(); i++) await tick(env)
+    s = ship() // 3rd CANCELLED → committed as empty, failures reset
+    expect(s.windowStart.getTime()).toBeGreaterThan(AFN_SEED.getTime())
+    expect(s.requestAttempts).toBe(0)
+    expect(s.consecutiveFailures).toBe(0)
+    expect(s.lastError).toBeNull()
   })
 
   it('FATAL is a failure; the window is re-requested, not skipped', async () => {
