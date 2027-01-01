@@ -125,6 +125,7 @@ export const ES: Record<string, string> = {
   'Cron Status': 'Estado de cron',
   'GWS Bot': 'GWS Bot',
   'Renewed ASIN Lookup': 'Búsqueda de ASIN Renewed',
+  'Renewed ASIN Requests': 'Solicitudes de ASIN Renewed',
   'Diagnostics': 'Diagnósticos',
   'Diagnostics (QC)': 'Diagnósticos (QC)',
   'Nori': 'Nori',

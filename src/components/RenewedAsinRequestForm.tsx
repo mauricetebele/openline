@@ -1,0 +1,550 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { Bot, ExternalLink, Loader2, Plus, Trash2 } from 'lucide-react'
+import { clsx } from 'clsx'
+import { toast } from 'sonner'
+import { fallbackNewTitle } from '@/lib/renewed-asin-requests/title'
+import {
+  amazonDpUrl,
+  parseAsin,
+  RENEWED_ASIN_ATTRIBUTE_SUGGESTIONS,
+  RENEWED_ASIN_REQUEST_STATUSES,
+  type RenewedAsinDifference,
+} from '@/lib/renewed-asin-requests/types'
+
+const CARD = 'rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900'
+const INPUT =
+  'w-full h-9 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amazon-blue/40'
+const TEXTAREA =
+  'w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amazon-blue/40'
+const BTN_PRIMARY =
+  'inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-amazon-blue hover:bg-blue-700 text-white text-sm font-medium disabled:opacity-50'
+const BTN_SECONDARY =
+  'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50'
+
+const STATUS_LABELS: Record<string, string> = {
+  draft: 'Draft',
+  ready: 'Ready',
+  submitted_to_amazon: 'Submitted to Amazon',
+  asin_created: 'ASIN created',
+  rejected: 'Rejected',
+}
+
+const NORI_STYLES: Record<string, string> = {
+  pending: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  done: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
+  error: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+}
+
+interface EventRow {
+  id: string
+  actorType: string
+  actorLabel: string
+  action: string
+  detail: string | null
+  createdAt: string
+}
+
+interface RequestDetail {
+  id: string
+  status: string
+  referenceAsin: string
+  referenceTitle: string
+  differences: RenewedAsinDifference[]
+  notes: string | null
+  newTitle: string | null
+  proposedTitle: string | null
+  assignedUpc: string | null
+  newAsin: string | null
+  amazonCaseId: string | null
+  events: EventRow[]
+}
+
+interface NoriJob {
+  id: string
+  action: string
+  status: string
+  result: string | null
+}
+
+interface UpcOption {
+  id: string
+  upc: string
+}
+
+const EMPTY_DIFF: RenewedAsinDifference = { attribute: '', referenceValue: '', newValue: '' }
+
+export default function RenewedAsinRequestForm({ requestId }: { requestId?: string }) {
+  const router = useRouter()
+  const isNew = !requestId
+  const [loading, setLoading] = useState(!isNew)
+  const [saving, setSaving] = useState(false)
+  const [lookingUp, setLookingUp] = useState(false)
+  const [askingNori, setAskingNori] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [referenceAsin, setReferenceAsin] = useState('')
+  const [referenceTitle, setReferenceTitle] = useState('')
+  const [differences, setDifferences] = useState<RenewedAsinDifference[]>([{ ...EMPTY_DIFF }])
+  const [notes, setNotes] = useState('')
+  const [newTitle, setNewTitle] = useState('')
+  const [status, setStatus] = useState('draft')
+  const [assignedUpc, setAssignedUpc] = useState<string | null>(null)
+  const [newAsin, setNewAsin] = useState('')
+  const [amazonCaseId, setAmazonCaseId] = useState('')
+  const [events, setEvents] = useState<EventRow[]>([])
+  const [noriJob, setNoriJob] = useState<NoriJob | null>(null)
+  const [availableUpcs, setAvailableUpcs] = useState<UpcOption[]>([])
+  const [swapUpcId, setSwapUpcId] = useState('')
+  const titleDirty = useRef(false)
+  const pollRef = useRef<number | null>(null)
+
+  const parsedAsin = parseAsin(referenceAsin)
+  const fallbackTitle = useMemo(
+    () => fallbackNewTitle(referenceTitle, differences),
+    [referenceTitle, differences],
+  )
+
+  const applyRequest = useCallback((request: RequestDetail, job?: NoriJob | null) => {
+    setReferenceAsin(request.referenceAsin)
+    setReferenceTitle(request.referenceTitle)
+    setDifferences(request.differences.length ? request.differences : [{ ...EMPTY_DIFF }])
+    setNotes(request.notes ?? '')
+    setNewTitle(request.newTitle || request.proposedTitle || fallbackNewTitle(request.referenceTitle, request.differences))
+    setStatus(request.status)
+    setAssignedUpc(request.assignedUpc)
+    setNewAsin(request.newAsin ?? '')
+    setAmazonCaseId(request.amazonCaseId ?? '')
+    setEvents(request.events ?? [])
+    if (job !== undefined) setNoriJob(job)
+    titleDirty.current = false
+  }, [])
+
+  const loadAvailableUpcs = useCallback(async () => {
+    const res = await fetch('/api/blank-upcs?status=available', { cache: 'no-store' })
+    const data = await res.json().catch(() => ({}))
+    if (res.ok && Array.isArray(data.upcs)) {
+      setAvailableUpcs(data.upcs.map((u: UpcOption) => ({ id: u.id, upc: u.upc })))
+    }
+  }, [])
+
+  const load = useCallback(async () => {
+    if (!requestId) return
+    const res = await fetch(`/api/renewed-asin-requests/${requestId}`, { cache: 'no-store' })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || 'Could not load request')
+    applyRequest(data.request, data.noriJob ?? null)
+  }, [applyRequest, requestId])
+
+  useEffect(() => {
+    if (isNew) {
+      void loadAvailableUpcs()
+      return
+    }
+    setLoading(true)
+    Promise.all([load(), loadAvailableUpcs()])
+      .catch(err => toast.error(err instanceof Error ? err.message : 'Could not load request'))
+      .finally(() => setLoading(false))
+  }, [isNew, load, loadAvailableUpcs])
+
+  useEffect(() => {
+    if (isNew && !titleDirty.current && fallbackTitle) setNewTitle(fallbackTitle)
+  }, [fallbackTitle, isNew])
+
+  useEffect(() => {
+    if (!requestId || noriJob?.status !== 'pending') return
+    const tick = async () => {
+      try {
+        const res = await fetch(`/api/renewed-asin-requests/${requestId}`, { cache: 'no-store' })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) return
+        setNoriJob(data.noriJob ?? null)
+        setEvents(data.request?.events ?? [])
+        if (data.request?.proposedTitle && !titleDirty.current) {
+          setNewTitle(data.request.proposedTitle)
+        } else if (data.request?.newTitle && !titleDirty.current) {
+          setNewTitle(data.request.newTitle)
+        }
+        if (data.request?.status) setStatus(data.request.status)
+        if (data.request?.newAsin) setNewAsin(data.request.newAsin)
+        if (data.request?.amazonCaseId) setAmazonCaseId(data.request.amazonCaseId)
+        if (data.noriJob?.status === 'pending') {
+          pollRef.current = window.setTimeout(() => { void tick() }, 4000)
+        } else {
+          setAskingNori(false)
+          setSubmitting(false)
+        }
+      } catch { /* keep polling */ }
+    }
+    pollRef.current = window.setTimeout(() => { void tick() }, 4000)
+    return () => { if (pollRef.current) window.clearTimeout(pollRef.current) }
+  }, [noriJob?.status, requestId])
+
+  async function lookupTitle() {
+    if (!parsedAsin) {
+      toast.error('Enter a 10-character Reference ASIN first')
+      return
+    }
+    setLookingUp(true)
+    try {
+      const res = await fetch(`/api/renewed-asin-requests/lookup-title?asin=${encodeURIComponent(parsedAsin)}`)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Lookup failed')
+      if (data.title) {
+        setReferenceTitle(data.title)
+        toast.success(data.source === 'catalog' ? 'Title filled from Amazon catalog' : 'Title filled from stored listing')
+      } else {
+        toast.message('No catalog title found — paste the Reference ASIN title')
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Lookup failed')
+    } finally {
+      setLookingUp(false)
+    }
+  }
+
+  function payload() {
+    return {
+      referenceAsin: parsedAsin ?? referenceAsin,
+      referenceTitle,
+      differences: differences.filter(d => d.attribute || d.referenceValue || d.newValue),
+      notes,
+      newTitle: newTitle.trim() || fallbackTitle,
+    }
+  }
+
+  async function save(nextStatus?: string) {
+    if (!parsedAsin) {
+      toast.error('Reference ASIN must be 10 characters')
+      return null
+    }
+    setSaving(true)
+    try {
+      if (isNew) {
+        const res = await fetch('/api/renewed-asin-requests', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload()),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || 'Could not create request')
+        toast.success(data.request?.assignedUpc ? `Saved and assigned UPC ${data.request.assignedUpc}` : 'Saved. No UPC was available to assign.')
+        router.replace(`/renewed-asin-requests/${data.request.id}`)
+        return data.request as RequestDetail
+      }
+      const res = await fetch(`/api/renewed-asin-requests/${requestId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload(),
+          status: nextStatus ?? status,
+          newAsin: newAsin || null,
+          amazonCaseId: amazonCaseId || null,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not save request')
+      applyRequest(data.request, data.noriJob ?? noriJob)
+      toast.success('Saved')
+      return data.request as RequestDetail
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Save failed')
+      return null
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function askNori() {
+    const saved = isNew ? await save() : await save()
+    const id = saved?.id ?? requestId
+    if (!id) return
+    setAskingNori(true)
+    try {
+      const res = await fetch(`/api/renewed-asin-requests/${id}/ask-nori`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (data.request) applyRequest(data.request, data.noriJob ?? null)
+      if (!res.ok) throw new Error(data.error || 'Could not reach Nori')
+      toast.success(data.message || 'Request sent to Nori')
+      if (isNew) router.replace(`/renewed-asin-requests/${id}`)
+    } catch (err) {
+      setAskingNori(false)
+      toast.error(err instanceof Error ? err.message : 'Could not reach Nori')
+    }
+  }
+
+  async function submitToAmazon() {
+    if (!requestId) {
+      toast.error('Save the request first')
+      return
+    }
+    await save('ready')
+    setSubmitting(true)
+    try {
+      const res = await fetch(`/api/renewed-asin-requests/${requestId}/submit`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (data.request) applyRequest(data.request, data.noriJob ?? null)
+      if (!res.ok) throw new Error(data.error || 'Submit failed')
+      toast.success(data.message || 'Submitted to Nori')
+    } catch (err) {
+      setSubmitting(false)
+      toast.error(err instanceof Error ? err.message : 'Submit failed')
+    }
+  }
+
+  async function swapUpc() {
+    if (!requestId) return
+    const res = await fetch(`/api/renewed-asin-requests/${requestId}/swap-upc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(swapUpcId ? { upcId: swapUpcId } : {}),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      toast.error(data.error || 'Could not swap UPC')
+      return
+    }
+    applyRequest(data.request, data.noriJob ?? noriJob)
+    setSwapUpcId('')
+    await loadAvailableUpcs()
+    toast.success(`Assigned UPC ${data.request.assignedUpc}`)
+  }
+
+  async function addNote() {
+    if (!requestId) return
+    const note = window.prompt('Add a history note')
+    if (!note?.trim()) return
+    const res = await fetch(`/api/renewed-asin-requests/${requestId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      toast.error(data.error || 'Could not add note')
+      return
+    }
+    applyRequest(data.request, data.noriJob ?? noriJob)
+  }
+
+  if (loading) {
+    return <div className="flex items-center gap-2 text-sm text-gray-500"><Loader2 size={14} className="animate-spin" /> Loading…</div>
+  }
+
+  return (
+    <div className="space-y-4 max-w-4xl">
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href="/renewed-asin-requests" className={BTN_SECONDARY}>All requests</Link>
+        <Link href="/renewed-asin-requests/upcs" className={BTN_SECONDARY}>UPC bank</Link>
+        {noriJob && (
+          <span className={clsx('inline-flex rounded-full px-2 py-0.5 text-xs font-medium', NORI_STYLES[noriJob.status] ?? NORI_STYLES.pending)}>
+            Nori {noriJob.action.replace('renewed_asin_', '')}: {noriJob.status}
+          </span>
+        )}
+      </div>
+
+      <section className={clsx(CARD, 'p-4 space-y-3')}>
+        <h2 className="text-sm font-semibold">1. Reference ASIN</h2>
+        <div className="grid gap-3 md:grid-cols-[1fr_auto]">
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Reference ASIN</label>
+            <input
+              value={referenceAsin}
+              onChange={e => setReferenceAsin(e.target.value)}
+              onBlur={() => { if (parsedAsin && !referenceTitle) void lookupTitle() }}
+              placeholder="B0XXXXXXXX or amazon.com/dp/…"
+              className={clsx(INPUT, 'font-mono')}
+            />
+          </div>
+          <div className="flex items-end gap-2">
+            {parsedAsin && (
+              <a href={amazonDpUrl(parsedAsin)} target="_blank" rel="noreferrer" className={BTN_SECONDARY}>
+                <ExternalLink size={14} /> amazon.com/dp/{parsedAsin}
+              </a>
+            )}
+            <button type="button" className={BTN_SECONDARY} onClick={() => void lookupTitle()} disabled={lookingUp}>
+              {lookingUp ? <Loader2 size={14} className="animate-spin" /> : null}
+              Look up title
+            </button>
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">Reference title</label>
+          <input
+            value={referenceTitle}
+            onChange={e => setReferenceTitle(e.target.value)}
+            placeholder="Paste the Reference ASIN title if lookup is unavailable"
+            className={INPUT}
+          />
+        </div>
+      </section>
+
+      <section className={clsx(CARD, 'p-4 space-y-3')}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">2. Differences from the Reference ASIN</h2>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            onClick={() => setDifferences(prev => [...prev, { ...EMPTY_DIFF }])}
+          >
+            <Plus size={14} /> Add row
+          </button>
+        </div>
+        <div className="space-y-2">
+          {differences.map((row, idx) => (
+            <div key={idx} className="grid gap-2 md:grid-cols-[1fr_1fr_1fr_auto]">
+              <input
+                list="renewed-asin-attrs"
+                value={row.attribute}
+                onChange={e => setDifferences(prev => prev.map((r, i) => i === idx ? { ...r, attribute: e.target.value } : r))}
+                placeholder="Attribute"
+                className={INPUT}
+              />
+              <input
+                value={row.referenceValue}
+                onChange={e => setDifferences(prev => prev.map((r, i) => i === idx ? { ...r, referenceValue: e.target.value } : r))}
+                placeholder="Reference value"
+                className={INPUT}
+              />
+              <input
+                value={row.newValue}
+                onChange={e => setDifferences(prev => prev.map((r, i) => i === idx ? { ...r, newValue: e.target.value } : r))}
+                placeholder="New value"
+                className={INPUT}
+              />
+              <button
+                type="button"
+                className={BTN_SECONDARY}
+                onClick={() => setDifferences(prev => prev.length === 1 ? [{ ...EMPTY_DIFF }] : prev.filter((_, i) => i !== idx))}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <datalist id="renewed-asin-attrs">
+          {RENEWED_ASIN_ATTRIBUTE_SUGGESTIONS.map(a => <option key={a} value={a} />)}
+        </datalist>
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">Notes</label>
+          <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3} className={TEXTAREA} placeholder="Anything else Amazon should know" />
+        </div>
+      </section>
+
+      <section className={clsx(CARD, 'p-4 space-y-3')}>
+        <h2 className="text-sm font-semibold">3. Title for the Newly Created ASIN</h2>
+        <input
+          value={newTitle}
+          onChange={e => { titleDirty.current = true; setNewTitle(e.target.value) }}
+          placeholder={fallbackTitle || 'Title for the Newly Created ASIN'}
+          className={INPUT}
+        />
+        <p className="text-xs text-gray-500">
+          Fallback swap: {fallbackTitle || 'enter a reference title and differences to generate one'}.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={BTN_PRIMARY} onClick={() => void askNori()} disabled={askingNori || saving}>
+            {askingNori || noriJob?.status === 'pending' ? <Loader2 size={14} className="animate-spin" /> : <Bot size={14} />}
+            Ask Nori
+          </button>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            onClick={() => { titleDirty.current = false; setNewTitle(fallbackTitle) }}
+            disabled={!fallbackTitle}
+          >
+            Use fallback title
+          </button>
+        </div>
+        {noriJob?.result && (
+          <p className="whitespace-pre-wrap break-words text-xs text-gray-600 dark:text-gray-300">{noriJob.result}</p>
+        )}
+      </section>
+
+      <section className={clsx(CARD, 'p-4 space-y-3')}>
+        <h2 className="text-sm font-semibold">4. Assigned UPC</h2>
+        {isNew ? (
+          <p className="text-sm text-gray-600 dark:text-gray-300">A blank UPC is assigned automatically when you save this request.</p>
+        ) : (
+          <>
+            <p className="font-mono text-sm">{assignedUpc || 'No UPC assigned'}</p>
+            <div className="flex flex-wrap gap-2">
+              <select value={swapUpcId} onChange={e => setSwapUpcId(e.target.value)} className={clsx(INPUT, 'md:w-64')}>
+                <option value="">Next available UPC</option>
+                {availableUpcs.map(u => <option key={u.id} value={u.id}>{u.upc}</option>)}
+              </select>
+              <button type="button" className={BTN_SECONDARY} onClick={() => void swapUpc()} disabled={status === 'asin_created'}>
+                Swap UPC
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
+      {!isNew && (
+        <section className={clsx(CARD, 'p-4 space-y-3')}>
+          <h2 className="text-sm font-semibold">Status</h2>
+          <div className="grid gap-3 md:grid-cols-3">
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Workflow</label>
+              <select value={status} onChange={e => setStatus(e.target.value)} className={INPUT}>
+                {RENEWED_ASIN_REQUEST_STATUSES.map(s => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">New ASIN</label>
+              <input value={newAsin} onChange={e => setNewAsin(e.target.value)} className={clsx(INPUT, 'font-mono')} placeholder="When Amazon creates it" />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Amazon case ID</label>
+              <input value={amazonCaseId} onChange={e => setAmazonCaseId(e.target.value)} className={INPUT} />
+            </div>
+          </div>
+          <button type="button" className={BTN_PRIMARY} onClick={() => void submitToAmazon()} disabled={submitting || saving}>
+            {submitting ? <Loader2 size={14} className="animate-spin" /> : <Bot size={14} />}
+            Submit to Amazon
+          </button>
+        </section>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={BTN_PRIMARY} onClick={() => void save()} disabled={saving}>
+          {saving ? <Loader2 size={14} className="animate-spin" /> : null}
+          {isNew ? 'Create request' : 'Save'}
+        </button>
+        {!isNew && status === 'draft' && (
+          <button type="button" className={BTN_SECONDARY} onClick={() => void save('ready')} disabled={saving}>
+            Mark ready
+          </button>
+        )}
+      </div>
+
+      {!isNew && (
+        <section className={clsx(CARD, 'p-4 space-y-3')}>
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold">History</h2>
+            <button type="button" className={BTN_SECONDARY} onClick={() => void addNote()}>Add note</button>
+          </div>
+          {events.length === 0 ? (
+            <p className="text-sm text-gray-500">No history yet.</p>
+          ) : (
+            <ul className="space-y-2">
+              {events.map(ev => (
+                <li key={ev.id} className="text-sm">
+                  <div className="flex flex-wrap gap-x-2 text-xs text-gray-500">
+                    <span>{new Date(ev.createdAt).toLocaleString()}</span>
+                    <span>{ev.actorLabel}</span>
+                    <span>{ev.action}</span>
+                  </div>
+                  {ev.detail && <p className="text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{ev.detail}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
+  )
+}
