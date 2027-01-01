@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Bot, ExternalLink, Loader2, Plus, Trash2 } from 'lucide-react'
+import { Bot, ExternalLink, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { toast } from 'sonner'
 import { fallbackNewTitle } from '@/lib/renewed-asin-requests/title'
 import {
   amazonCaseUrl,
   amazonDpUrl,
+  INTERNAL_SKU_MAX_LENGTH,
   parseAsin,
+  parseInternalSku,
   RENEWED_ASIN_ATTRIBUTE_SUGGESTIONS,
   RENEWED_ASIN_REQUEST_STATUSES,
   type RenewedAsinDifference,
@@ -63,6 +65,7 @@ interface RequestDetail {
   newAsin: string | null
   amazonCaseId: string | null
   imagesFromAsin: string | null
+  internalSku: string | null
   events: EventRow[]
 }
 
@@ -88,6 +91,8 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
   const [lookingUp, setLookingUp] = useState(false)
   const [askingNori, setAskingNori] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [internalSku, setInternalSku] = useState('')
   const [referenceAsin, setReferenceAsin] = useState('')
   const [referenceTitle, setReferenceTitle] = useState('')
   const [differences, setDifferences] = useState<RenewedAsinDifference[]>([{ ...EMPTY_DIFF }])
@@ -112,6 +117,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
   )
 
   const applyRequest = useCallback((request: RequestDetail, job?: NoriJob | null) => {
+    setInternalSku(request.internalSku ?? '')
     setReferenceAsin(request.referenceAsin)
     setReferenceTitle(request.referenceTitle)
     setDifferences(request.differences.length ? request.differences : [{ ...EMPTY_DIFF }])
@@ -175,11 +181,14 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
         if (data.request?.status) setStatus(data.request.status)
         if (data.request?.newAsin) setNewAsin(data.request.newAsin)
         if (data.request?.amazonCaseId) setAmazonCaseId(data.request.amazonCaseId)
+        if (data.request?.internalSku !== undefined) setInternalSku(data.request.internalSku ?? '')
+        if (data.request?.notes !== undefined) setNotes(data.request.notes ?? '')
         if (data.noriJob?.status === 'pending') {
           pollRef.current = window.setTimeout(() => { void tick() }, 4000)
         } else {
           setAskingNori(false)
           setSubmitting(false)
+          setRefreshing(false)
         }
       } catch { /* keep polling */ }
     }
@@ -219,6 +228,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
       notes,
       newTitle: newTitle.trim() || fallbackTitle,
       imagesFromAsin: imagesAsin,
+      internalSku: parseInternalSku(internalSku),
     }
   }
 
@@ -229,6 +239,11 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
     }
     if (imagesFromAsin.trim() && !parseAsin(imagesFromAsin)) {
       toast.error('Use Images From ASIN must be 10 characters')
+      return null
+    }
+    const sku = parseInternalSku(internalSku)
+    if (sku && sku.length > INTERNAL_SKU_MAX_LENGTH) {
+      toast.error(`Internal SKU must be ${INTERNAL_SKU_MAX_LENGTH} characters or fewer`)
       return null
     }
     setSaving(true)
@@ -254,6 +269,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
           newAsin: newAsin || null,
           amazonCaseId: amazonCaseId || null,
           imagesFromAsin: imagesFromAsin.trim() ? parseAsin(imagesFromAsin) : null,
+          internalSku: parseInternalSku(internalSku),
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -303,6 +319,33 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
     } catch (err) {
       setSubmitting(false)
       toast.error(err instanceof Error ? err.message : 'Submit failed')
+    }
+  }
+
+  async function refreshCaseStatus() {
+    if (!requestId) {
+      toast.error('Save the request first')
+      return
+    }
+    const caseId = amazonCaseId.trim()
+    if (!caseId) {
+      toast.error('Amazon case ID is required to refresh status')
+      return
+    }
+    const saved = await save()
+    if (!saved) return
+    const savedCaseId = saved.amazonCaseId?.trim() || caseId
+    setRefreshing(true)
+    try {
+      const res = await fetch(`/api/renewed-asin-requests/${requestId}/refresh`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (data.request) applyRequest(data.request, data.noriJob ?? null)
+      if (!res.ok) throw new Error(data.error || 'Could not refresh case status')
+      toast.success(`Nori is checking case ${savedCaseId}…`)
+      if (data.noriJob?.status !== 'pending') setRefreshing(false)
+    } catch (err) {
+      setRefreshing(false)
+      toast.error(err instanceof Error ? err.message : 'Could not refresh case status')
     }
   }
 
@@ -359,6 +402,17 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
 
       <section className={clsx(CARD, 'p-4 space-y-3')}>
         <h2 className="text-sm font-semibold">1. Reference ASIN</h2>
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">Internal SKU</label>
+          <input
+            value={internalSku}
+            onChange={e => setInternalSku(e.target.value)}
+            onBlur={() => setInternalSku(parseInternalSku(internalSku) ?? '')}
+            placeholder="Optional internal SKU"
+            maxLength={INTERNAL_SKU_MAX_LENGTH}
+            className={clsx(INPUT, 'font-mono')}
+          />
+        </div>
         <div className="grid gap-3 md:grid-cols-[1fr_auto]">
           <div>
             <label className="block text-xs text-gray-500 mb-1">Reference ASIN</label>
@@ -384,11 +438,12 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
         </div>
         <div>
           <label className="block text-xs text-gray-500 mb-1">Reference title</label>
-          <input
+          <textarea
             value={referenceTitle}
             onChange={e => setReferenceTitle(e.target.value)}
             placeholder="Paste the Reference ASIN title if lookup is unavailable"
-            className={INPUT}
+            rows={3}
+            className={clsx(TEXTAREA, 'whitespace-pre-wrap break-words')}
           />
         </div>
         <div>
@@ -461,13 +516,14 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
 
       <section className={clsx(CARD, 'p-4 space-y-3')}>
         <h2 className="text-sm font-semibold">3. Title for the Newly Created ASIN</h2>
-        <input
+        <textarea
           value={newTitle}
           onChange={e => { titleDirty.current = true; setNewTitle(e.target.value) }}
           placeholder={fallbackTitle || 'Title for the Newly Created ASIN'}
-          className={INPUT}
+          rows={3}
+          className={clsx(TEXTAREA, 'whitespace-pre-wrap break-words')}
         />
-        <p className="text-xs text-gray-500">
+        <p className="whitespace-normal break-words text-xs text-gray-500">
           Fallback swap: {fallbackTitle || 'enter a reference title and differences to generate one'}.
         </p>
         <div className="flex flex-wrap gap-2">
@@ -528,15 +584,29 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
               <div className="flex flex-wrap items-center gap-2">
                 <input value={amazonCaseId} onChange={e => setAmazonCaseId(e.target.value)} className={clsx(INPUT, 'font-mono min-w-0 flex-1')} />
                 {amazonCaseId.trim() ? (
-                  <a
-                    href={amazonCaseUrl(amazonCaseId.trim())}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 text-xs font-mono text-amazon-blue hover:underline"
-                  >
-                    <ExternalLink size={12} />
-                    {amazonCaseId.trim()}
-                  </a>
+                  <>
+                    <a
+                      href={amazonCaseUrl(amazonCaseId.trim())}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 text-xs font-mono text-amazon-blue hover:underline"
+                    >
+                      <ExternalLink size={12} />
+                      {amazonCaseId.trim()}
+                    </a>
+                    <button
+                      type="button"
+                      title="Refresh status"
+                      aria-label={`Refresh status for case ${amazonCaseId.trim()}`}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+                      disabled={refreshing || noriJob?.status === 'pending'}
+                      onClick={() => void refreshCaseStatus()}
+                    >
+                      {refreshing || (noriJob?.action === 'renewed_asin_refresh' && noriJob.status === 'pending')
+                        ? <Loader2 size={14} className="animate-spin" />
+                        : <RefreshCw size={14} />}
+                    </button>
+                  </>
                 ) : null}
               </div>
             </div>
@@ -545,6 +615,18 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
             {submitting ? <Loader2 size={14} className="animate-spin" /> : <Bot size={14} />}
             Submit to Amazon
           </button>
+          {(() => {
+            const latest = [...events].reverse().find(ev => ev.detail)
+            if (!latest) return null
+            return (
+              <div className="rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 px-3 py-2">
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Latest update · {latest.actorLabel} · {new Date(latest.createdAt).toLocaleString()}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-800 dark:text-gray-200">{latest.detail}</p>
+              </div>
+            )
+          })()}
         </section>
       )}
 

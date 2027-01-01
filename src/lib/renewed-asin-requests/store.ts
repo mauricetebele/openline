@@ -27,6 +27,7 @@ export interface RequestWriteInput {
   newAsin?: string | null
   amazonCaseId?: string | null
   imagesFromAsin?: string | null
+  internalSku?: string | null
 }
 
 const requestInclude = {
@@ -137,7 +138,14 @@ async function markUpcUsed(tx: Tx, requestId: string, actor: RenewedAsinActor) {
 export async function listRenewedAsinRequests(status?: string | null) {
   return prisma.renewedAsinRequest.findMany({
     where: status && status !== 'all' ? { status } : undefined,
-    include: { upc: true },
+    include: {
+      upc: true,
+      events: {
+        where: { action: 'note' },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+      },
+    },
     orderBy: { createdAt: 'desc' },
     take: 200,
   })
@@ -154,7 +162,7 @@ export async function latestNoriJobForRequest(requestId: string) {
   return prisma.noriRequest.findFirst({
     where: {
       orderId: requestId,
-      action: { in: ['renewed_asin_title', 'renewed_asin_submit'] },
+      action: { in: ['renewed_asin_title', 'renewed_asin_submit', 'renewed_asin_refresh'] },
     },
     orderBy: { createdAt: 'desc' },
   })
@@ -178,6 +186,7 @@ export async function createRenewedAsinRequest(input: RequestWriteInput, actor: 
         notes: input.notes?.trim() || null,
         newTitle: newTitle || null,
         imagesFromAsin: input.imagesFromAsin ?? null,
+        internalSku: input.internalSku ?? null,
         createdById: actor.id ?? null,
         createdByLabel: actor.label,
         updatedById: actor.id ?? null,
@@ -222,6 +231,7 @@ export async function updateRenewedAsinRequest(
     if (input.newAsin !== undefined) data.newAsin = input.newAsin
     if (input.amazonCaseId !== undefined) data.amazonCaseId = input.amazonCaseId
     if (input.imagesFromAsin !== undefined) data.imagesFromAsin = input.imagesFromAsin
+    if (input.internalSku !== undefined) data.internalSku = input.internalSku
 
     await tx.renewedAsinRequest.update({ where: { id }, data })
 

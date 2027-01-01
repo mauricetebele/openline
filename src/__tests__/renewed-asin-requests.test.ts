@@ -1,6 +1,6 @@
 import { fallbackNewTitle, resolveNewTitle } from '@/lib/renewed-asin-requests/title'
 import { isValidUpcA, parseUpcImport, upcACheckDigit } from '@/lib/renewed-asin-requests/upc'
-import { amazonCaseUrl, isRenewedAsinRequestStatus, parseAsin, parseDifferences } from '@/lib/renewed-asin-requests/types'
+import { amazonCaseUrl, isRenewedAsinRequestStatus, parseAsin, parseDifferences, parseInternalSku } from '@/lib/renewed-asin-requests/types'
 import { isRenewedAsinRequestsPath } from '@/lib/renewed-asin-requests/access'
 import { buildRenewedAsinNoriPayload } from '@/lib/renewed-asin-requests/nori'
 
@@ -106,5 +106,44 @@ describe('request helpers', () => {
       assignedUpc: null,
       newTitle: null,
     }).imagesFromAsin).toBeNull()
+  })
+
+  it('includes amazonCaseId, status, and internalSku in the Nori webhook payload', () => {
+    expect(buildRenewedAsinNoriPayload({
+      id: 'req_1',
+      referenceAsin: 'B08N5WRWNW',
+      referenceTitle: 'Title',
+      differences: [],
+      notes: null,
+      assignedUpc: '036000291452',
+      newTitle: 'New title',
+      amazonCaseId: '1234567890',
+      status: 'awaiting_seller_reply',
+      internalSku: 'SKU-100',
+    })).toEqual(expect.objectContaining({
+      amazonCaseId: '1234567890',
+      status: 'awaiting_seller_reply',
+      internalSku: 'SKU-100',
+    }))
+
+    expect(buildRenewedAsinNoriPayload({
+      id: 'req_1',
+      referenceAsin: 'B08N5WRWNW',
+      referenceTitle: 'Title',
+      differences: [],
+      notes: null,
+      assignedUpc: null,
+      newTitle: null,
+    })).toEqual(expect.objectContaining({
+      amazonCaseId: null,
+      status: null,
+      internalSku: null,
+    }))
+  })
+
+  it('trims Internal SKU and treats blanks as empty', () => {
+    expect(parseInternalSku('  SKU-100  ')).toBe('SKU-100')
+    expect(parseInternalSku('   ')).toBeNull()
+    expect(parseInternalSku(null)).toBeNull()
   })
 })

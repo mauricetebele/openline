@@ -44,6 +44,14 @@ export function isBlankUpcStatus(value: string): value is BlankUpcStatus {
   return (BLANK_UPC_STATUSES as readonly string[]).includes(value)
 }
 
+export const INTERNAL_SKU_MAX_LENGTH = 100
+
+export function parseInternalSku(raw: string | null | undefined): string | null {
+  if (raw == null) return null
+  const value = raw.trim()
+  return value ? value : null
+}
+
 export function parseAsin(raw: string): string | null {
   const v = raw.trim()
   const m = v.match(/\/(?:dp|gp\/product|product)\/([A-Z0-9]{10})/i) || v.match(/\b([A-Z0-9]{10})\b/i)

@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ExternalLink, Loader2, Plus } from 'lucide-react'
+import { ExternalLink, Loader2, Plus, RefreshCw } from 'lucide-react'
 import { clsx } from 'clsx'
+import { toast } from 'sonner'
 import { amazonCaseUrl, amazonDpUrl, RENEWED_ASIN_REQUEST_STATUSES } from '@/lib/renewed-asin-requests/types'
 
 const CARD = 'rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900'
@@ -40,8 +41,10 @@ interface RequestRow {
   newAsin: string | null
   amazonCaseId: string | null
   imagesFromAsin: string | null
+  internalSku: string | null
   createdAt: string
   updatedAt: string
+  events?: Array<{ action: string; detail: string | null }>
 }
 
 export default function RenewedAsinRequestList() {
@@ -50,6 +53,7 @@ export default function RenewedAsinRequestList() {
   const [availableUpcCount, setAvailableUpcCount] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [refreshingId, setRefreshingId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -68,6 +72,22 @@ export default function RenewedAsinRequestList() {
   }, [status])
 
   useEffect(() => { void load() }, [load])
+
+  async function refreshCase(row: RequestRow) {
+    const caseId = row.amazonCaseId?.trim()
+    if (!caseId || refreshingId) return
+    setRefreshingId(row.id)
+    try {
+      const res = await fetch(`/api/renewed-asin-requests/${row.id}/refresh`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not refresh case status')
+      toast.success(`Nori is checking case ${caseId}…`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not refresh case status')
+    } finally {
+      setRefreshingId(null)
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -104,6 +124,7 @@ export default function RenewedAsinRequestList() {
             <thead className="bg-gray-50 dark:bg-gray-800 text-left text-xs uppercase tracking-wide text-gray-500">
               <tr>
                 <th className="px-3 py-2">Status</th>
+                <th className="px-3 py-2">Internal SKU</th>
                 <th className="px-3 py-2">Reference ASIN</th>
                 <th className="px-3 py-2">Title for the Newly Created ASIN</th>
                 <th className="px-3 py-2">UPC</th>
@@ -113,12 +134,24 @@ export default function RenewedAsinRequestList() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-              {rows.map(row => (
-                <tr key={row.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/60">
+              {rows.map(row => {
+                const latestNote = row.events?.find(ev => ev.action === 'note' && ev.detail)?.detail ?? null
+                const caseId = row.amazonCaseId?.trim() || ''
+                const refreshing = refreshingId === row.id
+                return (
+                <tr key={row.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/60 align-top">
                   <td className="px-3 py-2">
                     <Link href={`/renewed-asin-requests/${row.id}`} className={clsx('inline-flex rounded-full px-2 py-0.5 text-xs font-medium', STATUS_STYLES[row.status] ?? STATUS_STYLES.draft)}>
                       {STATUS_LABELS[row.status] ?? row.status}
                     </Link>
+                    {latestNote ? (
+                      <div className="mt-1 min-w-[10rem] max-w-xs whitespace-normal break-words text-xs text-gray-500 dark:text-gray-400" title={latestNote}>
+                        {latestNote}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-2 min-w-[8rem] whitespace-normal break-words font-mono">
+                    {row.internalSku || '—'}
                   </td>
                   <td className="px-3 py-2">
                     <div className="flex items-center gap-1">
@@ -129,30 +162,47 @@ export default function RenewedAsinRequestList() {
                         <ExternalLink size={12} />
                       </a>
                     </div>
-                    <div className="max-w-xs truncate text-xs text-gray-500">{row.referenceTitle || '—'}</div>
+                    <div className="min-w-[12rem] whitespace-normal break-words text-xs text-gray-500">{row.referenceTitle || '—'}</div>
                     {row.imagesFromAsin ? (
                       <div className="text-xs text-gray-500 dark:text-gray-400 font-mono">Images: {row.imagesFromAsin}</div>
                     ) : null}
                   </td>
-                  <td className="px-3 py-2 max-w-sm truncate">{row.newTitle || '—'}</td>
-                  <td className="px-3 py-2 font-mono">{row.assignedUpc || '—'}</td>
-                  <td className="px-3 py-2 font-mono">{row.newAsin || '—'}</td>
-                  <td className="px-3 py-2 font-mono whitespace-nowrap">
-                    {row.amazonCaseId ? (
-                      <a
-                        href={amazonCaseUrl(row.amazonCaseId)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-amazon-blue hover:underline"
-                        onClick={e => e.stopPropagation()}
-                      >
-                        {row.amazonCaseId}
-                      </a>
+                  <td className="px-3 py-2 min-w-[16rem] whitespace-normal break-words">{row.newTitle || '—'}</td>
+                  <td className="px-3 py-2 font-mono whitespace-nowrap">{row.assignedUpc || '—'}</td>
+                  <td className="px-3 py-2 font-mono whitespace-nowrap">{row.newAsin || '—'}</td>
+                  <td className="px-3 py-2 font-mono">
+                    {caseId ? (
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        <a
+                          href={amazonCaseUrl(caseId)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-amazon-blue hover:underline"
+                          onClick={e => e.stopPropagation()}
+                        >
+                          {caseId}
+                        </a>
+                        <button
+                          type="button"
+                          title="Refresh status"
+                          aria-label={`Refresh status for case ${caseId}`}
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+                          disabled={refreshing}
+                          onClick={e => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            void refreshCase(row)
+                          }}
+                        >
+                          {refreshing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                        </button>
+                      </div>
                     ) : '—'}
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-500">{new Date(row.updatedAt).toLocaleString()}</td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         )}
