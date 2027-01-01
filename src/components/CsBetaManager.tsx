@@ -697,12 +697,12 @@ function RewritingBadge({ className }: { className?: string }) {
   )
 }
 
-/** Brief green confirmation shown right after a rewrite finishes. */
+/** Green "Rewrite Complete" flag shown once a rewrite finishes. */
 function RewritingCompleteBadge({ className }: { className?: string }) {
   return (
     <span className={clsx('inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200 font-semibold shrink-0', className)}>
       <CheckCircle2 size={11} />
-      Rewriting Complete
+      Rewrite Complete
     </span>
   )
 }
@@ -841,7 +841,7 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
           if (d.thread.rewriteStatus === 'FAILED') {
             setRewriteError(d.thread.rewriteError || 'Maximus could not rewrite this response.')
           } else if (draftChanged || d.thread.proposedResponse) {
-            setRewriteNotice('Maximus posted a rewritten draft. Review it, edit it, or ask for another rewrite.')
+            setRewriteNotice('Rewrite Complete — Maximus posted a rewritten draft. Review it, edit it, or ask for another rewrite.')
             setRewriteOpen(false)
             setRewriteInstructions('')
           }
@@ -922,7 +922,7 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
         applyThread(detail, { syncEditor: !stillPending })
         if (!stillPending) {
           setRewriteBusy(false)
-          setRewriteNotice('Maximus posted a rewritten draft. Review it, edit it, or ask for another rewrite.')
+          setRewriteNotice('Rewrite Complete — Maximus posted a rewritten draft. Review it, edit it, or ask for another rewrite.')
           setRewriteOpen(false)
           setRewriteInstructions('')
         }
