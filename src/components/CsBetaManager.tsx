@@ -763,6 +763,10 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
   const rewritePollRef = useRef<number | null>(null)
   const rewriteStartedAt = useRef<number>(0)
   const lastDraftId = useRef<string | null>(null)
+  // Jump to the newest message when a thread is first opened (ThreadDetail is
+  // keyed by thread id, so this runs once per open).
+  const convoScrollRef = useRef<HTMLDivElement>(null)
+  const didInitialScroll = useRef(false)
   const [showEnglish, setShowEnglish] = useState(false)
   const [englishText, setEnglishText] = useState<string | null>(null)
   const [englishFor, setEnglishFor] = useState<string | null>(null)
@@ -802,6 +806,17 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
   }, [id, applyThread])
   useEffect(() => { load() }, [load])
   useRegisterMobileRefresh(() => load({ silent: true, syncEditor: false }))
+
+  // Once messages load for a freshly-opened thread, scroll to the latest (bottom).
+  useEffect(() => {
+    if (didInitialScroll.current) return
+    const count = data?.thread.messages?.length ?? 0
+    if (!count) return
+    requestAnimationFrame(() => {
+      const el = convoScrollRef.current
+      if (el) { el.scrollTop = el.scrollHeight; didInitialScroll.current = true }
+    })
+  }, [data?.thread.messages?.length])
 
   const rewritePending = data?.thread.rewriteStatus === 'PENDING'
 
@@ -1222,7 +1237,7 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
       )}
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-        <div className="flex-1 min-w-0 overflow-y-auto p-3 lg:p-4 space-y-3 lg:space-y-4">
+        <div ref={convoScrollRef} className="flex-1 min-w-0 overflow-y-auto p-3 lg:p-4 space-y-3 lg:space-y-4">
           {t.isSample && (
             <div className="text-xs rounded-md bg-purple-50 text-purple-800 px-3 py-2 break-words">
               SAMPLE data for UI review. This is not a real buyer conversation and will never be emailed.
