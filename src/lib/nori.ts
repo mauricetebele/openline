@@ -13,7 +13,7 @@
 import { prisma } from '@/lib/prisma'
 
 export const NORI_ACTIONS = ['link', 'unlink', 'status', 'shipstation_refresh', 'retrieve_labels', 'probe_asin_stock'] as const
-export const NORI_RENEWED_ASIN_ACTIONS = ['renewed_asin_title', 'renewed_asin_submit'] as const
+export const NORI_RENEWED_ASIN_ACTIONS = ['renewed_asin_title', 'renewed_asin_submit', 'renewed_asin_refresh'] as const
 export type NoriAction = (typeof NORI_ACTIONS)[number] | (typeof NORI_RENEWED_ASIN_ACTIONS)[number]
 
 /** Extra context for scoped actions (appended to the webhook body). */

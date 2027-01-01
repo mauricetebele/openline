@@ -7,7 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { parseDifferences, type RenewedAsinDifference } from './types'
 import { appendNoriDispatchEvent, getRenewedAsinRequest } from './store'
 
-export const RENEWED_ASIN_NORI_ACTIONS = ['renewed_asin_title', 'renewed_asin_submit'] as const
+export const RENEWED_ASIN_NORI_ACTIONS = ['renewed_asin_title', 'renewed_asin_submit', 'renewed_asin_refresh'] as const
 export type RenewedAsinNoriAction = (typeof RENEWED_ASIN_NORI_ACTIONS)[number]
 
 export interface RenewedAsinNoriPayload {
@@ -19,6 +19,9 @@ export interface RenewedAsinNoriPayload {
   upc: string | null
   newTitle: string | null
   imagesFromAsin: string | null
+  amazonCaseId: string | null
+  status: string | null
+  internalSku: string | null
 }
 
 export function buildRenewedAsinNoriPayload(request: {
@@ -30,6 +33,9 @@ export function buildRenewedAsinNoriPayload(request: {
   assignedUpc: string | null
   newTitle: string | null
   imagesFromAsin?: string | null
+  amazonCaseId?: string | null
+  status?: string | null
+  internalSku?: string | null
 }): RenewedAsinNoriPayload {
   return {
     renewedAsinRequestId: request.id,
@@ -40,6 +46,9 @@ export function buildRenewedAsinNoriPayload(request: {
     upc: request.assignedUpc,
     newTitle: request.newTitle,
     imagesFromAsin: request.imagesFromAsin ?? null,
+    amazonCaseId: request.amazonCaseId ?? null,
+    status: request.status ?? null,
+    internalSku: request.internalSku ?? null,
   }
 }
 
@@ -51,6 +60,9 @@ export async function dispatchRenewedAsinNoriJob(
 ): Promise<NoriSendResult> {
   const request = await getRenewedAsinRequest(requestId)
   if (!request) return { ok: false, error: 'Request not found', httpStatus: 404 }
+  if (action === 'renewed_asin_refresh' && !request.amazonCaseId?.trim()) {
+    return { ok: false, error: 'Amazon case ID is required to refresh status', httpStatus: 400 }
+  }
 
   const pending = await prisma.noriRequest.findFirst({
     where: {

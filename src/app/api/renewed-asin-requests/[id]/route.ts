@@ -12,9 +12,11 @@ import {
   updateRenewedAsinRequest,
 } from '@/lib/renewed-asin-requests/store'
 import {
+  INTERNAL_SKU_MAX_LENGTH,
   isRenewedAsinRequestStatus,
   parseAsin,
   parseDifferences,
+  parseInternalSku,
 } from '@/lib/renewed-asin-requests/types'
 
 export const dynamic = 'force-dynamic'
@@ -35,6 +37,7 @@ const patchSchema = z.object({
   newAsin: z.string().max(20).optional().nullable(),
   amazonCaseId: z.string().max(80).optional().nullable(),
   imagesFromAsin: z.string().max(40).optional().nullable(),
+  internalSku: z.string().max(INTERNAL_SKU_MAX_LENGTH + 20).optional().nullable(),
   note: z.string().max(5000).optional().nullable(),
 })
 
@@ -96,6 +99,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
   }
 
+  const internalSku = parsed.data.internalSku !== undefined ? parseInternalSku(parsed.data.internalSku) : undefined
+  if (internalSku && internalSku.length > INTERNAL_SKU_MAX_LENGTH) {
+    return NextResponse.json({ error: `Internal SKU must be ${INTERNAL_SKU_MAX_LENGTH} characters or fewer` }, { status: 400 })
+  }
+
   const request = await updateRenewedAsinRequest(params.id, {
     referenceAsin,
     referenceTitle: parsed.data.referenceTitle,
@@ -106,6 +114,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     newAsin,
     amazonCaseId: parsed.data.amazonCaseId,
     imagesFromAsin,
+    internalSku,
     note: parsed.data.note,
   }, actorFromUser(auth.user))
 

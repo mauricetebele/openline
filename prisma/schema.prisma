@@ -4270,6 +4270,7 @@ model RenewedAsinRequest {
   newAsin        String?
   amazonCaseId   String?
   imagesFromAsin String?
+  internalSku    String?
   extra          Json?    // reserved for later fields
   createdById    String?
   createdByLabel String?

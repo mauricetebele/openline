@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { actorFromUser, requireRenewedAsinUser } from '@/lib/renewed-asin-requests/http'
 import { createRenewedAsinRequest, listRenewedAsinRequests, serializeRequest } from '@/lib/renewed-asin-requests/store'
-import { parseAsin, parseDifferences, RENEWED_ASIN_REQUEST_STATUSES } from '@/lib/renewed-asin-requests/types'
+import { INTERNAL_SKU_MAX_LENGTH, parseAsin, parseDifferences, parseInternalSku, RENEWED_ASIN_REQUEST_STATUSES } from '@/lib/renewed-asin-requests/types'
 import { availableUpcCount } from '@/lib/renewed-asin-requests/store'
 
 export const dynamic = 'force-dynamic'
@@ -25,6 +25,7 @@ const createSchema = z.object({
   notes: z.string().max(5000).optional().nullable(),
   newTitle: z.string().max(500).optional().nullable(),
   imagesFromAsin: z.string().max(40).optional().nullable(),
+  internalSku: z.string().max(INTERNAL_SKU_MAX_LENGTH + 20).optional().nullable(),
 })
 
 export async function GET(req: NextRequest) {
@@ -59,6 +60,11 @@ export async function POST(req: NextRequest) {
     imagesFromAsin = imagesAsin
   }
 
+  const internalSku = parseInternalSku(parsed.data.internalSku)
+  if (internalSku && internalSku.length > INTERNAL_SKU_MAX_LENGTH) {
+    return NextResponse.json({ error: `Internal SKU must be ${INTERNAL_SKU_MAX_LENGTH} characters or fewer` }, { status: 400 })
+  }
+
   const request = await createRenewedAsinRequest({
     referenceAsin: asin,
     referenceTitle: parsed.data.referenceTitle.trim(),
@@ -66,6 +72,7 @@ export async function POST(req: NextRequest) {
     notes: parsed.data.notes,
     newTitle: parsed.data.newTitle,
     imagesFromAsin,
+    internalSku,
   }, actorFromUser(auth.user))
 
   return NextResponse.json({ request: serializeRequest(request) })
