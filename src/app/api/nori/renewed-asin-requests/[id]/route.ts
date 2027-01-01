@@ -66,6 +66,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
   }
 
+  // Accept status asin_created together with newAsin in the same PATCH body.
   if (parsed.data.status === 'asin_created' && !newAsin) {
     const existing = await getRenewedAsinRequest(params.id)
     if (!existing?.newAsin) {

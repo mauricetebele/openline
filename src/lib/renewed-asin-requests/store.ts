@@ -26,6 +26,7 @@ export interface RequestWriteInput {
   status?: RenewedAsinRequestStatus
   newAsin?: string | null
   amazonCaseId?: string | null
+  imagesFromAsin?: string | null
 }
 
 const requestInclude = {
@@ -125,6 +126,7 @@ async function releaseUpc(tx: Tx, requestId: string, actor: RenewedAsinActor, re
 async function markUpcUsed(tx: Tx, requestId: string, actor: RenewedAsinActor) {
   const current = await tx.blankUpc.findUnique({ where: { requestId } })
   if (!current) return
+  if (current.status === 'used') return
   await tx.blankUpc.update({
     where: { id: current.id },
     data: { status: 'used', usedAt: new Date() },
@@ -175,6 +177,7 @@ export async function createRenewedAsinRequest(input: RequestWriteInput, actor: 
         differences: differences as unknown as Prisma.InputJsonValue,
         notes: input.notes?.trim() || null,
         newTitle: newTitle || null,
+        imagesFromAsin: input.imagesFromAsin ?? null,
         createdById: actor.id ?? null,
         createdByLabel: actor.label,
         updatedById: actor.id ?? null,
@@ -218,6 +221,7 @@ export async function updateRenewedAsinRequest(
     if (input.status) data.status = input.status
     if (input.newAsin !== undefined) data.newAsin = input.newAsin
     if (input.amazonCaseId !== undefined) data.amazonCaseId = input.amazonCaseId
+    if (input.imagesFromAsin !== undefined) data.imagesFromAsin = input.imagesFromAsin
 
     await tx.renewedAsinRequest.update({ where: { id }, data })
 

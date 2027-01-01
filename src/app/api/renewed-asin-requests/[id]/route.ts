@@ -34,6 +34,7 @@ const patchSchema = z.object({
   status: z.string().optional(),
   newAsin: z.string().max(20).optional().nullable(),
   amazonCaseId: z.string().max(80).optional().nullable(),
+  imagesFromAsin: z.string().max(40).optional().nullable(),
   note: z.string().max(5000).optional().nullable(),
 })
 
@@ -78,6 +79,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
   }
 
+  let imagesFromAsin: string | null | undefined
+  if (parsed.data.imagesFromAsin !== undefined) {
+    if (!parsed.data.imagesFromAsin?.trim()) imagesFromAsin = null
+    else {
+      const imagesAsin = parseAsin(parsed.data.imagesFromAsin)
+      if (!imagesAsin) return NextResponse.json({ error: 'Use Images From ASIN must be 10 characters' }, { status: 400 })
+      imagesFromAsin = imagesAsin
+    }
+  }
+
   if (parsed.data.status === 'asin_created' && !newAsin) {
     const existing = await getRenewedAsinRequest(params.id)
     if (!existing?.newAsin) {
@@ -94,6 +105,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     status: parsed.data.status && isRenewedAsinRequestStatus(parsed.data.status) ? parsed.data.status : undefined,
     newAsin,
     amazonCaseId: parsed.data.amazonCaseId,
+    imagesFromAsin,
     note: parsed.data.note,
   }, actorFromUser(auth.user))
 

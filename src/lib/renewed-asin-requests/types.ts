@@ -4,6 +4,7 @@ export const RENEWED_ASIN_REQUEST_STATUSES = [
   'draft',
   'ready',
   'submitted_to_amazon',
+  'awaiting_seller_reply',
   'asin_created',
   'rejected',
 ] as const
@@ -52,6 +53,10 @@ export function parseAsin(raw: string): string | null {
 
 export function amazonDpUrl(asin: string): string {
   return `https://www.amazon.com/dp/${asin}`
+}
+
+export function amazonCaseUrl(caseId: string): string {
+  return `https://sellercentral.amazon.com/cu/case-dashboard/view-case?caseID=${encodeURIComponent(caseId)}`
 }
 
 export function parseDifferences(raw: unknown): RenewedAsinDifference[] {

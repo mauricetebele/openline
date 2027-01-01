@@ -1,7 +1,8 @@
 import { fallbackNewTitle, resolveNewTitle } from '@/lib/renewed-asin-requests/title'
 import { isValidUpcA, parseUpcImport, upcACheckDigit } from '@/lib/renewed-asin-requests/upc'
-import { parseAsin, parseDifferences } from '@/lib/renewed-asin-requests/types'
+import { amazonCaseUrl, isRenewedAsinRequestStatus, parseAsin, parseDifferences } from '@/lib/renewed-asin-requests/types'
 import { isRenewedAsinRequestsPath } from '@/lib/renewed-asin-requests/access'
+import { buildRenewedAsinNoriPayload } from '@/lib/renewed-asin-requests/nori'
 
 describe('UPC-A validation', () => {
   it('accepts a known valid UPC-A and rejects a bad check digit', () => {
@@ -70,5 +71,40 @@ describe('request helpers', () => {
     expect(isRenewedAsinRequestsPath('/renewed-asin-requests/upcs')).toBe(true)
     expect(isRenewedAsinRequestsPath('/api/blank-upcs')).toBe(true)
     expect(isRenewedAsinRequestsPath('/renewed-asin-lookup')).toBe(false)
+  })
+
+  it('accepts awaiting_seller_reply as a request status', () => {
+    expect(isRenewedAsinRequestStatus('awaiting_seller_reply')).toBe(true)
+    expect(isRenewedAsinRequestStatus('submitted_to_amazon')).toBe(true)
+    expect(isRenewedAsinRequestStatus('unknown')).toBe(false)
+  })
+
+  it('builds a Seller Central case URL from the Amazon case ID', () => {
+    expect(amazonCaseUrl('1234567890')).toBe(
+      'https://sellercentral.amazon.com/cu/case-dashboard/view-case?caseID=1234567890',
+    )
+  })
+
+  it('includes imagesFromAsin in the Nori webhook payload', () => {
+    expect(buildRenewedAsinNoriPayload({
+      id: 'req_1',
+      referenceAsin: 'B08N5WRWNW',
+      referenceTitle: 'Title',
+      differences: [],
+      notes: null,
+      assignedUpc: '036000291452',
+      newTitle: 'New title',
+      imagesFromAsin: 'B00TESTASIN',
+    }).imagesFromAsin).toBe('B00TESTASIN')
+
+    expect(buildRenewedAsinNoriPayload({
+      id: 'req_1',
+      referenceAsin: 'B08N5WRWNW',
+      referenceTitle: 'Title',
+      differences: [],
+      notes: null,
+      assignedUpc: null,
+      newTitle: null,
+    }).imagesFromAsin).toBeNull()
   })
 })

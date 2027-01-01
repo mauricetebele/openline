@@ -8,6 +8,7 @@ import { clsx } from 'clsx'
 import { toast } from 'sonner'
 import { fallbackNewTitle } from '@/lib/renewed-asin-requests/title'
 import {
+  amazonCaseUrl,
   amazonDpUrl,
   parseAsin,
   RENEWED_ASIN_ATTRIBUTE_SUGGESTIONS,
@@ -29,6 +30,7 @@ const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft',
   ready: 'Ready',
   submitted_to_amazon: 'Submitted to Amazon',
+  awaiting_seller_reply: 'Awaiting Seller Reply',
   asin_created: 'ASIN created',
   rejected: 'Rejected',
 }
@@ -60,6 +62,7 @@ interface RequestDetail {
   assignedUpc: string | null
   newAsin: string | null
   amazonCaseId: string | null
+  imagesFromAsin: string | null
   events: EventRow[]
 }
 
@@ -89,6 +92,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
   const [referenceTitle, setReferenceTitle] = useState('')
   const [differences, setDifferences] = useState<RenewedAsinDifference[]>([{ ...EMPTY_DIFF }])
   const [notes, setNotes] = useState('')
+  const [imagesFromAsin, setImagesFromAsin] = useState('')
   const [newTitle, setNewTitle] = useState('')
   const [status, setStatus] = useState('draft')
   const [assignedUpc, setAssignedUpc] = useState<string | null>(null)
@@ -112,6 +116,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
     setReferenceTitle(request.referenceTitle)
     setDifferences(request.differences.length ? request.differences : [{ ...EMPTY_DIFF }])
     setNotes(request.notes ?? '')
+    setImagesFromAsin(request.imagesFromAsin ?? '')
     setNewTitle(request.newTitle || request.proposedTitle || fallbackNewTitle(request.referenceTitle, request.differences))
     setStatus(request.status)
     setAssignedUpc(request.assignedUpc)
@@ -206,18 +211,24 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
   }
 
   function payload() {
+    const imagesAsin = imagesFromAsin.trim() ? parseAsin(imagesFromAsin) : null
     return {
       referenceAsin: parsedAsin ?? referenceAsin,
       referenceTitle,
       differences: differences.filter(d => d.attribute || d.referenceValue || d.newValue),
       notes,
       newTitle: newTitle.trim() || fallbackTitle,
+      imagesFromAsin: imagesAsin,
     }
   }
 
   async function save(nextStatus?: string) {
     if (!parsedAsin) {
       toast.error('Reference ASIN must be 10 characters')
+      return null
+    }
+    if (imagesFromAsin.trim() && !parseAsin(imagesFromAsin)) {
+      toast.error('Use Images From ASIN must be 10 characters')
       return null
     }
     setSaving(true)
@@ -242,6 +253,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
           status: nextStatus ?? status,
           newAsin: newAsin || null,
           amazonCaseId: amazonCaseId || null,
+          imagesFromAsin: imagesFromAsin.trim() ? parseAsin(imagesFromAsin) : null,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -379,6 +391,20 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
             className={INPUT}
           />
         </div>
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">Use Images From ASIN</label>
+          <input
+            value={imagesFromAsin}
+            onChange={e => setImagesFromAsin(e.target.value)}
+            onBlur={() => {
+              const parsed = parseAsin(imagesFromAsin)
+              if (parsed) setImagesFromAsin(parsed)
+            }}
+            placeholder="Optional 10-character ASIN"
+            className={clsx(INPUT, 'font-mono')}
+          />
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Leave blank to use the reference ASIN&apos;s images</p>
+        </div>
       </section>
 
       <section className={clsx(CARD, 'p-4 space-y-3')}>
@@ -499,7 +525,20 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
             </div>
             <div>
               <label className="block text-xs text-gray-500 mb-1">Amazon case ID</label>
-              <input value={amazonCaseId} onChange={e => setAmazonCaseId(e.target.value)} className={INPUT} />
+              <div className="flex flex-wrap items-center gap-2">
+                <input value={amazonCaseId} onChange={e => setAmazonCaseId(e.target.value)} className={clsx(INPUT, 'font-mono min-w-0 flex-1')} />
+                {amazonCaseId.trim() ? (
+                  <a
+                    href={amazonCaseUrl(amazonCaseId.trim())}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 text-xs font-mono text-amazon-blue hover:underline"
+                  >
+                    <ExternalLink size={12} />
+                    {amazonCaseId.trim()}
+                  </a>
+                ) : null}
+              </div>
             </div>
           </div>
           <button type="button" className={BTN_PRIMARY} onClick={() => void submitToAmazon()} disabled={submitting || saving}>
