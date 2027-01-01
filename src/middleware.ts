@@ -25,6 +25,9 @@ const PUBLIC_PATHS = [
   '/api/nori/gws-bot',
   // Nori owner DM read/reply — same Bearer auth (NORI_RESULT_KEY).
   '/api/nori/chat',
+  // Nori Renewed ASIN request read/update + UPC bank count — same Bearer auth.
+  '/api/nori/renewed-asin-requests',
+  '/api/nori/renewed-asin-upcs',
   // Maximus CS Beta ingest/draft/feedback — Bearer auth (MAXIMUS_CS_BETA_KEY).
   '/api/maximus/cs-beta',
   // Maximus 1:1 Team Chat DM with Murray — same Bearer auth (MAXIMUS_CS_BETA_KEY).
@@ -124,6 +127,19 @@ export function middleware(req: NextRequest) {
       return new NextResponse(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: { 'content-type': 'application/json' } })
     }
     return NextResponse.redirect(new URL(pathname.startsWith('/m/') ? '/m/cs-beta' : '/cs-beta', req.url))
+  }
+
+  // Renewed ASIN Requests + UPC bank are owner/admin tools.
+  if (
+    (pathname === '/renewed-asin-requests' || pathname.startsWith('/renewed-asin-requests/')
+      || pathname === '/api/renewed-asin-requests' || pathname.startsWith('/api/renewed-asin-requests/')
+      || pathname === '/api/blank-upcs' || pathname.startsWith('/api/blank-upcs/'))
+    && !roles.includes('ADMIN')
+  ) {
+    if (pathname.startsWith('/api/')) {
+      return new NextResponse(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: { 'content-type': 'application/json' } })
+    }
+    return NextResponse.redirect(new URL('/unshipped-orders', req.url))
   }
 
   const hasFullInternal = roles.includes('ADMIN') || roles.includes('EMPLOYEE')

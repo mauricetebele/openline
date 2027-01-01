@@ -216,6 +216,7 @@ const NAV_ITEMS: NavTopItem[] = [
           { href: '/removal-cases',        label: 'Removal Cases',         icon: AlertCircle },
           { href: '/asin-analyzer',        label: 'ASIN Analyzer',         icon: Search },
           { href: '/renewed-asin-lookup',  label: 'Renewed ASIN Lookup',   icon: Search },
+          { href: '/renewed-asin-requests', label: 'Renewed ASIN Requests', icon: PlusCircle, requires: 'admin' },
         ],
       },
       {

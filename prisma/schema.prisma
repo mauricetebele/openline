@@ -4232,3 +4232,71 @@ model ActiveSheetPresence {
   @@index([lastSeenAt])
   @@map("active_sheet_presence")
 }
+
+// ─── Renewed ASIN Requests (create a new Amazon Renewed listing) ─────────────
+// Owner/admin workflow: pick a Reference ASIN, record differences, assign a
+// blank UPC, ask Nori for a title, then submit to Amazon. Extra JSON is
+// reserved so later fields can land without a schema rewrite.
+
+model BlankUpc {
+  id         String    @id @default(cuid())
+  upc        String    @unique // 12-digit UPC-A, including the check digit
+  status     String    @default("available") // available | assigned | used | void
+  requestId  String?   @unique
+  request    RenewedAsinRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  assignedAt DateTime?
+  usedAt     DateTime?
+  voidedAt   DateTime?
+  voidReason String?
+  importedBy String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("blank_upcs")
+}
+
+model RenewedAsinRequest {
+  id             String   @id @default(cuid())
+  status         String   @default("draft") // draft | ready | submitted_to_amazon | asin_created | rejected
+  referenceAsin  String
+  referenceTitle String   @default("") @db.Text
+  differences    Json     @default("[]")
+  notes          String?  @db.Text
+  newTitle       String?  @db.Text // Title for the Newly Created ASIN
+  proposedTitle  String?  @db.Text // last title Nori proposed
+  assignedUpc    String?
+  newAsin        String?
+  amazonCaseId   String?
+  extra          Json?    // reserved for later fields
+  createdById    String?
+  createdByLabel String?
+  updatedById    String?
+  updatedByLabel String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  upc    BlankUpc?
+  events RenewedAsinRequestEvent[]
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([referenceAsin])
+  @@map("renewed_asin_requests")
+}
+
+model RenewedAsinRequestEvent {
+  id         String   @id @default(cuid())
+  requestId  String
+  request    RenewedAsinRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actorType  String   // user | nori | system
+  actorId    String?
+  actorLabel String
+  action     String
+  detail     String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  @@index([requestId, createdAt])
+  @@map("renewed_asin_request_events")
+}

@@ -1,0 +1,141 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
+import { ExternalLink, Loader2, Plus } from 'lucide-react'
+import { clsx } from 'clsx'
+import { amazonDpUrl, RENEWED_ASIN_REQUEST_STATUSES } from '@/lib/renewed-asin-requests/types'
+
+const CARD = 'rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900'
+const BTN_PRIMARY =
+  'inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-amazon-blue hover:bg-blue-700 text-white text-sm font-medium disabled:opacity-50'
+const BTN_SECONDARY =
+  'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700'
+
+const STATUS_STYLES: Record<string, string> = {
+  draft: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
+  ready: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+  submitted_to_amazon: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  asin_created: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
+  rejected: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  draft: 'Draft',
+  ready: 'Ready',
+  submitted_to_amazon: 'Submitted to Amazon',
+  asin_created: 'ASIN created',
+  rejected: 'Rejected',
+}
+
+interface RequestRow {
+  id: string
+  status: string
+  referenceAsin: string
+  referenceTitle: string
+  newTitle: string | null
+  assignedUpc: string | null
+  newAsin: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export default function RenewedAsinRequestList() {
+  const [status, setStatus] = useState('all')
+  const [rows, setRows] = useState<RequestRow[]>([])
+  const [availableUpcCount, setAvailableUpcCount] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/renewed-asin-requests?status=${encodeURIComponent(status)}`, { cache: 'no-store' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not load requests')
+      setRows(Array.isArray(data.requests) ? data.requests : [])
+      setAvailableUpcCount(typeof data.availableUpcCount === 'number' ? data.availableUpcCount : null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load requests')
+    } finally {
+      setLoading(false)
+    }
+  }, [status])
+
+  useEffect(() => { void load() }, [load])
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href="/renewed-asin-requests/new" className={BTN_PRIMARY}>
+          <Plus size={14} /> New request
+        </Link>
+        <Link href="/renewed-asin-requests/upcs" className={BTN_SECONDARY}>
+          UPC bank{availableUpcCount != null ? ` · ${availableUpcCount} available` : ''}
+        </Link>
+        <select
+          value={status}
+          onChange={e => setStatus(e.target.value)}
+          className="h-9 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 text-sm"
+        >
+          <option value="all">All statuses</option>
+          {RENEWED_ASIN_REQUEST_STATUSES.map(s => (
+            <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+          ))}
+        </select>
+      </div>
+
+      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+
+      <div className={clsx(CARD, 'overflow-x-auto')}>
+        {loading ? (
+          <div className="flex items-center gap-2 p-4 text-sm text-gray-500">
+            <Loader2 size={14} className="animate-spin" /> Loading…
+          </div>
+        ) : rows.length === 0 ? (
+          <p className="p-4 text-sm text-gray-500 dark:text-gray-400">No Renewed ASIN requests yet.</p>
+        ) : (
+          <table className="min-w-full text-sm">
+            <thead className="bg-gray-50 dark:bg-gray-800 text-left text-xs uppercase tracking-wide text-gray-500">
+              <tr>
+                <th className="px-3 py-2">Status</th>
+                <th className="px-3 py-2">Reference ASIN</th>
+                <th className="px-3 py-2">Title for the Newly Created ASIN</th>
+                <th className="px-3 py-2">UPC</th>
+                <th className="px-3 py-2">New ASIN</th>
+                <th className="px-3 py-2">Updated</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+              {rows.map(row => (
+                <tr key={row.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/60">
+                  <td className="px-3 py-2">
+                    <Link href={`/renewed-asin-requests/${row.id}`} className={clsx('inline-flex rounded-full px-2 py-0.5 text-xs font-medium', STATUS_STYLES[row.status] ?? STATUS_STYLES.draft)}>
+                      {STATUS_LABELS[row.status] ?? row.status}
+                    </Link>
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="flex items-center gap-1">
+                      <Link href={`/renewed-asin-requests/${row.id}`} className="font-mono text-amazon-blue hover:underline">
+                        {row.referenceAsin}
+                      </Link>
+                      <a href={amazonDpUrl(row.referenceAsin)} target="_blank" rel="noreferrer" className="text-gray-400 hover:text-amazon-blue">
+                        <ExternalLink size={12} />
+                      </a>
+                    </div>
+                    <div className="max-w-xs truncate text-xs text-gray-500">{row.referenceTitle || '—'}</div>
+                  </td>
+                  <td className="px-3 py-2 max-w-sm truncate">{row.newTitle || '—'}</td>
+                  <td className="px-3 py-2 font-mono">{row.assignedUpc || '—'}</td>
+                  <td className="px-3 py-2 font-mono">{row.newAsin || '—'}</td>
+                  <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-500">{new Date(row.updatedAt).toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  )
+}

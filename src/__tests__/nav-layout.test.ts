@@ -56,7 +56,7 @@ const EXPECTED_HREFS = [
   '/shipping-manifest', '/label-print-history', '/orphan-labels', '/fedex-bill-audit',
   '/fba-shipments', '/removal-shipments', '/removal-cases', '/lost-inbound-reimbursements',
   '/fba-sales-report', '/fba-refunds',
-  '/create-listing', '/bulk-listing', '/asin-analyzer', '/renewed-asin-lookup',
+  '/create-listing', '/bulk-listing', '/asin-analyzer', '/renewed-asin-lookup', '/renewed-asin-requests',
   '/amazon-refunds', '/chargeback-response', '/returns', '/returns/forecast',
   '/backmarket-financials', '/bm-unpaid-orders', '/bm-cases', '/shipping-rules',
   '/inventory', '/inventory/add', '/inventory/move', '/inventory/convert', '/inventory/sn-lookup',
@@ -383,6 +383,9 @@ describe('nav access rules', () => {
     expect(visibleHrefs({ role: 'ADMIN' })).toContain('/activity')
     expect(visibleHrefs({ role: 'MANAGER' })).not.toContain('/cs-beta')
     expect(visibleHrefs({ role: 'ADMIN' })).toContain('/cs-beta/holdover')
+    expect(visibleHrefs({ role: 'MANAGER' })).not.toContain('/renewed-asin-requests')
+    expect(visibleHrefs({ role: 'EMPLOYEE' })).not.toContain('/renewed-asin-requests')
+    expect(visibleHrefs({ role: 'ADMIN' })).toContain('/renewed-asin-requests')
   })
 
   it('hides empty menus and submenus after filtering', () => {

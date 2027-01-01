@@ -13,7 +13,8 @@
 import { prisma } from '@/lib/prisma'
 
 export const NORI_ACTIONS = ['link', 'unlink', 'status', 'shipstation_refresh', 'retrieve_labels', 'probe_asin_stock'] as const
-export type NoriAction = (typeof NORI_ACTIONS)[number]
+export const NORI_RENEWED_ASIN_ACTIONS = ['renewed_asin_title', 'renewed_asin_submit'] as const
+export type NoriAction = (typeof NORI_ACTIONS)[number] | (typeof NORI_RENEWED_ASIN_ACTIONS)[number]
 
 /** Extra context for scoped actions (appended to the webhook body). */
 export interface NoriOrderContext {
@@ -25,6 +26,8 @@ export interface NoriOrderContext {
   labelsUploaded?: number
   /** ASIN for probe_asin_stock (stored on NoriRequest.orderId as the scope key). */
   asin?: string
+  /** Renewed ASIN request id (stored on NoriRequest.orderId as the scope key). */
+  renewedAsinRequestId?: string
 }
 
 const NORI_WEBHOOK_URL =
@@ -38,7 +41,11 @@ export interface NoriSendResult {
   httpStatus: number
 }
 
-export async function sendNoriAction(action: NoriAction, context?: NoriOrderContext): Promise<NoriSendResult> {
+export async function sendNoriAction(
+  action: NoriAction,
+  context?: NoriOrderContext,
+  extra?: Record<string, unknown>,
+): Promise<NoriSendResult> {
   // Checked before creating a NoriRequest so a misconfigured server never
   // leaves orphaned "pending" rows behind.
   const key = process.env.NORI_WEBHOOK_KEY?.trim()
@@ -47,7 +54,7 @@ export async function sendNoriAction(action: NoriAction, context?: NoriOrderCont
   }
 
   const record = await prisma.noriRequest.create({
-    data: { action, status: 'pending', orderId: context?.orderId ?? context?.asin ?? null },
+    data: { action, status: 'pending', orderId: context?.orderId ?? context?.asin ?? context?.renewedAsinRequestId ?? null },
   })
   const redact = (s: string) => s.split(key).join('[redacted]')
 
@@ -65,9 +72,11 @@ export async function sendNoriAction(action: NoriAction, context?: NoriOrderCont
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       // Context keys can't override action/requestId (they're re-applied last).
-      body: JSON.stringify(context
-        ? Object.assign({ action, requestId: record.id }, context, { action, requestId: record.id })
-        : { action, requestId: record.id }),
+      body: JSON.stringify(
+        context || extra
+          ? Object.assign({ action, requestId: record.id }, context ?? {}, extra ?? {}, { action, requestId: record.id })
+          : { action, requestId: record.id },
+      ),
       cache: 'no-store',
     })
   } catch (err) {

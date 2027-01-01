@@ -26,6 +26,9 @@ const ACTION_LABELS: Record<string, string> = {
   shipstation_refresh: 'ShipStation Refresh',
   // Order-scoped action (triggered from the Unshipped orders "Labels" modal, no button here).
   retrieve_labels: 'Retrieve labels',
+  probe_asin_stock: 'Probe ASIN stock',
+  renewed_asin_title: 'Renewed ASIN title',
+  renewed_asin_submit: 'Renewed ASIN submit',
 }
 
 const SUCCESS_MESSAGE = 'Request sent to Nori, results will show up in your Grok Bot chat'

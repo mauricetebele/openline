@@ -1,0 +1,103 @@
+/**
+ * GET/PATCH /api/renewed-asin-requests/[id]
+ * Admin only. PATCH updates fields, status, notes, and appends a history event.
+ */
+import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import { actorFromUser, requireRenewedAsinUser } from '@/lib/renewed-asin-requests/http'
+import {
+  getRenewedAsinRequest,
+  latestNoriJobForRequest,
+  serializeRequest,
+  updateRenewedAsinRequest,
+} from '@/lib/renewed-asin-requests/store'
+import {
+  isRenewedAsinRequestStatus,
+  parseAsin,
+  parseDifferences,
+} from '@/lib/renewed-asin-requests/types'
+
+export const dynamic = 'force-dynamic'
+
+const differenceSchema = z.object({
+  attribute: z.string().max(80).optional().default(''),
+  referenceValue: z.string().max(200).optional().default(''),
+  newValue: z.string().max(200).optional().default(''),
+})
+
+const patchSchema = z.object({
+  referenceAsin: z.string().trim().min(1).optional(),
+  referenceTitle: z.string().max(500).optional(),
+  differences: z.array(differenceSchema).max(40).optional(),
+  notes: z.string().max(5000).optional().nullable(),
+  newTitle: z.string().max(500).optional().nullable(),
+  status: z.string().optional(),
+  newAsin: z.string().max(20).optional().nullable(),
+  amazonCaseId: z.string().max(80).optional().nullable(),
+  note: z.string().max(5000).optional().nullable(),
+})
+
+export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await requireRenewedAsinUser()
+  if ('error' in auth) return auth.error
+
+  const request = await getRenewedAsinRequest(params.id)
+  if (!request) return NextResponse.json({ error: 'Request not found' }, { status: 404 })
+  const noriJob = await latestNoriJobForRequest(params.id)
+  return NextResponse.json({ request: serializeRequest(request), noriJob })
+}
+
+export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await requireRenewedAsinUser()
+  if ('error' in auth) return auth.error
+
+  const body = await req.json().catch(() => null)
+  const parsed = patchSchema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json({ error: 'Invalid body', issues: parsed.error.issues }, { status: 400 })
+  }
+
+  let referenceAsin: string | undefined
+  if (parsed.data.referenceAsin) {
+    const asin = parseAsin(parsed.data.referenceAsin)
+    if (!asin) return NextResponse.json({ error: 'Reference ASIN must be 10 characters' }, { status: 400 })
+    referenceAsin = asin
+  }
+
+  if (parsed.data.status && !isRenewedAsinRequestStatus(parsed.data.status)) {
+    return NextResponse.json({ error: 'Invalid status' }, { status: 400 })
+  }
+
+  let newAsin: string | null | undefined
+  if (parsed.data.newAsin !== undefined) {
+    if (!parsed.data.newAsin) newAsin = null
+    else {
+      const asin = parseAsin(parsed.data.newAsin)
+      if (!asin) return NextResponse.json({ error: 'New ASIN must be 10 characters' }, { status: 400 })
+      newAsin = asin
+    }
+  }
+
+  if (parsed.data.status === 'asin_created' && !newAsin) {
+    const existing = await getRenewedAsinRequest(params.id)
+    if (!existing?.newAsin) {
+      return NextResponse.json({ error: 'New ASIN is required when status is asin_created' }, { status: 400 })
+    }
+  }
+
+  const request = await updateRenewedAsinRequest(params.id, {
+    referenceAsin,
+    referenceTitle: parsed.data.referenceTitle,
+    differences: parsed.data.differences ? parseDifferences(parsed.data.differences) : undefined,
+    notes: parsed.data.notes,
+    newTitle: parsed.data.newTitle,
+    status: parsed.data.status && isRenewedAsinRequestStatus(parsed.data.status) ? parsed.data.status : undefined,
+    newAsin,
+    amazonCaseId: parsed.data.amazonCaseId,
+    note: parsed.data.note,
+  }, actorFromUser(auth.user))
+
+  if (!request) return NextResponse.json({ error: 'Request not found' }, { status: 404 })
+  const noriJob = await latestNoriJobForRequest(params.id)
+  return NextResponse.json({ request: serializeRequest(request), noriJob })
+}
