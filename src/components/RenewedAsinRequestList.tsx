@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { ExternalLink, Loader2, Plus } from 'lucide-react'
 import { clsx } from 'clsx'
-import { amazonDpUrl, RENEWED_ASIN_REQUEST_STATUSES } from '@/lib/renewed-asin-requests/types'
+import { amazonCaseUrl, amazonDpUrl, RENEWED_ASIN_REQUEST_STATUSES } from '@/lib/renewed-asin-requests/types'
 
 const CARD = 'rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900'
 const BTN_PRIMARY =
@@ -16,6 +16,7 @@ const STATUS_STYLES: Record<string, string> = {
   draft: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
   ready: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
   submitted_to_amazon: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  awaiting_seller_reply: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300',
   asin_created: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
   rejected: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
 }
@@ -24,6 +25,7 @@ const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft',
   ready: 'Ready',
   submitted_to_amazon: 'Submitted to Amazon',
+  awaiting_seller_reply: 'Awaiting Seller Reply',
   asin_created: 'ASIN created',
   rejected: 'Rejected',
 }
@@ -36,6 +38,8 @@ interface RequestRow {
   newTitle: string | null
   assignedUpc: string | null
   newAsin: string | null
+  amazonCaseId: string | null
+  imagesFromAsin: string | null
   createdAt: string
   updatedAt: string
 }
@@ -104,6 +108,7 @@ export default function RenewedAsinRequestList() {
                 <th className="px-3 py-2">Title for the Newly Created ASIN</th>
                 <th className="px-3 py-2">UPC</th>
                 <th className="px-3 py-2">New ASIN</th>
+                <th className="px-3 py-2">Amazon Case ID</th>
                 <th className="px-3 py-2">Updated</th>
               </tr>
             </thead>
@@ -125,10 +130,26 @@ export default function RenewedAsinRequestList() {
                       </a>
                     </div>
                     <div className="max-w-xs truncate text-xs text-gray-500">{row.referenceTitle || '—'}</div>
+                    {row.imagesFromAsin ? (
+                      <div className="text-xs text-gray-500 dark:text-gray-400 font-mono">Images: {row.imagesFromAsin}</div>
+                    ) : null}
                   </td>
                   <td className="px-3 py-2 max-w-sm truncate">{row.newTitle || '—'}</td>
                   <td className="px-3 py-2 font-mono">{row.assignedUpc || '—'}</td>
                   <td className="px-3 py-2 font-mono">{row.newAsin || '—'}</td>
+                  <td className="px-3 py-2 font-mono whitespace-nowrap">
+                    {row.amazonCaseId ? (
+                      <a
+                        href={amazonCaseUrl(row.amazonCaseId)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-amazon-blue hover:underline"
+                        onClick={e => e.stopPropagation()}
+                      >
+                        {row.amazonCaseId}
+                      </a>
+                    ) : '—'}
+                  </td>
                   <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-500">{new Date(row.updatedAt).toLocaleString()}</td>
                 </tr>
               ))}

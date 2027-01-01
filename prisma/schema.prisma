@@ -4259,7 +4259,7 @@ model BlankUpc {
 
 model RenewedAsinRequest {
   id             String   @id @default(cuid())
-  status         String   @default("draft") // draft | ready | submitted_to_amazon | asin_created | rejected
+  status         String   @default("draft") // draft | ready | submitted_to_amazon | awaiting_seller_reply | asin_created | rejected
   referenceAsin  String
   referenceTitle String   @default("") @db.Text
   differences    Json     @default("[]")
@@ -4269,6 +4269,7 @@ model RenewedAsinRequest {
   assignedUpc    String?
   newAsin        String?
   amazonCaseId   String?
+  imagesFromAsin String?
   extra          Json?    // reserved for later fields
   createdById    String?
   createdByLabel String?

@@ -24,6 +24,7 @@ const createSchema = z.object({
   differences: z.array(differenceSchema).max(40).optional().default([]),
   notes: z.string().max(5000).optional().nullable(),
   newTitle: z.string().max(500).optional().nullable(),
+  imagesFromAsin: z.string().max(40).optional().nullable(),
 })
 
 export async function GET(req: NextRequest) {
@@ -51,12 +52,20 @@ export async function POST(req: NextRequest) {
   const asin = parseAsin(parsed.data.referenceAsin)
   if (!asin) return NextResponse.json({ error: 'Reference ASIN must be 10 characters' }, { status: 400 })
 
+  let imagesFromAsin: string | null = null
+  if (parsed.data.imagesFromAsin?.trim()) {
+    const imagesAsin = parseAsin(parsed.data.imagesFromAsin)
+    if (!imagesAsin) return NextResponse.json({ error: 'Use Images From ASIN must be 10 characters' }, { status: 400 })
+    imagesFromAsin = imagesAsin
+  }
+
   const request = await createRenewedAsinRequest({
     referenceAsin: asin,
     referenceTitle: parsed.data.referenceTitle.trim(),
     differences: parseDifferences(parsed.data.differences),
     notes: parsed.data.notes,
     newTitle: parsed.data.newTitle,
+    imagesFromAsin,
   }, actorFromUser(auth.user))
 
   return NextResponse.json({ request: serializeRequest(request) })

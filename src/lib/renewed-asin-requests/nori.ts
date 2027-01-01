@@ -18,6 +18,7 @@ export interface RenewedAsinNoriPayload {
   notes: string | null
   upc: string | null
   newTitle: string | null
+  imagesFromAsin: string | null
 }
 
 export function buildRenewedAsinNoriPayload(request: {
@@ -28,6 +29,7 @@ export function buildRenewedAsinNoriPayload(request: {
   notes: string | null
   assignedUpc: string | null
   newTitle: string | null
+  imagesFromAsin?: string | null
 }): RenewedAsinNoriPayload {
   return {
     renewedAsinRequestId: request.id,
@@ -37,6 +39,7 @@ export function buildRenewedAsinNoriPayload(request: {
     notes: request.notes,
     upc: request.assignedUpc,
     newTitle: request.newTitle,
+    imagesFromAsin: request.imagesFromAsin ?? null,
   }
 }
 
