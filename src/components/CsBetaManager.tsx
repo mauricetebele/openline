@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { clsx } from 'clsx'
+import { toast } from 'sonner'
 import {
   AlertCircle, AlertTriangle, Bell, CheckCircle2, ChevronDown, ChevronLeft, Image as ImageIcon, Inbox, Languages, Loader2, MessageSquare, Package, Paperclip,
   RefreshCcw, Search, Send, Settings, Shield, Sparkles, X, XCircle, FileText, ExternalLink, Ban, PenLine, Lock, LockOpen,
@@ -10,6 +11,7 @@ import {
 import OrderDetailView from './OrderDetailView'
 import CsBetaBuyerMessage from './CsBetaBuyerMessage'
 import CsBetaNewOutboundModal from './CsBetaNewOutboundModal'
+import ReturnLabelManager from './ReturnLabelManager'
 import { useRegisterMobileRefresh } from '@/components/mobile/MobileRefresh'
 import { useAuth } from '@/context/AuthContext'
 import { parseEscalationNote } from '@/lib/cs-beta/escalation'
@@ -147,6 +149,13 @@ function uploadCsBetaFiles(
     if (path === 'follow-up-attachments') fd.append('existing', JSON.stringify(existing))
     xhr.send(fd)
   })
+}
+
+function base64ToFile(b64: string, filename: string, mime: string): File {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new File([bytes], filename, { type: mime })
 }
 
 function isHeicLike(file: File): boolean {
@@ -784,6 +793,7 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
   const [noResponseNotice, setNoResponseNotice] = useState<string | null>(null)
   const [noResponseError, setNoResponseError] = useState<string | null>(null)
   const [takeoverBusy, setTakeoverBusy] = useState(false)
+  const [returnLabelOpen, setReturnLabelOpen] = useState(false)
 
   const applyThread = useCallback((d: NonNullable<typeof data>, opts?: { syncEditor?: boolean }) => {
     setData(d)
@@ -895,6 +905,22 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
     const d = await res.json().catch(() => ({}))
     if (!res.ok) { setUploadError(d.error || 'Could not remove attachment'); return }
     setQueued(d.attachments ?? [])
+  }
+
+  // Maximus integration: attach a freshly-generated return label to the draft.
+  async function attachLabelToDraft({ base64, format, trackingNumber }: { base64: string; format: string; trackingNumber: string }) {
+    const isPdf = format.toLowerCase() === 'pdf'
+    const mime = isPdf ? 'application/pdf' : `image/${format.toLowerCase()}`
+    const ext = isPdf ? 'pdf' : format.toLowerCase()
+    const file = base64ToFile(base64, `return-label-${trackingNumber}.${ext}`, mime)
+    try {
+      const d = await uploadCsBetaFiles(id, [file], () => {})
+      setQueued(d.attachments)
+      setReturnLabelOpen(false)
+      toast.success(`Return label ${trackingNumber} attached to the response`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not attach the label')
+    }
   }
 
   async function requestRewrite() {
@@ -1206,6 +1232,13 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
               <Send size={13} /> Send a Message
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setReturnLabelOpen(true)}
+            className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-violet-300 text-violet-800 text-xs font-medium hover:bg-violet-50"
+          >
+            <Package size={13} /> Create Return Label
+          </button>
           {!t.activeEscalation && (
             <button
               type="button"
@@ -1653,6 +1686,27 @@ function ThreadDetail({ id, isAdmin, onChanged, onBack }: { id: string; isAdmin:
           <OrderContextBody o={o} onOpenOrder={setOrderModalId} />
         </aside>
       </div>
+
+      {returnLabelOpen && (
+        <div className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => setReturnLabelOpen(false)}>
+          <div className="w-full max-w-2xl bg-white dark:bg-gray-900 sm:rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-full sm:max-h-[90vh]" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-200 dark:border-white/10 shrink-0">
+              <h2 className="text-sm font-semibold text-gray-900 dark:text-white inline-flex items-center gap-2"><Package size={15} className="text-violet-600" /> Create Return Label</h2>
+              <button type="button" onClick={() => setReturnLabelOpen(false)} className="h-11 w-11 sm:h-8 sm:w-8 inline-flex items-center justify-center text-gray-400 hover:text-gray-700" aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-auto">
+              <ReturnLabelManager
+                direction="return"
+                initialOrderId={t.amazonOrderId ?? ''}
+                autoLookupOnMount={!!t.amazonOrderId}
+                onAttachLabel={attachLabelToDraft}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {followUpOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => !followUpBusy && setFollowUpOpen(false)}>

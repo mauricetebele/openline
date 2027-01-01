@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Search, Printer, AlertCircle, CheckCircle, ArrowLeft, Loader2,
-  Package, RefreshCw, History, Plus, Download, XCircle, ExternalLink,
+  Package, RefreshCw, History, Plus, Download, XCircle, ExternalLink, Paperclip,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { toast } from 'sonner'
@@ -323,7 +323,19 @@ function LabelHistoryTab({ apiBase }: { apiBase: string }) {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function ReturnLabelManager({ direction = 'return' }: { direction?: 'return' | 'outbound' } = {}) {
+export default function ReturnLabelManager({
+  direction = 'return',
+  initialOrderId,
+  autoLookupOnMount,
+  onAttachLabel,
+}: {
+  direction?: 'return' | 'outbound'
+  initialOrderId?: string
+  autoLookupOnMount?: boolean
+  // When provided (e.g. from Maximus), a button on the "done" step hands the
+  // finished label back so it can be attached to the drafted response.
+  onAttachLabel?: (r: { base64: string; format: string; trackingNumber: string }) => void | Promise<void>
+} = {}) {
   const isOutbound = direction === 'outbound'
   const apiBase = isOutbound ? '/api/outbound-label' : '/api/return-label'
   const [activeTab, setActiveTab] = useState<ActiveTab>('create')
@@ -346,7 +358,7 @@ export default function ReturnLabelManager({ direction = 'return' }: { direction
   }, [])
 
   // Step 1
-  const [orderId, setOrderId]         = useState('')
+  const [orderId, setOrderId]         = useState(initialOrderId ?? '')
   const [looking, setLooking]         = useState(false)
   const [lookupErr, setLookupErr]     = useState('')
   const [address, setAddress]         = useState<AddressResult | null>(null)
@@ -376,19 +388,19 @@ export default function ReturnLabelManager({ direction = 'return' }: { direction
 
   // ── Lookup ──────────────────────────────────────────────────────────────────
 
-  async function handleLookup(e: React.FormEvent) {
-    e.preventDefault()
-    if (!orderId.trim()) return
+  async function runLookup(raw: string) {
+    const q = raw.trim()
+    if (!q) return
     setLooking(true); setLookupErr('')
     try {
-      const res  = await fetch(`${apiBase}?amazonOrderId=${encodeURIComponent(orderId.trim())}`)
+      const res  = await fetch(`${apiBase}?amazonOrderId=${encodeURIComponent(q)}`)
       const data = await res.json()
       if (!res.ok) {
         if (res.status === 404) {
           setManualEntry(true)
-          setAddress({ amazonOrderId: orderId.trim(), name: '', address1: '', address2: '', city: '', state: '', postal: '', country: 'US', services: FALLBACK_SERVICES })
+          setAddress({ amazonOrderId: q, name: '', address1: '', address2: '', city: '', state: '', postal: '', country: 'US', services: FALLBACK_SERVICES })
           setEditAddress({ name: '', address1: '', address2: '', city: '', state: '', postal: '', country: 'US' })
-          setPkg(p => ({ ...p, referenceNumber: orderId.trim() }))
+          setPkg(p => ({ ...p, referenceNumber: q }))
           setStep('details')
         } else {
           setLookupErr(data.error ?? 'Lookup failed')
@@ -404,6 +416,33 @@ export default function ReturnLabelManager({ direction = 'return' }: { direction
       setLookupErr('Network error — please try again')
     } finally {
       setLooking(false)
+    }
+  }
+
+  async function handleLookup(e: React.FormEvent) {
+    e.preventDefault()
+    runLookup(orderId)
+  }
+
+  // Maximus integration: prefill the order ID and look it up automatically.
+  const didAutoLookup = useRef(false)
+  useEffect(() => {
+    if (autoLookupOnMount && initialOrderId && !didAutoLookup.current) {
+      didAutoLookup.current = true
+      runLookup(initialOrderId)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoLookupOnMount, initialOrderId])
+
+  // Attach the finished label back to the Maximus draft.
+  const [attaching, setAttaching] = useState(false)
+  async function handleAttach() {
+    if (!result || !onAttachLabel) return
+    setAttaching(true)
+    try {
+      await onAttachLabel({ base64: result.labelBase64, format: result.labelFormat, trackingNumber: result.trackingNumber })
+    } finally {
+      setAttaching(false)
     }
   }
 
@@ -948,6 +987,14 @@ export default function ReturnLabelManager({ direction = 'return' }: { direction
                   className="w-full flex items-center justify-center gap-2 h-11 rounded-md bg-amazon-blue text-white text-sm font-semibold hover:bg-amazon-blue/90 shadow">
                   <Printer size={16} /> Open / Print Label
                 </button>
+
+                {onAttachLabel && (
+                  <button type="button" onClick={handleAttach} disabled={attaching}
+                    className="mt-2 w-full flex items-center justify-center gap-2 h-11 rounded-md bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700 disabled:opacity-60 shadow">
+                    {attaching ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
+                    {attaching ? 'Attaching…' : 'Attach to Drafted Response'}
+                  </button>
+                )}
               </div>
 
               <div className="flex gap-3">
