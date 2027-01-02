@@ -97,13 +97,16 @@ export default function UniverSheetEditor({ sheetId }: { sheetId: string }) {
         univerInstance = univer
         apiRef.current = univerAPI
 
-        univerAPI.createWorkbook(snapshot ?? emptyWorkbook(sheetId, data.name || 'Sheet'))
+        const fWorkbook = univerAPI.createWorkbook(snapshot ?? emptyWorkbook(sheetId, data.name || 'Sheet'))
         setLoading(false)
 
-        if (canEditRef.current) {
-          // Autosave on data mutations (debounced).
+        // Autosave on data mutations (debounced). onCommandExecuted lives on the
+        // workbook facade (FWorkbook) in Univer 1.7, not on FUniver.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const onCmd: any = fWorkbook?.onCommandExecuted ?? univerAPI?.onCommandExecuted
+        if (canEditRef.current && typeof onCmd === 'function') {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          disposer = univerAPI.onCommandExecuted((command: any) => {
+          disposer = onCmd.call(fWorkbook ?? univerAPI, (command: any) => {
             if (command?.type === CommandType.MUTATION) scheduleSave()
           })
         }
