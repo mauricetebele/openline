@@ -8,6 +8,7 @@ import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import {
   dispatchMfnReturnLabelUpload,
+  isNeedsLabelIgnored,
   lookupBuyerAddress,
   serializeNeedsLabelStatus,
 } from '@/lib/mfn-return-labels'
@@ -27,9 +28,13 @@ export async function POST(
       id: true, orderId: true, rmaId: true,
       sellerReturnLabelId: true, sellerReturnTracking: true,
       sellerReturnLabelUploadedAt: true, trackingNumber: true,
+      needsLabelArchivedStatus: true, needsLabelIgnoredAt: true,
     },
   })
   if (!row) return NextResponse.json({ error: 'Return not found' }, { status: 404 })
+  if (isNeedsLabelIgnored(row)) {
+    return NextResponse.json({ error: 'This return is ignored. Restore it from Archived before re-sending to Nori.' }, { status: 409 })
+  }
   if (row.sellerReturnLabelUploadedAt || row.trackingNumber) {
     return NextResponse.json({ error: 'This return label is already uploaded' }, { status: 409 })
   }
