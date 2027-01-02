@@ -8,6 +8,9 @@ import { createUniver, defaultTheme, LocaleType, merge, CommandType } from '@uni
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import sheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
 import '@univerjs/preset-sheets-core/lib/index.css'
+import { UniverSheetsConditionalFormattingPreset } from '@univerjs/preset-sheets-conditional-formatting'
+import sheetsCfEnUS from '@univerjs/preset-sheets-conditional-formatting/locales/en-US'
+import '@univerjs/preset-sheets-conditional-formatting/lib/index.css'
 
 type SaveState = 'saved' | 'saving' | 'unsaved'
 
@@ -89,9 +92,12 @@ export default function UniverSheetEditor({ sheetId }: { sheetId: string }) {
 
         const { univer, univerAPI } = createUniver({
           locale: LocaleType.EN_US,
-          locales: { [LocaleType.EN_US]: merge({}, sheetsCoreEnUS) },
+          locales: { [LocaleType.EN_US]: merge({}, sheetsCoreEnUS, sheetsCfEnUS) },
           theme: defaultTheme,
-          presets: [UniverSheetsCorePreset({ container: containerRef.current!, header: true, footer: true })],
+          presets: [
+            UniverSheetsCorePreset({ container: containerRef.current!, header: true, footer: true }),
+            UniverSheetsConditionalFormattingPreset(),
+          ],
         })
         if (disposed) { univer.dispose(); return }
         univerInstance = univer
