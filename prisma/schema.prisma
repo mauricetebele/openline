@@ -1692,12 +1692,22 @@ model MFNReturn {
   sellerReturnLabelNoriRequestId String?
   sellerReturnLabelUploadNote    String?   @db.Text
 
+  // Needs Label archive: ignored rows, plus uploaded labels. 'label_uploaded'
+  // can also be derived from sellerReturnLabelUploadedAt (no backfill required).
+  needsLabelArchivedStatus      String? // 'ignored' | 'label_uploaded'
+  needsLabelIgnoredAt           DateTime?
+  needsLabelIgnoredBy           String?
+  sellerReturnTrackingStatus    String?
+  sellerReturnTrackingCheckedAt DateTime?
+
   importedAt        DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
   @@index([accountId])
   @@index([accountId, orderId])
   @@index([returnDate])
+  @@index([needsLabelArchivedStatus])
+  @@index([sellerReturnLabelUploadedAt])
   @@map("mfn_returns")
 }
 

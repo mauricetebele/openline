@@ -10,7 +10,7 @@
 import { PNG } from 'pngjs'
 import jpeg from 'jpeg-js'
 import { prisma } from '@/lib/prisma'
-import { generateReturnLabel, RETURN_ADDRESS, UPS_SERVICES, type ReturnLabelRequest } from '@/lib/ups-tracking'
+import { generateReturnLabel, getCarrierStatus, RETURN_ADDRESS, UPS_SERVICES, type ReturnLabelRequest } from '@/lib/ups-tracking'
 import { sendNoriAction, type NoriSendResult } from '@/lib/nori'
 
 export const MFN_RETURN_LABEL_NORI_ACTION = 'mfn_return_label_upload' as const
@@ -170,6 +170,58 @@ export function deriveMfnReturnLabelStatus(row: {
   return 'needs_label'
 }
 
+export type NeedsLabelArchiveTag = 'ignored' | 'label_uploaded'
+
+export const NEEDS_LABEL_TRACKING_STALE_MS = 6 * 60 * 60 * 1000
+export const NEEDS_LABEL_TRACKING_AUTO_REFRESH_LIMIT = 8
+export const NEEDS_LABEL_TRACKING_AUTO_REFRESH_COOLDOWN_MS = 60_000
+
+/**
+ * Archive tag for a Needs Label row. Uploaded wins over ignored so a successful
+ * Nori PATCH always lands as Label Uploaded. 'label_uploaded' is derived from
+ * sellerReturnLabelUploadedAt (or nori done) — existing uploaded rows appear
+ * in the archive without a backfill.
+ */
+export function deriveNeedsLabelArchiveTag(row: {
+  needsLabelArchivedStatus?: string | null
+  needsLabelIgnoredAt?: Date | string | null
+  sellerReturnLabelUploadedAt?: Date | string | null
+  noriStatus?: string | null
+}): NeedsLabelArchiveTag | null {
+  if (
+    row.sellerReturnLabelUploadedAt
+    || row.needsLabelArchivedStatus === 'label_uploaded'
+    || row.noriStatus === 'done'
+  ) {
+    return 'label_uploaded'
+  }
+  if (row.needsLabelArchivedStatus === 'ignored' || row.needsLabelIgnoredAt) return 'ignored'
+  return null
+}
+
+export function isNeedsLabelIgnored(row: {
+  needsLabelArchivedStatus?: string | null
+  needsLabelIgnoredAt?: Date | string | null
+  sellerReturnLabelUploadedAt?: Date | string | null
+}): boolean {
+  if (row.sellerReturnLabelUploadedAt) return false
+  return row.needsLabelArchivedStatus === 'ignored' || Boolean(row.needsLabelIgnoredAt)
+}
+
+export function isSellerReturnTrackingStale(
+  checkedAt: Date | string | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!checkedAt) return true
+  const t = checkedAt instanceof Date ? checkedAt.getTime() : new Date(checkedAt).getTime()
+  if (Number.isNaN(t)) return true
+  return now - t > NEEDS_LABEL_TRACKING_STALE_MS
+}
+
+export function upsTrackUrl(trackingNumber: string): string {
+  return `https://www.ups.com/track?tracknum=${encodeURIComponent(trackingNumber)}`
+}
+
 export function isPositiveNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0
 }
@@ -321,9 +373,13 @@ export async function generateAndStoreMfnReturnLabel(
     select: {
       id: true, orderId: true, rmaId: true, trackingNumber: true,
       sellerReturnLabelId: true, sellerReturnLabelUploadedAt: true,
+      needsLabelArchivedStatus: true, needsLabelIgnoredAt: true,
     },
   })
   if (!row) return { ok: false, error: 'Return not found', httpStatus: 404 }
+  if (isNeedsLabelIgnored(row)) {
+    return { ok: false, error: 'This return is ignored. Restore it from Archived before generating a label.', httpStatus: 409 }
+  }
   if (row.sellerReturnLabelUploadedAt || row.trackingNumber) {
     return { ok: false, error: 'This return already has a tracking number', httpStatus: 409 }
   }
@@ -426,11 +482,113 @@ export async function markMfnReturnLabelUploaded(
     data: {
       sellerReturnLabelUploadedAt: uploadedAt,
       sellerReturnLabelUploadNote: opts.note ?? undefined,
+      needsLabelArchivedStatus: 'label_uploaded',
       ...(tracking && !row.trackingNumber ? { trackingNumber: tracking } : {}),
       ...(!row.trackingNumber ? { returnCarrier: row.sellerReturnCarrier || 'UPS' } : {}),
     },
   })
   return { row: updated }
+}
+
+export async function ignoreNeedsLabelReturn(returnId: string, ignoredBy: string) {
+  const row = await prisma.mFNReturn.findUnique({
+    where: { id: returnId },
+    select: {
+      id: true,
+      sellerReturnLabelUploadedAt: true,
+      needsLabelArchivedStatus: true,
+      needsLabelIgnoredAt: true,
+      needsLabelIgnoredBy: true,
+    },
+  })
+  if (!row) return { ok: false as const, error: 'Return not found', httpStatus: 404 }
+  if (row.sellerReturnLabelUploadedAt || row.needsLabelArchivedStatus === 'label_uploaded') {
+    return { ok: false as const, error: 'This return already has an uploaded label', httpStatus: 409 }
+  }
+  if (isNeedsLabelIgnored(row)) {
+    return { ok: true as const, row, alreadyIgnored: true }
+  }
+  const updated = await prisma.mFNReturn.update({
+    where: { id: returnId },
+    data: {
+      needsLabelArchivedStatus: 'ignored',
+      needsLabelIgnoredAt: new Date(),
+      needsLabelIgnoredBy: ignoredBy,
+    },
+  })
+  return { ok: true as const, row: updated, alreadyIgnored: false }
+}
+
+export async function restoreNeedsLabelReturn(returnId: string) {
+  const row = await prisma.mFNReturn.findUnique({
+    where: { id: returnId },
+    select: {
+      id: true,
+      sellerReturnLabelUploadedAt: true,
+      needsLabelArchivedStatus: true,
+      needsLabelIgnoredAt: true,
+    },
+  })
+  if (!row) return { ok: false as const, error: 'Return not found', httpStatus: 404 }
+  if (row.sellerReturnLabelUploadedAt || row.needsLabelArchivedStatus === 'label_uploaded') {
+    return { ok: false as const, error: 'Uploaded labels stay in Archived', httpStatus: 409 }
+  }
+  if (!isNeedsLabelIgnored(row)) {
+    return { ok: false as const, error: 'This return is not ignored', httpStatus: 409 }
+  }
+  const updated = await prisma.mFNReturn.update({
+    where: { id: returnId },
+    data: {
+      needsLabelArchivedStatus: null,
+      needsLabelIgnoredAt: null,
+      needsLabelIgnoredBy: null,
+    },
+  })
+  return { ok: true as const, row: updated }
+}
+
+export async function refreshSellerReturnTracking(returnId: string) {
+  const row = await prisma.mFNReturn.findUnique({
+    where: { id: returnId },
+    select: {
+      id: true,
+      sellerReturnTracking: true,
+      trackingNumber: true,
+      sellerReturnLabelUploadedAt: true,
+      needsLabelArchivedStatus: true,
+    },
+  })
+  if (!row) return { ok: false as const, error: 'Return not found', httpStatus: 404 }
+  const tracking = row.sellerReturnTracking || row.trackingNumber
+  if (!tracking) return { ok: false as const, error: 'No tracking number on this return', httpStatus: 400 }
+  const nori = await latestNoriJobForReturn(returnId)
+  if (deriveNeedsLabelArchiveTag({ ...row, noriStatus: nori?.status ?? null }) !== 'label_uploaded') {
+    return { ok: false as const, error: 'Tracking refresh is only available after the label is uploaded', httpStatus: 409 }
+  }
+
+  try {
+    const result = await getCarrierStatus(tracking)
+    const checkedAt = new Date()
+    const updated = await prisma.mFNReturn.update({
+      where: { id: returnId },
+      data: {
+        sellerReturnTrackingStatus: result.status,
+        sellerReturnTrackingCheckedAt: checkedAt,
+      },
+    })
+    return {
+      ok: true as const,
+      trackingNumber: tracking,
+      sellerReturnTrackingStatus: updated.sellerReturnTrackingStatus,
+      sellerReturnTrackingCheckedAt: updated.sellerReturnTrackingCheckedAt,
+    }
+  } catch (err: unknown) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : 'Tracking lookup failed',
+      httpStatus: 422,
+    }
+  }
 }
 
 export async function serializeNeedsLabelStatus(returnId: string) {

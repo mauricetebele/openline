@@ -138,6 +138,7 @@ describe('PATCH /api/nori/mfn-return-labels/:id', () => {
       data: expect.objectContaining({
         trackingNumber: '1Z999',
         returnCarrier: 'UPS',
+        needsLabelArchivedStatus: 'label_uploaded',
       }),
     }))
   })

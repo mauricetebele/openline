@@ -6,8 +6,12 @@ import { PNG } from 'pngjs'
 import jpeg from 'jpeg-js'
 import {
   deriveMfnReturnLabelStatus,
+  deriveNeedsLabelArchiveTag,
+  isNeedsLabelIgnored,
+  isSellerReturnTrackingStale,
   JPEG_UNAVAILABLE,
   jpegFromStoredReturnLabel,
+  upsTrackUrl,
   validateGenerateInput,
 } from '@/lib/mfn-return-labels'
 
@@ -118,5 +122,40 @@ describe('deriveMfnReturnLabelStatus', () => {
     expect(deriveMfnReturnLabelStatus({ sellerReturnLabelId: 'lbl', noriStatus: 'error' })).toBe('upload_failed')
     expect(deriveMfnReturnLabelStatus({ sellerReturnLabelId: 'lbl', noriStatus: 'done' })).toBe('uploaded')
     expect(deriveMfnReturnLabelStatus({ sellerReturnLabelUploadedAt: new Date() })).toBe('uploaded')
+  })
+})
+
+describe('deriveNeedsLabelArchiveTag', () => {
+  it('derives Label Uploaded from sellerReturnLabelUploadedAt without a backfill column', () => {
+    expect(deriveNeedsLabelArchiveTag({ sellerReturnLabelUploadedAt: new Date() })).toBe('label_uploaded')
+    expect(deriveNeedsLabelArchiveTag({ noriStatus: 'done' })).toBe('label_uploaded')
+    expect(deriveNeedsLabelArchiveTag({ needsLabelArchivedStatus: 'label_uploaded' })).toBe('label_uploaded')
+  })
+
+  it('tags ignored rows and lets a later upload win', () => {
+    expect(deriveNeedsLabelArchiveTag({ needsLabelArchivedStatus: 'ignored' })).toBe('ignored')
+    expect(deriveNeedsLabelArchiveTag({ needsLabelIgnoredAt: new Date() })).toBe('ignored')
+    expect(deriveNeedsLabelArchiveTag({
+      needsLabelArchivedStatus: 'ignored',
+      sellerReturnLabelUploadedAt: new Date(),
+    })).toBe('label_uploaded')
+  })
+
+  it('leaves active Needs Label rows untagged', () => {
+    expect(deriveNeedsLabelArchiveTag({})).toBeNull()
+    expect(isNeedsLabelIgnored({ needsLabelArchivedStatus: 'ignored' })).toBe(true)
+    expect(isNeedsLabelIgnored({
+      needsLabelArchivedStatus: 'ignored',
+      sellerReturnLabelUploadedAt: new Date(),
+    })).toBe(false)
+  })
+})
+
+describe('seller return tracking helpers', () => {
+  it('builds the UPS track URL and treats missing/old checks as stale', () => {
+    expect(upsTrackUrl('1Z999AA10123456784')).toBe('https://www.ups.com/track?tracknum=1Z999AA10123456784')
+    expect(isSellerReturnTrackingStale(null)).toBe(true)
+    expect(isSellerReturnTrackingStale(new Date())).toBe(false)
+    expect(isSellerReturnTrackingStale(new Date(Date.now() - 7 * 60 * 60 * 1000))).toBe(true)
   })
 })
