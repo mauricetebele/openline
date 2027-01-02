@@ -242,6 +242,7 @@ const NAV_ITEMS: NavTopItem[] = [
       { href: '/wholesale/customer-rma', label: 'Wholesale RMA',         icon: RotateCcw },
       { href: '/vendor-rma',             label: 'Vendor Returns',        icon: PackageMinus },
       { href: '/returns/forecast',       label: 'MFN Returns Forecast',  icon: TrendingUp },
+      { href: '/returns/needs-label',    label: 'MFN Needs Label',       icon: Tag },
     ],
   },
   {

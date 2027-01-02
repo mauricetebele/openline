@@ -19,7 +19,10 @@ export const GET = cronGet('sync-mfn-returns', async () => {
   }
 
   const end = new Date(Date.now() - 5 * 60 * 1000) // 5-min buffer
-  const start = new Date(end.getTime() - 2 * 24 * 60 * 60 * 1000) // 2 days back
+  // 45-day window: re-pulls in-flight returns so their status (e.g. a "needs
+  // label" return that later completes/refunds) keeps refreshing, instead of
+  // freezing at the status captured when the return first fell in a 2-day window.
+  const start = new Date(end.getTime() - 45 * 24 * 60 * 60 * 1000)
 
   const results: { accountId: string; step: string; status: string; message?: string }[] = []
 
