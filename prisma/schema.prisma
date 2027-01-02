@@ -1680,6 +1680,18 @@ model MFNReturn {
   threatArchivedAt      DateTime?
   threatArchivedByLabel String?
   threatArchiveNote     String?   @db.Text
+
+  // Seller-generated UPS return label for the Needs Label queue. trackingNumber
+  // stays null until the label is uploaded to Seller Central, so the row remains
+  // on that page while generation / Nori upload is in progress.
+  sellerReturnLabelId            String?
+  sellerReturnTracking           String?
+  sellerReturnCarrier            String?
+  sellerReturnLabelGeneratedAt   DateTime?
+  sellerReturnLabelUploadedAt    DateTime?
+  sellerReturnLabelNoriRequestId String?
+  sellerReturnLabelUploadNote    String?   @db.Text
+
   importedAt        DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 

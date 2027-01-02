@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Tag, RefreshCcw, Loader2, ExternalLink, AlertCircle, Search } from 'lucide-react'
 import { clsx } from 'clsx'
 import { toast } from 'sonner'
+import MFNNeedsLabelModal from '@/components/MFNNeedsLabelModal'
+
+type LabelStatus = 'needs_label' | 'label_generated' | 'nori_uploading' | 'uploaded' | 'upload_failed'
 
 interface NeedsLabelRow {
   id: string
@@ -20,6 +23,11 @@ interface NeedsLabelRow {
   returnValue: string | null
   currency: string | null
   updatedAt: string
+  sellerReturnLabelId?: string | null
+  sellerReturnTracking?: string | null
+  labelStatus?: LabelStatus
+  noriStatus?: string | null
+  noriResult?: string | null
 }
 interface LastSync {
   status: string
@@ -40,6 +48,22 @@ function fmtDateTime(iso: string | null) {
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
+const STATUS_LABEL: Record<LabelStatus, string> = {
+  needs_label: 'Needs label',
+  label_generated: 'Label generated',
+  nori_uploading: 'Nori uploading…',
+  uploaded: 'Uploaded',
+  upload_failed: 'Upload failed',
+}
+
+const STATUS_CLASS: Record<LabelStatus, string> = {
+  needs_label: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  label_generated: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+  nori_uploading: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300',
+  uploaded: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
+  upload_failed: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+}
+
 export default function MFNNeedsLabelManager() {
   const [rows, setRows] = useState<NeedsLabelRow[]>([])
   const [lastSync, setLastSync] = useState<LastSync | null>(null)
@@ -48,9 +72,11 @@ export default function MFNNeedsLabelManager() {
   const [error, setError] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [windowDays, setWindowDays] = useState(7)
+  const [modalId, setModalId] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    setError(null)
+  const load = useCallback(async (opts?: { quiet?: boolean }) => {
+    if (!opts?.quiet) setError(null)
     try {
       const res = await fetch(`/api/returns/needs-label?days=${windowDays}`, { cache: 'no-store' })
       const data = await res.json().catch(() => ({}))
@@ -65,6 +91,13 @@ export default function MFNNeedsLabelManager() {
   }, [windowDays])
 
   useEffect(() => { load() }, [load])
+
+  const uploading = rows.some(r => r.labelStatus === 'nori_uploading')
+  useEffect(() => {
+    if (!uploading) return
+    const t = setInterval(() => { load({ quiet: true }) }, 5000)
+    return () => clearInterval(t)
+  }, [uploading, load])
 
   async function runSync() {
     setSyncing(true)
@@ -82,15 +115,45 @@ export default function MFNNeedsLabelManager() {
     }
   }
 
+  async function resend(id: string) {
+    setBusyId(id)
+    try {
+      const res = await fetch(`/api/returns/needs-label/${id}/resend`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not re-send to Nori')
+      toast.success(data.deduped ? 'Nori is already uploading this label' : 'Re-sent to Nori')
+      await load({ quiet: true })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not re-send to Nori')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   const filtered = q.trim()
     ? rows.filter(r => {
-        const hay = `${r.orderId} ${r.rmaId ?? ''} ${r.sku ?? ''} ${r.title ?? ''} ${r.returnReason ?? ''}`.toLowerCase()
+        const hay = `${r.orderId} ${r.rmaId ?? ''} ${r.sku ?? ''} ${r.title ?? ''} ${r.returnReason ?? ''} ${r.sellerReturnTracking ?? ''}`.toLowerCase()
         return hay.includes(q.trim().toLowerCase())
       })
     : rows
 
   return (
     <div className="h-full flex flex-col">
+      {modalId && (
+        <MFNNeedsLabelModal
+          returnId={modalId}
+          onClose={() => setModalId(null)}
+          onDone={(data) => {
+            if (data.noriDispatched === false) {
+              toast.error(data.noriError || 'Label generated, but Nori could not be reached. Use Re-send to Nori.')
+            } else {
+              toast.success('Label generated — Nori is uploading it to Seller Central')
+            }
+            load({ quiet: true })
+          }}
+        />
+      )}
+
       <div className="border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 px-4 sm:px-6 py-3 flex flex-wrap items-center gap-3">
         <div className="min-w-0">
           <h1 className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
@@ -169,33 +232,75 @@ export default function MFNNeedsLabelManager() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map(r => (
-                <tr key={r.id} className="border-t border-gray-100 dark:border-gray-800 hover:bg-gray-50/80 dark:hover:bg-gray-900/30">
-                  <td className="px-4 py-2.5 whitespace-nowrap text-gray-600 dark:text-gray-400">{fmtDate(r.returnDate)}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{r.orderId}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{r.rmaId ?? '—'}</td>
-                  <td className="px-4 py-2.5">
-                    <div className="font-medium text-gray-800 dark:text-gray-200">{r.sku ?? '—'}</div>
-                    {r.title && <div className="text-xs text-gray-400 truncate max-w-xs">{r.title}</div>}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-gray-400">{(r.returnReason ?? '').replace(/^CR-/, '')}</td>
-                  <td className="px-4 py-2.5">
-                    <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold',
-                      r.returnStatus === 'Approved' ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-700')}>
-                      {r.returnStatus === 'Approved' ? 'Needs label' : (r.returnStatus ?? '—')}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5 whitespace-nowrap">
-                    <a
-                      href={`https://sellercentral.amazon.com/orders-v3/order/${r.orderId}`}
-                      target="_blank" rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-amazon-blue hover:underline"
-                    >
-                      Open on Amazon <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </td>
-                </tr>
-              ))}
+              {filtered.map(r => {
+                const status: LabelStatus = r.labelStatus ?? (r.returnStatus === 'Approved' ? 'needs_label' : 'needs_label')
+                const pending = status === 'nori_uploading' || busyId === r.id
+                const hasLabel = Boolean(r.sellerReturnLabelId)
+                return (
+                  <tr key={r.id} className="border-t border-gray-100 dark:border-gray-800 hover:bg-gray-50/80 dark:hover:bg-gray-900/30">
+                    <td className="px-4 py-2.5 whitespace-nowrap text-gray-600 dark:text-gray-400">{fmtDate(r.returnDate)}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs">{r.orderId}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{r.rmaId ?? '—'}</td>
+                    <td className="px-4 py-2.5">
+                      <div className="font-medium text-gray-800 dark:text-gray-200">{r.sku ?? '—'}</div>
+                      {r.title && <div className="text-xs text-gray-400 truncate max-w-xs">{r.title}</div>}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-gray-400">{(r.returnReason ?? '').replace(/^CR-/, '')}</td>
+                    <td className="px-4 py-2.5">
+                      <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-semibold', STATUS_CLASS[status])}>
+                        {status === 'needs_label' && r.returnStatus && r.returnStatus !== 'Approved'
+                          ? r.returnStatus
+                          : STATUS_LABEL[status]}
+                      </span>
+                      {r.sellerReturnTracking && (
+                        <div className="text-[10px] font-mono text-gray-400 mt-0.5">{r.sellerReturnTracking}</div>
+                      )}
+                      {status === 'upload_failed' && r.noriResult && (
+                        <div className="text-[10px] text-red-600 dark:text-red-400 mt-0.5 max-w-[12rem] truncate" title={r.noriResult}>{r.noriResult}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
+                        {hasLabel ? (
+                          <button
+                            type="button"
+                            onClick={() => resend(r.id)}
+                            disabled={pending || status === 'uploaded'}
+                            className="btn-primary !py-1 !px-2 text-xs disabled:opacity-60"
+                          >
+                            {pending ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                            {pending ? 'Nori uploading…' : 'Re-send to Nori'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setModalId(r.id)}
+                            disabled={pending}
+                            className="btn-primary !py-1 !px-2 text-xs disabled:opacity-60"
+                          >
+                            Generate & upload label
+                          </button>
+                        )}
+                        {hasLabel && (
+                          <a
+                            href={`/api/returns/needs-label/${r.id}/label?download=1`}
+                            className="text-xs text-amazon-blue hover:underline"
+                          >
+                            Download label
+                          </a>
+                        )}
+                        <a
+                          href={`https://sellercentral.amazon.com/orders-v3/order/${r.orderId}`}
+                          target="_blank" rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-amazon-blue hover:underline"
+                        >
+                          Open on Amazon <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         )}

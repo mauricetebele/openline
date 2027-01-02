@@ -3,10 +3,14 @@
  * MFN returns that are auto-authorized but still need a seller-provided return
  * label (labelType = AmazonUnPaidLabel, labelPaidBy = Seller, no tracking yet).
  * If we don't upload a label, Amazon may issue a returnless refund.
+ *
+ * Rows stay on this list after we generate a UPS label until Nori (or the
+ * PATCH callback) marks the label uploaded to Seller Central.
  */
 import { NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
+import { deriveMfnReturnLabelStatus, MFN_RETURN_LABEL_NORI_ACTION } from '@/lib/mfn-return-labels'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,6 +39,7 @@ export async function GET(req: Request) {
         trackingNumber: null,
         threatArchivedAt: null,
         returnDate: { gte: cutoff },
+        sellerReturnLabelUploadedAt: null,
       },
       orderBy: { returnDate: 'desc' },
       select: {
@@ -42,6 +47,9 @@ export async function GET(req: Request) {
         quantity: true, returnReason: true, returnStatus: true, resolution: true,
         returnDate: true, returnValue: true, currency: true,
         refundedAmount: true, orderAmount: true, updatedAt: true,
+        sellerReturnLabelId: true, sellerReturnTracking: true, sellerReturnCarrier: true,
+        sellerReturnLabelGeneratedAt: true, sellerReturnLabelUploadedAt: true,
+        sellerReturnLabelNoriRequestId: true, sellerReturnLabelUploadNote: true,
       },
       take: 2000,
     }),
@@ -53,13 +61,41 @@ export async function GET(req: Request) {
 
   // Drop returns Amazon has already fully refunded (returnless refund issued) —
   // a column-vs-column comparison Prisma can't express in `where`.
-  const returns = candidates
-    .filter((r) => {
-      if (r.refundedAmount == null) return true
-      if (r.orderAmount == null) return true
-      return Number(r.refundedAmount) < Number(r.orderAmount)
+  const open = candidates.filter((r) => {
+    if (r.refundedAmount == null) return true
+    if (r.orderAmount == null) return true
+    return Number(r.refundedAmount) < Number(r.orderAmount)
+  })
+
+  const returnIds = open.map(r => r.id)
+  const noriJobs = returnIds.length
+    ? await prisma.noriRequest.findMany({
+        where: { action: MFN_RETURN_LABEL_NORI_ACTION, orderId: { in: returnIds } },
+        orderBy: { createdAt: 'desc' },
+      })
+    : []
+  const latestNori = new Map<string, (typeof noriJobs)[number]>()
+  for (const job of noriJobs) {
+    if (job.orderId && !latestNori.has(job.orderId)) latestNori.set(job.orderId, job)
+  }
+
+  const returns = open
+    .map(({ refundedAmount, orderAmount, ...rest }) => {
+      const nori = latestNori.get(rest.id) ?? null
+      const labelStatus = deriveMfnReturnLabelStatus({
+        sellerReturnLabelId: rest.sellerReturnLabelId,
+        sellerReturnLabelUploadedAt: rest.sellerReturnLabelUploadedAt,
+        noriStatus: nori?.status ?? null,
+      })
+      return {
+        ...rest,
+        labelStatus,
+        noriRequestId: nori?.id ?? rest.sellerReturnLabelNoriRequestId,
+        noriStatus: nori?.status ?? null,
+        noriResult: nori?.result ?? null,
+      }
     })
-    .map(({ refundedAmount, orderAmount, ...rest }) => rest)
+    .filter(r => r.labelStatus !== 'uploaded')
 
   return NextResponse.json({ returns, count: returns.length, windowDays: days, lastSync: lastJob })
 }
