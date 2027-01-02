@@ -14,7 +14,8 @@ import { prisma } from '@/lib/prisma'
 
 export const NORI_ACTIONS = ['link', 'unlink', 'status', 'shipstation_refresh', 'retrieve_labels', 'probe_asin_stock'] as const
 export const NORI_RENEWED_ASIN_ACTIONS = ['renewed_asin_title', 'renewed_asin_submit', 'renewed_asin_refresh', 'renewed_asin_reply'] as const
-export type NoriAction = (typeof NORI_ACTIONS)[number] | (typeof NORI_RENEWED_ASIN_ACTIONS)[number]
+export const NORI_MFN_RETURN_ACTIONS = ['mfn_return_label_upload'] as const
+export type NoriAction = (typeof NORI_ACTIONS)[number] | (typeof NORI_RENEWED_ASIN_ACTIONS)[number] | (typeof NORI_MFN_RETURN_ACTIONS)[number]
 
 /** Extra context for scoped actions (appended to the webhook body). */
 export interface NoriOrderContext {
@@ -28,6 +29,8 @@ export interface NoriOrderContext {
   asin?: string
   /** Renewed ASIN request id (stored on NoriRequest.orderId as the scope key). */
   renewedAsinRequestId?: string
+  /** MFN return record id (stored on NoriRequest.orderId as the scope key). */
+  mfnReturnId?: string
 }
 
 const NORI_WEBHOOK_URL =
@@ -54,7 +57,7 @@ export async function sendNoriAction(
   }
 
   const record = await prisma.noriRequest.create({
-    data: { action, status: 'pending', orderId: context?.orderId ?? context?.asin ?? context?.renewedAsinRequestId ?? null },
+    data: { action, status: 'pending', orderId: context?.orderId ?? context?.asin ?? context?.renewedAsinRequestId ?? context?.mfnReturnId ?? null },
   })
   const redact = (s: string) => s.split(key).join('[redacted]')
 

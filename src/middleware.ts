@@ -28,6 +28,8 @@ const PUBLIC_PATHS = [
   // Nori Renewed ASIN request read/update + UPC bank count — same Bearer auth.
   '/api/nori/renewed-asin-requests',
   '/api/nori/renewed-asin-upcs',
+  // Nori MFN return-label download + Seller Central upload mark — same Bearer auth.
+  '/api/nori/mfn-return-labels',
   // Maximus CS Beta ingest/draft/feedback — Bearer auth (MAXIMUS_CS_BETA_KEY).
   '/api/maximus/cs-beta',
   // Maximus 1:1 Team Chat DM with Murray — same Bearer auth (MAXIMUS_CS_BETA_KEY).
