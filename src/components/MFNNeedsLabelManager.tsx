@@ -47,11 +47,12 @@ export default function MFNNeedsLabelManager() {
   const [syncing, setSyncing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [q, setQ] = useState('')
+  const [windowDays, setWindowDays] = useState(7)
 
   const load = useCallback(async () => {
     setError(null)
     try {
-      const res = await fetch('/api/returns/needs-label', { cache: 'no-store' })
+      const res = await fetch(`/api/returns/needs-label?days=${windowDays}`, { cache: 'no-store' })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not load')
       setRows(data.returns ?? [])
@@ -61,7 +62,7 @@ export default function MFNNeedsLabelManager() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [windowDays])
 
   useEffect(() => { load() }, [load])
 
@@ -96,10 +97,21 @@ export default function MFNNeedsLabelManager() {
             <Tag className="h-5 w-5 text-amazon-blue" /> MFN Needs Label
           </h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            Auto-authorized returns awaiting a seller-provided return label. Upload a label on Amazon or they may issue a returnless refund.
+            Auto-authorized returns from the last 7 days still awaiting a seller-provided label (matches Seller Central&rsquo;s Pending Label). Upload a label on Amazon or they may issue a returnless refund.
           </p>
         </div>
         <div className="ml-auto flex items-center gap-3">
+          <label className="text-xs text-gray-500 inline-flex items-center gap-1.5">
+            Window
+            <select
+              className="input !py-1 !px-1.5 text-xs !w-auto"
+              value={windowDays}
+              onChange={e => setWindowDays(Number(e.target.value))}
+              title="Amazon auto-refunds unlabeled returns after 7 days"
+            >
+              {[7, 10, 14, 30].map(d => <option key={d} value={d}>{d} days</option>)}
+            </select>
+          </label>
           <span className="text-xs text-gray-500 hidden sm:inline">
             Last sync: {fmtDateTime(lastSync?.completedAt ?? lastSync?.startedAt ?? null)}
             {lastSync?.status === 'FAILED' && <span className="text-red-600"> (failed)</span>}
