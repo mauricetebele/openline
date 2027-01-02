@@ -77,6 +77,9 @@ export default function MFNNeedsLabelModal({
   const [selectedAccountId, setSelectedAccountId] = useState('')
   const [formErr, setFormErr] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [rate, setRate] = useState<{ negotiatedRate: string | null; publishedRate: string; currency: string } | null>(null)
+  const [rateErr, setRateErr] = useState<string | null>(null)
+  const [rating, setRating] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -111,6 +114,38 @@ export default function MFNNeedsLabelModal({
   }, [returnId])
 
   const alreadyGenerated = Boolean(draft?.trackingNumber) || (draft?.labelStatus && draft.labelStatus !== 'needs_label')
+
+  // Get a UPS rate quote for the current address + package, before generating.
+  async function handleGetRate() {
+    setFormErr(null); setRateErr(null)
+    if (!address.name.trim() || !address.address1.trim() || !address.city.trim() || !address.state.trim() || !address.postal.trim()) {
+      setFormErr('Buyer name, street, city, state, and ZIP are required'); return
+    }
+    if (!positive(weight)) { setFormErr('Weight (lb) is required and must be a positive number'); return }
+    setRating(true); setRate(null)
+    try {
+      const res = await fetch('/api/return-label/rate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shipFromName: address.name.trim(), shipFromAddress1: address.address1.trim(),
+          shipFromAddress2: address.address2.trim(), shipFromCity: address.city.trim(),
+          shipFromState: address.state.trim(), shipFromPostal: address.postal.trim(),
+          shipFromCountry: address.country.trim() || 'US',
+          serviceCode, weightValue: Number(weight), weightUnit: 'LBS',
+          ...(positive(length) && positive(width) && positive(height)
+            ? { length: Number(length), width: Number(width), height: Number(height), dimUnit: 'IN' } : {}),
+          ...(selectedAccountId ? { upsCredentialId: selectedAccountId } : {}),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Rate quote failed')
+      setRate(data)
+    } catch (err) {
+      setRateErr(err instanceof Error ? err.message : 'Could not fetch rate')
+    } finally {
+      setRating(false)
+    }
+  }
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault()
@@ -300,8 +335,27 @@ export default function MFNNeedsLabelModal({
               </div>
             )}
 
+            {(rating || rateErr || rate) && (
+              <div className="flex items-center gap-2 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 px-3 py-2">
+                <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Est. cost</span>
+                {rating && <span className="inline-flex items-center gap-2 text-xs text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin text-amazon-blue" /> Fetching from UPS…</span>}
+                {!rating && rateErr && <span className="text-xs text-red-600">{rateErr}</span>}
+                {!rating && rate && (
+                  <span className="text-base font-bold text-green-600">
+                    ${parseFloat(rate.negotiatedRate ?? rate.publishedRate).toFixed(2)}
+                    <span className="text-[11px] font-medium text-gray-400 ml-1">{rate.currency}</span>
+                    {rate.negotiatedRate && <span className="text-[11px] font-normal text-gray-400 line-through ml-2">${parseFloat(rate.publishedRate).toFixed(2)}</span>}
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-1">
               <button type="button" onClick={onClose} className="btn-ghost !py-1.5 !px-3 text-sm">Cancel</button>
+              <button type="button" onClick={handleGetRate} disabled={rating || submitting} className="btn-ghost !py-1.5 !px-3 text-sm border border-amazon-blue text-amazon-blue disabled:opacity-60">
+                {rating ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {rating ? 'Getting rate…' : 'Get Rate'}
+              </button>
               <button type="submit" disabled={submitting} className="btn-primary !py-1.5 !px-3 text-sm disabled:opacity-60">
                 {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 {submitting ? 'Generating…' : 'Generate & upload'}
