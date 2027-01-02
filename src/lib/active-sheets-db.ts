@@ -48,6 +48,7 @@ export async function loadSheetAccess(sheetId: string): Promise<(SheetAccessInpu
   version: number
   rowCount: number
   colCount: number
+  snapshot: string | null
   createdAt: Date
   updatedAt: Date
   owner: { id: string; name: string; email: string }
@@ -71,6 +72,7 @@ export async function loadSheetAccess(sheetId: string): Promise<(SheetAccessInpu
     version: sheet.version,
     rowCount: sheet.rowCount,
     colCount: sheet.colCount,
+    snapshot: sheet.snapshot,
     createdAt: sheet.createdAt,
     updatedAt: sheet.updatedAt,
     owner: sheet.owner,

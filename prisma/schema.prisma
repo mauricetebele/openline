@@ -4200,6 +4200,7 @@ model ActiveSheet {
   version        Int      @default(1)
   rowCount       Int      @default(40)
   colCount       Int      @default(8)
+  snapshot       String?  @db.Text // Univer workbook snapshot (IWorkbookData JSON)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

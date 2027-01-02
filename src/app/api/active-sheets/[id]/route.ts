@@ -63,6 +63,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       version: sheet!.version,
       rowCount: sheet!.rowCount,
       colCount: sheet!.colCount,
+      snapshot: sheet!.snapshot,
       access: access.access,
       canEdit: canEditSheet(user.dbId, sheet!),
       canManage: canManageSheet(user.dbId, sheet!),
