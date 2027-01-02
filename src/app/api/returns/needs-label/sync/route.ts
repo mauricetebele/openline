@@ -8,6 +8,7 @@ import { NextResponse } from 'next/server'
 import { getAuthUser } from '@/lib/get-auth-user'
 import { prisma } from '@/lib/prisma'
 import { syncMfnReturns } from '@/lib/amazon/mfn-returns'
+import { refreshMfnNeedsLabelAlert } from '@/lib/mfn-needs-label-alert'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -42,6 +43,9 @@ export async function POST() {
       })
     }
   }
+
+  // Keep the MFN-needs-label alert in sync with the refreshed data.
+  await refreshMfnNeedsLabelAlert().catch(() => {})
 
   return NextResponse.json({ ok: errors.length === 0, upserted, errors })
 }

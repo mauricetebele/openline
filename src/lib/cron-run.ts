@@ -123,6 +123,7 @@ export const CRON_REGISTRY: CronDef[] = [
   { name: 'sync-replacements',        schedule: '30 */6 * * *',  description: 'Sync free-replacement orders' },
   { name: 'sync-fba-orders',          schedule: '7,22,37,52 * * * *', description: 'Sync FBA (AFN) orders + ship dates via Reports API (bounded steps)' },
   { name: 'sync-mfn-returns',         schedule: '0 6 * * *',     description: 'Sync MFN returns' },
+  { name: 'mfn-needs-label-alert',    schedule: '0 */12 * * *',  description: 'Alert: MFN returns needing a return label' },
   { name: 'sync-transactions',        schedule: '50 */6 * * *',  description: 'Sync financial transactions' },
   { name: 'review-amazon-refunds',    schedule: '0 5 * * *',     description: 'Auto-review Amazon refunds' },
   { name: 'sync-competitive-offers',  schedule: '40 * * * *',    description: 'Sync competitive offers' },
