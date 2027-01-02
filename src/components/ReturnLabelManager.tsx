@@ -72,13 +72,20 @@ async function downloadPngAsJpeg(pngBase64: string, filename: string) {
     img.onerror = () => reject(new Error('Could not read label image'))
     img.src = `data:image/png;base64,${pngBase64}`
   })
+  // UPS returns the label PNG in landscape; rotate 90° clockwise so the JPEG is
+  // a portrait 4×6 label, matching the PDF and the JPEG uploaded to Amazon.
+  const landscape = img.naturalWidth > img.naturalHeight
   const canvas = document.createElement('canvas')
-  canvas.width = img.naturalWidth
-  canvas.height = img.naturalHeight
+  canvas.width = landscape ? img.naturalHeight : img.naturalWidth
+  canvas.height = landscape ? img.naturalWidth : img.naturalHeight
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas unavailable')
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (landscape) {
+    ctx.translate(canvas.width, 0)
+    ctx.rotate(Math.PI / 2)
+  }
   ctx.drawImage(img, 0, 0)
   const a = document.createElement('a')
   a.href = canvas.toDataURL('image/jpeg', 0.92)
