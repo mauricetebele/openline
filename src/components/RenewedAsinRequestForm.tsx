@@ -3,9 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Bot, ExternalLink, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, ExternalLink, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { toast } from 'sonner'
+import {
+  conversationEventBody,
+  conversationEventTimestamp,
+  conversationEvents,
+  SELLER_REPLY_MAX_LENGTH,
+  sentEventIds,
+} from '@/lib/renewed-asin-requests/conversation'
 import { fallbackNewTitle } from '@/lib/renewed-asin-requests/title'
 import {
   amazonCaseUrl,
@@ -92,6 +99,8 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
   const [askingNori, setAskingNori] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [replying, setReplying] = useState(false)
+  const [replyMessage, setReplyMessage] = useState('')
   const [internalSku, setInternalSku] = useState('')
   const [referenceAsin, setReferenceAsin] = useState('')
   const [referenceTitle, setReferenceTitle] = useState('')
@@ -189,6 +198,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
           setAskingNori(false)
           setSubmitting(false)
           setRefreshing(false)
+          setReplying(false)
         }
       } catch { /* keep polling */ }
     }
@@ -346,6 +356,52 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
     } catch (err) {
       setRefreshing(false)
       toast.error(err instanceof Error ? err.message : 'Could not refresh case status')
+    }
+  }
+
+  async function sendReplyToAmazon() {
+    if (!requestId) {
+      toast.error('Save the request first')
+      return
+    }
+    const caseId = amazonCaseId.trim()
+    if (!caseId) {
+      toast.error('Amazon case ID is required to reply')
+      return
+    }
+    const message = replyMessage.trim()
+    if (!message) {
+      toast.error('Enter a reply to Amazon')
+      return
+    }
+    if (message.length > SELLER_REPLY_MAX_LENGTH) {
+      toast.error(`Reply must be ${SELLER_REPLY_MAX_LENGTH} characters or fewer`)
+      return
+    }
+    if (!window.confirm(`Nori will post this to Amazon case ${caseId} exactly as written`)) return
+    const saved = await save()
+    if (!saved) return
+    const savedCaseId = saved.amazonCaseId?.trim() || caseId
+    if (!savedCaseId) {
+      toast.error('Amazon case ID is required to reply')
+      return
+    }
+    setReplying(true)
+    try {
+      const res = await fetch(`/api/renewed-asin-requests/${requestId}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (data.request) applyRequest(data.request, data.noriJob ?? null)
+      if (!res.ok) throw new Error(data.error || 'Could not send reply')
+      setReplyMessage('')
+      toast.success(data.message || `Nori will post this to Amazon case ${savedCaseId}`)
+      if (data.noriJob?.status !== 'pending') setReplying(false)
+    } catch (err) {
+      setReplying(false)
+      toast.error(err instanceof Error ? err.message : 'Could not send reply')
     }
   }
 
@@ -623,12 +679,94 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
                 <p className="text-xs text-gray-500 dark:text-gray-400">
                   Latest update · {latest.actorLabel} · {new Date(latest.createdAt).toLocaleString()}
                 </p>
-                <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-800 dark:text-gray-200">{latest.detail}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-800 dark:text-gray-200">
+                  {latest.action === 'amazon_message' || latest.action === 'seller_reply_requested' || latest.action === 'seller_reply_sent'
+                    ? conversationEventBody(latest)
+                    : latest.detail}
+                </p>
               </div>
             )
           })()}
         </section>
       )}
+
+      {!isNew && amazonCaseId.trim() ? (
+        <section className={clsx(CARD, 'p-4 space-y-3')}>
+          <h2 className="text-sm font-semibold">Case conversation</h2>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            Amazon case <span className="font-mono">{amazonCaseId.trim()}</span>
+          </p>
+          {(() => {
+            const thread = conversationEvents(events)
+            const sentIds = sentEventIds(events)
+            if (thread.length === 0) {
+              return <p className="text-sm text-gray-500 dark:text-gray-400">No case messages yet.</p>
+            }
+            return (
+              <ol className="space-y-3">
+                {thread.map(ev => {
+                  const fromAmazon = ev.action === 'amazon_message'
+                  const pendingSend = ev.action === 'seller_reply_requested' && ev.id && !sentIds.has(ev.id)
+                  const sentOnly = ev.action === 'seller_reply_sent'
+                  const stamp = conversationEventTimestamp(ev)
+                  return (
+                    <li
+                      key={ev.id}
+                      className={clsx('flex', fromAmazon ? 'justify-start' : 'justify-end')}
+                    >
+                      <div
+                        className={clsx(
+                          'max-w-[85%] rounded-lg px-3 py-2 text-sm',
+                          fromAmazon
+                            ? 'bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-gray-100'
+                            : sentOnly
+                              ? 'bg-green-50 text-green-800 dark:bg-green-900/30 dark:text-green-300'
+                              : 'bg-amazon-blue text-white',
+                        )}
+                      >
+                        <div className={clsx(
+                          'mb-1 flex flex-wrap gap-x-2 text-xs',
+                          fromAmazon || sentOnly ? 'text-gray-500 dark:text-gray-400' : 'text-blue-100',
+                        )}>
+                          <span>{fromAmazon ? 'Amazon' : (ev.actorLabel || 'You')}</span>
+                          <span>{new Date(stamp).toLocaleString()}</span>
+                          {pendingSend ? <span>Sending via Nori…</span> : null}
+                        </div>
+                        <p className="whitespace-pre-wrap break-words">{conversationEventBody(ev)}</p>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ol>
+            )
+          })()}
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Reply to Amazon</label>
+            <textarea
+              value={replyMessage}
+              onChange={e => setReplyMessage(e.target.value)}
+              rows={4}
+              maxLength={SELLER_REPLY_MAX_LENGTH}
+              placeholder="Write the reply Nori should post to the Amazon case"
+              className={clsx(TEXTAREA, 'whitespace-pre-wrap break-words')}
+            />
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {replyMessage.trim().length}/{SELLER_REPLY_MAX_LENGTH}
+            </p>
+          </div>
+          <button
+            type="button"
+            className={BTN_PRIMARY}
+            onClick={() => void sendReplyToAmazon()}
+            disabled={replying || saving || noriJob?.status === 'pending' || !replyMessage.trim()}
+          >
+            {replying || (noriJob?.action === 'renewed_asin_reply' && noriJob.status === 'pending')
+              ? <Loader2 size={14} className="animate-spin" />
+              : <Send size={14} />}
+            Send via Nori
+          </button>
+        </section>
+      ) : null}
 
       <div className="flex flex-wrap gap-2">
         <button type="button" className={BTN_PRIMARY} onClick={() => void save()} disabled={saving}>
@@ -659,7 +797,12 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
                     <span>{ev.actorLabel}</span>
                     <span>{ev.action}</span>
                   </div>
-                  {ev.detail && <p className="text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{ev.detail}</p>}
+                  {(() => {
+                    const text = ev.action === 'amazon_message' || ev.action === 'seller_reply_requested' || ev.action === 'seller_reply_sent'
+                      ? conversationEventBody(ev)
+                      : ev.detail
+                    return text ? <p className="text-gray-800 dark:text-gray-200 whitespace-pre-wrap">{text}</p> : null
+                  })()}
                 </li>
               ))}
             </ul>

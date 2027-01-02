@@ -30,6 +30,7 @@ const ACTION_LABELS: Record<string, string> = {
   renewed_asin_title: 'Renewed ASIN title',
   renewed_asin_submit: 'Renewed ASIN submit',
   renewed_asin_refresh: 'Renewed ASIN refresh',
+  renewed_asin_reply: 'Renewed ASIN reply',
 }
 
 const SUCCESS_MESSAGE = 'Request sent to Nori, results will show up in your Grok Bot chat'

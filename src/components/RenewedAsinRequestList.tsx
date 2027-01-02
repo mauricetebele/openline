@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { ExternalLink, Loader2, Plus, RefreshCw } from 'lucide-react'
 import { clsx } from 'clsx'
 import { toast } from 'sonner'
+import { hasUnansweredAmazonReply } from '@/lib/renewed-asin-requests/conversation'
 import { amazonCaseUrl, amazonDpUrl, RENEWED_ASIN_REQUEST_STATUSES } from '@/lib/renewed-asin-requests/types'
 
 const CARD = 'rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900'
@@ -44,7 +45,8 @@ interface RequestRow {
   internalSku: string | null
   createdAt: string
   updatedAt: string
-  events?: Array<{ action: string; detail: string | null }>
+  unansweredAmazonReply?: boolean
+  events?: Array<{ action: string; detail: string | null; createdAt: string }>
 }
 
 export default function RenewedAsinRequestList() {
@@ -136,14 +138,22 @@ export default function RenewedAsinRequestList() {
             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
               {rows.map(row => {
                 const latestNote = row.events?.find(ev => ev.action === 'note' && ev.detail)?.detail ?? null
+                const amazonReplied = row.unansweredAmazonReply ?? hasUnansweredAmazonReply(row.events)
                 const caseId = row.amazonCaseId?.trim() || ''
                 const refreshing = refreshingId === row.id
                 return (
                 <tr key={row.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/60 align-top">
                   <td className="px-3 py-2">
-                    <Link href={`/renewed-asin-requests/${row.id}`} className={clsx('inline-flex rounded-full px-2 py-0.5 text-xs font-medium', STATUS_STYLES[row.status] ?? STATUS_STYLES.draft)}>
-                      {STATUS_LABELS[row.status] ?? row.status}
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Link href={`/renewed-asin-requests/${row.id}`} className={clsx('inline-flex rounded-full px-2 py-0.5 text-xs font-medium', STATUS_STYLES[row.status] ?? STATUS_STYLES.draft)}>
+                        {STATUS_LABELS[row.status] ?? row.status}
+                      </Link>
+                      {amazonReplied ? (
+                        <span className="inline-flex rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">
+                          Amazon replied
+                        </span>
+                      ) : null}
+                    </div>
                     {latestNote ? (
                       <div className="mt-1 min-w-[10rem] max-w-xs whitespace-normal break-words text-xs text-gray-500 dark:text-gray-400" title={latestNote}>
                         {latestNote}
