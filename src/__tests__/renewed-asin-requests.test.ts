@@ -2,7 +2,17 @@ import { fallbackNewTitle, resolveNewTitle } from '@/lib/renewed-asin-requests/t
 import { isValidUpcA, parseUpcImport, upcACheckDigit } from '@/lib/renewed-asin-requests/upc'
 import { amazonCaseUrl, isRenewedAsinRequestStatus, parseAsin, parseDifferences, parseInternalSku } from '@/lib/renewed-asin-requests/types'
 import { isRenewedAsinRequestsPath } from '@/lib/renewed-asin-requests/access'
-import { buildRenewedAsinNoriPayload } from '@/lib/renewed-asin-requests/nori'
+import { buildRenewedAsinNoriPayload, buildRenewedAsinReplyNoriPayload, RENEWED_ASIN_NORI_ACTIONS } from '@/lib/renewed-asin-requests/nori'
+import {
+  conversationEventBody,
+  encodeAmazonMessageDetail,
+  encodeSellerReplySentDetail,
+  hasUnansweredAmazonReply,
+  parseAmazonMessageDetail,
+  parseIsoTimestamp,
+  parseSellerReplySentDetail,
+} from '@/lib/renewed-asin-requests/conversation'
+import { NORI_RENEWED_ASIN_ACTIONS } from '@/lib/nori'
 
 describe('UPC-A validation', () => {
   it('accepts a known valid UPC-A and rejects a bad check digit', () => {
@@ -145,5 +155,80 @@ describe('request helpers', () => {
     expect(parseInternalSku('  SKU-100  ')).toBe('SKU-100')
     expect(parseInternalSku('   ')).toBeNull()
     expect(parseInternalSku(null)).toBeNull()
+  })
+})
+
+describe('case conversation', () => {
+  it('keeps Amazon reply line breaks in the stored event detail', () => {
+    const body = 'Hello,\n\nPlease send the UPC.\nThanks'
+    const detail = encodeAmazonMessageDetail(body, '2027-01-02T01:17:00.000Z')
+    expect(parseAmazonMessageDetail(detail)).toEqual({
+      body,
+      receivedAt: '2027-01-02T01:17:00.000Z',
+    })
+    expect(conversationEventBody({
+      action: 'amazon_message',
+      detail,
+      createdAt: '2027-01-02T01:18:00.000Z',
+    })).toBe(body)
+  })
+
+  it('treats a plain-text amazon_message detail as the body', () => {
+    expect(parseAmazonMessageDetail('Need more photos')).toEqual({
+      body: 'Need more photos',
+      receivedAt: null,
+    })
+  })
+
+  it('flags an unanswered Amazon reply from the latest conversation event', () => {
+    const amazon = {
+      action: 'amazon_message',
+      detail: encodeAmazonMessageDetail('Need the invoice', '2027-01-02T01:00:00.000Z'),
+      createdAt: '2027-01-02T01:00:00.000Z',
+    }
+    const requested = {
+      action: 'seller_reply_requested',
+      detail: 'Invoice attached.',
+      createdAt: '2027-01-02T01:05:00.000Z',
+    }
+    expect(hasUnansweredAmazonReply([amazon])).toBe(true)
+    expect(hasUnansweredAmazonReply([amazon, requested])).toBe(false)
+    expect(hasUnansweredAmazonReply([
+      requested,
+      { action: 'note', detail: 'internal', createdAt: '2027-01-02T01:06:00.000Z' },
+    ])).toBe(false)
+  })
+
+  it('parses seller_reply_sent metadata and ISO timestamps', () => {
+    expect(parseSellerReplySentDetail(encodeSellerReplySentDetail('evt_1', '2027-01-02T02:00:00.000Z'))).toEqual({
+      eventId: 'evt_1',
+      sentAt: '2027-01-02T02:00:00.000Z',
+    })
+    expect(parseIsoTimestamp('2027-01-02T01:17:00.000Z')).toBe('2027-01-02T01:17:00.000Z')
+    expect(parseIsoTimestamp('not-a-date')).toBeNull()
+  })
+
+  it('includes renewed_asin_reply in the Nori action lists', () => {
+    expect(RENEWED_ASIN_NORI_ACTIONS).toContain('renewed_asin_reply')
+    expect(NORI_RENEWED_ASIN_ACTIONS).toContain('renewed_asin_reply')
+  })
+
+  it('adds replyMessage and replyEventId to the Nori reply payload', () => {
+    expect(buildRenewedAsinReplyNoriPayload({
+      id: 'req_1',
+      referenceAsin: 'B08N5WRWNW',
+      referenceTitle: 'Title',
+      differences: [],
+      notes: null,
+      assignedUpc: '036000291452',
+      newTitle: 'New title',
+      amazonCaseId: '1234567890',
+      status: 'awaiting_seller_reply',
+    }, 'Here is the invoice.', 'evt_reply_1')).toEqual(expect.objectContaining({
+      amazonCaseId: '1234567890',
+      replyMessage: 'Here is the invoice.',
+      replyEventId: 'evt_reply_1',
+      renewedAsinRequestId: 'req_1',
+    }))
   })
 })

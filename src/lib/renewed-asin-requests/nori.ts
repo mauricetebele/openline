@@ -7,7 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { parseDifferences, type RenewedAsinDifference } from './types'
 import { appendNoriDispatchEvent, getRenewedAsinRequest } from './store'
 
-export const RENEWED_ASIN_NORI_ACTIONS = ['renewed_asin_title', 'renewed_asin_submit', 'renewed_asin_refresh'] as const
+export const RENEWED_ASIN_NORI_ACTIONS = ['renewed_asin_title', 'renewed_asin_submit', 'renewed_asin_refresh', 'renewed_asin_reply'] as const
 export type RenewedAsinNoriAction = (typeof RENEWED_ASIN_NORI_ACTIONS)[number]
 
 export interface RenewedAsinNoriPayload {
@@ -52,32 +52,56 @@ export function buildRenewedAsinNoriPayload(request: {
   }
 }
 
+export function buildRenewedAsinReplyNoriPayload(
+  request: Parameters<typeof buildRenewedAsinNoriPayload>[0],
+  replyMessage: string,
+  replyEventId: string,
+): RenewedAsinNoriPayload & { replyMessage: string; replyEventId: string } {
+  return {
+    ...buildRenewedAsinNoriPayload(request),
+    amazonCaseId: request.amazonCaseId ?? null,
+    replyMessage,
+    replyEventId,
+  }
+}
+
 export async function dispatchRenewedAsinNoriJob(
   action: RenewedAsinNoriAction,
   requestId: string,
   actorLabel: string,
   actorId?: string | null,
+  extra?: Record<string, unknown>,
 ): Promise<NoriSendResult> {
   const request = await getRenewedAsinRequest(requestId)
   if (!request) return { ok: false, error: 'Request not found', httpStatus: 404 }
   if (action === 'renewed_asin_refresh' && !request.amazonCaseId?.trim()) {
     return { ok: false, error: 'Amazon case ID is required to refresh status', httpStatus: 400 }
   }
-
-  const pending = await prisma.noriRequest.findFirst({
-    where: {
-      action,
-      orderId: requestId,
-      status: 'pending',
-      createdAt: { gte: new Date(Date.now() - 15 * 60_000) },
-    },
-    orderBy: { createdAt: 'desc' },
-  })
-  if (pending) {
-    return { ok: true, request: pending, httpStatus: 200 }
+  if (action === 'renewed_asin_reply' && !request.amazonCaseId?.trim()) {
+    return { ok: false, error: 'Amazon case ID is required to reply', httpStatus: 400 }
   }
 
-  const payload = buildRenewedAsinNoriPayload(request)
+  // Reply jobs carry a unique replyEventId, so a pending earlier reply must not
+  // swallow a later message.
+  if (action !== 'renewed_asin_reply') {
+    const pending = await prisma.noriRequest.findFirst({
+      where: {
+        action,
+        orderId: requestId,
+        status: 'pending',
+        createdAt: { gte: new Date(Date.now() - 15 * 60_000) },
+      },
+      orderBy: { createdAt: 'desc' },
+    })
+    if (pending) {
+      return { ok: true, request: pending, httpStatus: 200 }
+    }
+  }
+
+  const payload = {
+    ...buildRenewedAsinNoriPayload(request),
+    ...(extra ?? {}),
+  }
   const result = await sendNoriAction(action, { renewedAsinRequestId: requestId }, payload as unknown as Record<string, unknown>)
   await appendNoriDispatchEvent(requestId, actorLabel, action, result, actorId)
   return result

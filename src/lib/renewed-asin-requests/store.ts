@@ -8,6 +8,13 @@ import { prisma } from '@/lib/prisma'
 import { fallbackNewTitle, resolveNewTitle } from './title'
 import { parseUpcImport } from './upc'
 import {
+  encodeAmazonMessageDetail,
+  encodeSellerReplySentDetail,
+  hasUnansweredAmazonReply,
+  parseSellerReplySentDetail,
+  RENEWED_ASIN_CONVERSATION_ACTIONS,
+} from './conversation'
+import {
   parseDifferences,
   type BlankUpcStatus,
   type RenewedAsinActor,
@@ -44,7 +51,7 @@ async function appendEvent(
   action: string,
   detail?: string | null,
 ) {
-  await tx.renewedAsinRequestEvent.create({
+  return tx.renewedAsinRequestEvent.create({
     data: {
       requestId,
       actorType: actor.type,
@@ -141,9 +148,8 @@ export async function listRenewedAsinRequests(status?: string | null) {
     include: {
       upc: true,
       events: {
-        where: { action: 'note' },
+        where: { action: { in: ['note', ...RENEWED_ASIN_CONVERSATION_ACTIONS] } },
         orderBy: { createdAt: 'desc' },
-        take: 1,
       },
     },
     orderBy: { createdAt: 'desc' },
@@ -162,7 +168,7 @@ export async function latestNoriJobForRequest(requestId: string) {
   return prisma.noriRequest.findFirst({
     where: {
       orderId: requestId,
-      action: { in: ['renewed_asin_title', 'renewed_asin_submit', 'renewed_asin_refresh'] },
+      action: { in: ['renewed_asin_title', 'renewed_asin_submit', 'renewed_asin_refresh', 'renewed_asin_reply'] },
     },
     orderBy: { createdAt: 'desc' },
   })
@@ -285,6 +291,8 @@ export async function applyNoriRequestPatch(
     noriRequestId?: string | null
     noriStatus?: 'done' | 'error'
     noriResult?: string | null
+    amazonMessage?: { body: string; receivedAt: string } | null
+    sellerReplySent?: { eventId: string; sentAt: string } | null
   },
 ) {
   const actor: RenewedAsinActor = { type: 'nori', label: 'Nori' }
@@ -322,6 +330,30 @@ export async function applyNoriRequestPatch(
     }
     if (patch.note?.trim()) {
       await appendEvent(tx, id, actor, 'note', patch.note.trim())
+    }
+    if (patch.amazonMessage) {
+      await appendEvent(
+        tx,
+        id,
+        actor,
+        'amazon_message',
+        encodeAmazonMessageDetail(patch.amazonMessage.body, patch.amazonMessage.receivedAt),
+      )
+    }
+    if (patch.sellerReplySent) {
+      const alreadySent = (await tx.renewedAsinRequestEvent.findMany({
+        where: { requestId: id, action: 'seller_reply_sent' },
+        select: { detail: true },
+      })).some(ev => parseSellerReplySentDetail(ev.detail)?.eventId === patch.sellerReplySent?.eventId)
+      if (!alreadySent) {
+        await appendEvent(
+          tx,
+          id,
+          actor,
+          'seller_reply_sent',
+          encodeSellerReplySentDetail(patch.sellerReplySent.eventId, patch.sellerReplySent.sentAt),
+        )
+      }
     }
 
     const nextStatus = patch.status ?? existing.status
@@ -424,11 +456,44 @@ export async function voidBlankUpc(id: string, actor: RenewedAsinActor, reason?:
 }
 
 export function serializeRequest(row: RenewedAsinRequestRecord | (Omit<RenewedAsinRequestRecord, 'events'> & { events?: RenewedAsinRequestRecord['events'] })) {
+  const events = row.events ?? []
   return {
     ...row,
     differences: parseDifferences(row.differences),
-    events: row.events ?? [],
+    events,
+    unansweredAmazonReply: hasUnansweredAmazonReply(events),
   }
+}
+
+export async function getSellerReplyRequestedEvent(requestId: string, eventId: string) {
+  return prisma.renewedAsinRequestEvent.findFirst({
+    where: { id: eventId, requestId, action: 'seller_reply_requested' },
+  })
+}
+
+export async function requestSellerReply(
+  requestId: string,
+  message: string,
+  actor: RenewedAsinActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.renewedAsinRequest.findUnique({ where: { id: requestId } })
+    if (!existing) return { ok: false as const, error: 'Request not found', status: 404 }
+    if (!existing.amazonCaseId?.trim()) {
+      return { ok: false as const, error: 'Amazon case ID is required to reply', status: 400 }
+    }
+
+    const event = await appendEvent(tx, requestId, actor, 'seller_reply_requested', message)
+    await tx.renewedAsinRequest.update({
+      where: { id: requestId },
+      data: {
+        updatedById: actor.id ?? null,
+        updatedByLabel: actor.label,
+      },
+    })
+    const request = await tx.renewedAsinRequest.findUniqueOrThrow({ where: { id: requestId }, include: requestInclude })
+    return { ok: true as const, request, event }
+  })
 }
 
 export async function appendNoriDispatchEvent(
