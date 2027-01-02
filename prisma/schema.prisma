@@ -4282,26 +4282,30 @@ model BlankUpc {
 }
 
 model RenewedAsinRequest {
-  id             String   @id @default(cuid())
-  status         String   @default("draft") // draft | ready | submitted_to_amazon | awaiting_seller_reply | asin_created | rejected
-  referenceAsin  String
-  referenceTitle String   @default("") @db.Text
-  differences    Json     @default("[]")
-  notes          String?  @db.Text
-  newTitle       String?  @db.Text // Title for the Newly Created ASIN
-  proposedTitle  String?  @db.Text // last title Nori proposed
-  assignedUpc    String?
-  newAsin        String?
-  amazonCaseId   String?
-  imagesFromAsin String?
-  internalSku    String?
-  extra          Json?    // reserved for later fields
-  createdById    String?
-  createdByLabel String?
-  updatedById    String?
-  updatedByLabel String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                    String    @id @default(cuid())
+  status                String    @default("draft") // draft | ready | sending_to_amazon | submitted_to_amazon | awaiting_seller_reply | asin_created | rejected
+  referenceAsin         String
+  referenceTitle        String    @default("") @db.Text
+  differences           Json      @default("[]")
+  notes                 String?   @db.Text
+  newTitle              String?   @db.Text // Title for the Newly Created ASIN
+  proposedTitle         String?   @db.Text // last title Nori proposed
+  assignedUpc           String?
+  newAsin               String?
+  amazonCaseId          String?
+  imagesFromAsin        String?
+  internalSku           String?
+  caseMessageDraft      String?   @db.Text
+  caseMessageApproved   String?   @db.Text
+  caseMessageApprovedAt DateTime?
+  caseMessageApprovedBy String?
+  extra                 Json?     // reserved for later fields
+  createdById           String?
+  createdByLabel        String?
+  updatedById           String?
+  updatedByLabel        String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   upc    BlankUpc?
   events RenewedAsinRequestEvent[]

@@ -18,7 +18,7 @@ export default function RenewedAsinRequestDetailPage({ params }: { params: { id:
         <div className="mb-4">
           <h1 className="text-xl font-semibold dark:text-gray-100">Renewed ASIN Request</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Edit the Reference ASIN, differences, title, UPC, and status. Ask Nori to propose the new title.
+            Edit the Reference ASIN, differences, title, UPC, and the Amazon case message. Approve the message to send it via Nori.
           </p>
         </div>
         <RenewedAsinRequestForm requestId={params.id} />

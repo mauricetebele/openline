@@ -3,6 +3,7 @@ import { isValidUpcA, parseUpcImport, upcACheckDigit } from '@/lib/renewed-asin-
 import { amazonCaseUrl, isRenewedAsinRequestStatus, parseAsin, parseDifferences, parseInternalSku } from '@/lib/renewed-asin-requests/types'
 import { isRenewedAsinRequestsPath } from '@/lib/renewed-asin-requests/access'
 import { buildRenewedAsinNoriPayload, buildRenewedAsinReplyNoriPayload, RENEWED_ASIN_NORI_ACTIONS } from '@/lib/renewed-asin-requests/nori'
+import { buildRenewedAsinCaseMessage, isCaseMessageLocked } from '@/lib/renewed-asin-requests/case-message'
 import {
   conversationEventBody,
   encodeAmazonMessageDetail,
@@ -86,6 +87,7 @@ describe('request helpers', () => {
   it('accepts awaiting_seller_reply as a request status', () => {
     expect(isRenewedAsinRequestStatus('awaiting_seller_reply')).toBe(true)
     expect(isRenewedAsinRequestStatus('submitted_to_amazon')).toBe(true)
+    expect(isRenewedAsinRequestStatus('sending_to_amazon')).toBe(true)
     expect(isRenewedAsinRequestStatus('unknown')).toBe(false)
   })
 
@@ -155,6 +157,73 @@ describe('request helpers', () => {
     expect(parseInternalSku('  SKU-100  ')).toBe('SKU-100')
     expect(parseInternalSku('   ')).toBeNull()
     expect(parseInternalSku(null)).toBeNull()
+  })
+})
+
+describe('Amazon case message template', () => {
+  const base = {
+    referenceAsin: 'B08N5WRWNW',
+    referenceTitle: 'Apple iPhone 13 Pro Max, 128GB, Green - Unlocked (Renewed)',
+    differences: [
+      { attribute: 'Storage', referenceValue: '128GB', newValue: '256GB' },
+      { attribute: 'Color', referenceValue: 'Green', newValue: 'Blue' },
+    ],
+    newTitle: 'Apple iPhone 13 Pro Max, 256GB, Blue - Unlocked (Renewed)',
+    assignedUpc: '036000291452',
+    notes: null as string | null,
+    imagesFromAsin: null as string | null,
+  }
+
+  it('prefills the exact Amazon Renewed wording from the request fields', () => {
+    expect(buildRenewedAsinCaseMessage(base)).toBe(
+      [
+        'Hello Amazon Renewed team,',
+        '',
+        "We would like to request for a Renewed ASIN for an Apple product that isn't in the catalog yet. It's a higher configuration of an existing Renewed ASIN.",
+        '',
+        'Please use the following reference ASIN as a template for the new listing as there are only minor differences in specifications as outline below:',
+        '',
+        'Reference ASIN: B08N5WRWNW',
+        '',
+        'Reference title: Apple iPhone 13 Pro Max, 128GB, Green - Unlocked (Renewed)',
+        '',
+        'Differences from the reference ASIN:',
+        '',
+        '- Storage: 128GB → 256GB',
+        '- Color: Green → Blue',
+        '',
+        'Everything else stays the same as the reference, including the images.',
+        '',
+        'Requested title for the newly created ASIN:',
+        'Apple iPhone 13 Pro Max, 256GB, Blue - Unlocked (Renewed)',
+        '',
+        'Blank UPC to associate with the new ASIN: 036000291452',
+        '',
+        'Please let us know if you need anything else to create this listing.',
+        '',
+        'Thank you,',
+        'Prime Mobility',
+      ].join('\n'),
+    )
+  })
+
+  it('asks Amazon to copy images from another ASIN when imagesFromAsin is set', () => {
+    const message = buildRenewedAsinCaseMessage({ ...base, imagesFromAsin: 'B00TESTASIN' })
+    expect(message).toContain('Everything else stays the same as the reference.\nFor the images, please copy over the images from the following ASIN: B00TESTASIN')
+    expect(message).not.toContain('including the images')
+  })
+
+  it('includes notes when present', () => {
+    const message = buildRenewedAsinCaseMessage({ ...base, notes: 'Keyboard is US English.' })
+    expect(message).toContain('Blank UPC to associate with the new ASIN: 036000291452\n\nKeyboard is US English.\n\nPlease let us know')
+  })
+
+  it('locks the editor after approval or submission', () => {
+    expect(isCaseMessageLocked({ status: 'ready' })).toBe(false)
+    expect(isCaseMessageLocked({ caseMessageApproved: 'Hello', status: 'ready' })).toBe(true)
+    expect(isCaseMessageLocked({ amazonCaseId: '123', status: 'ready' })).toBe(true)
+    expect(isCaseMessageLocked({ status: 'sending_to_amazon' })).toBe(true)
+    expect(isCaseMessageLocked({ status: 'submitted_to_amazon' })).toBe(true)
   })
 })
 

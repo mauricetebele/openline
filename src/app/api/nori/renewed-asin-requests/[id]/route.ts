@@ -4,6 +4,9 @@
  * NOT behind user auth. Requires `Authorization: Bearer ${NORI_RESULT_KEY}`.
  * Listed in PUBLIC_PATHS in src/middleware.ts.
  *
+ * GET returns the request, including caseMessageApproved (exact text the
+ * seller approved for the Amazon case).
+ *
  * PATCH body (all optional):
  *   { proposedTitle?, status?, newAsin?, amazonCaseId?, note?,
  *     noriRequestId?, noriStatus?: 'done'|'error', noriResult?,

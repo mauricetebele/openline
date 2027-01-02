@@ -3,6 +3,7 @@
 export const RENEWED_ASIN_REQUEST_STATUSES = [
   'draft',
   'ready',
+  'sending_to_amazon',
   'submitted_to_amazon',
   'awaiting_seller_reply',
   'asin_created',

@@ -176,6 +176,28 @@ describe('Nori PATCH amazonMessage / sellerReplySent', () => {
     const res = await noriPatch({ sellerReplySent: { eventId: 'missing' } })
     expect(res.status).toBe(400)
   })
+
+  it('moves sending_to_amazon to submitted_to_amazon when Nori posts a case ID', async () => {
+    mockPrisma.renewedAsinRequest.findUnique.mockResolvedValue({
+      ...baseRequest,
+      status: 'sending_to_amazon',
+      amazonCaseId: null,
+    })
+    mockPrisma.renewedAsinRequest.findUniqueOrThrow.mockResolvedValue({
+      ...baseRequest,
+      status: 'submitted_to_amazon',
+      amazonCaseId: '1234567890',
+    })
+    const res = await noriPatch({ amazonCaseId: '1234567890' })
+    expect(res.status).toBe(200)
+    expect(mockPrisma.renewedAsinRequest.update).toHaveBeenCalledWith({
+      where: { id: 'req_1' },
+      data: expect.objectContaining({
+        amazonCaseId: '1234567890',
+        status: 'submitted_to_amazon',
+      }),
+    })
+  })
 })
 
 describe('POST /api/renewed-asin-requests/[id]/reply', () => {

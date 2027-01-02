@@ -15,6 +15,11 @@ import {
 } from '@/lib/renewed-asin-requests/conversation'
 import { fallbackNewTitle } from '@/lib/renewed-asin-requests/title'
 import {
+  buildRenewedAsinCaseMessage,
+  CASE_MESSAGE_MAX_LENGTH,
+  isCaseMessageLocked,
+} from '@/lib/renewed-asin-requests/case-message'
+import {
   amazonCaseUrl,
   amazonDpUrl,
   INTERNAL_SKU_MAX_LENGTH,
@@ -38,6 +43,7 @@ const BTN_SECONDARY =
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft',
   ready: 'Ready',
+  sending_to_amazon: 'Sending to Amazon',
   submitted_to_amazon: 'Submitted to Amazon',
   awaiting_seller_reply: 'Awaiting Seller Reply',
   asin_created: 'ASIN created',
@@ -73,6 +79,11 @@ interface RequestDetail {
   amazonCaseId: string | null
   imagesFromAsin: string | null
   internalSku: string | null
+  caseMessageDraft: string | null
+  caseMessageApproved: string | null
+  caseMessageApprovedAt: string | null
+  caseMessageApprovedBy: string | null
+  caseMessageTemplate?: string | null
   events: EventRow[]
 }
 
@@ -98,6 +109,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
   const [lookingUp, setLookingUp] = useState(false)
   const [askingNori, setAskingNori] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [savingDraft, setSavingDraft] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [replying, setReplying] = useState(false)
   const [replyMessage, setReplyMessage] = useState('')
@@ -112,11 +124,16 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
   const [assignedUpc, setAssignedUpc] = useState<string | null>(null)
   const [newAsin, setNewAsin] = useState('')
   const [amazonCaseId, setAmazonCaseId] = useState('')
+  const [caseMessage, setCaseMessage] = useState('')
+  const [caseMessageApproved, setCaseMessageApproved] = useState<string | null>(null)
+  const [caseMessageApprovedAt, setCaseMessageApprovedAt] = useState<string | null>(null)
+  const [caseMessageApprovedBy, setCaseMessageApprovedBy] = useState<string | null>(null)
   const [events, setEvents] = useState<EventRow[]>([])
   const [noriJob, setNoriJob] = useState<NoriJob | null>(null)
   const [availableUpcs, setAvailableUpcs] = useState<UpcOption[]>([])
   const [swapUpcId, setSwapUpcId] = useState('')
   const titleDirty = useRef(false)
+  const caseMessageDirty = useRef(false)
   const pollRef = useRef<number | null>(null)
 
   const parsedAsin = parseAsin(referenceAsin)
@@ -124,6 +141,24 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
     () => fallbackNewTitle(referenceTitle, differences),
     [referenceTitle, differences],
   )
+  const liveTemplate = useMemo(
+    () => buildRenewedAsinCaseMessage({
+      referenceAsin: parsedAsin ?? referenceAsin,
+      referenceTitle,
+      differences,
+      newTitle: newTitle.trim() || fallbackTitle,
+      assignedUpc,
+      imagesFromAsin: imagesFromAsin.trim() ? (parseAsin(imagesFromAsin) ?? imagesFromAsin) : null,
+      notes,
+    }),
+    [assignedUpc, differences, fallbackTitle, imagesFromAsin, newTitle, notes, parsedAsin, referenceAsin, referenceTitle],
+  )
+  const caseMessageLocked = isCaseMessageLocked({
+    caseMessageApproved,
+    amazonCaseId,
+    status,
+  })
+  const submitPending = noriJob?.action === 'renewed_asin_submit' && noriJob.status === 'pending'
 
   const applyRequest = useCallback((request: RequestDetail, job?: NoriJob | null) => {
     setInternalSku(request.internalSku ?? '')
@@ -137,9 +172,26 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
     setAssignedUpc(request.assignedUpc)
     setNewAsin(request.newAsin ?? '')
     setAmazonCaseId(request.amazonCaseId ?? '')
+    setCaseMessageApproved(request.caseMessageApproved ?? null)
+    setCaseMessageApprovedAt(request.caseMessageApprovedAt ?? null)
+    setCaseMessageApprovedBy(request.caseMessageApprovedBy ?? null)
+    const locked = isCaseMessageLocked(request)
+    const nextMessage = locked
+      ? (request.caseMessageApproved || request.caseMessageDraft || request.caseMessageTemplate || '')
+      : (request.caseMessageDraft || request.caseMessageTemplate || buildRenewedAsinCaseMessage({
+        referenceAsin: request.referenceAsin,
+        referenceTitle: request.referenceTitle,
+        differences: request.differences,
+        newTitle: request.newTitle,
+        assignedUpc: request.assignedUpc,
+        imagesFromAsin: request.imagesFromAsin,
+        notes: request.notes,
+      }))
+    setCaseMessage(nextMessage)
     setEvents(request.events ?? [])
     if (job !== undefined) setNoriJob(job)
     titleDirty.current = false
+    caseMessageDirty.current = Boolean(request.caseMessageDraft)
   }, [])
 
   const loadAvailableUpcs = useCallback(async () => {
@@ -174,6 +226,11 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
   }, [fallbackTitle, isNew])
 
   useEffect(() => {
+    if (isNew || caseMessageLocked || caseMessageDirty.current) return
+    setCaseMessage(liveTemplate)
+  }, [caseMessageLocked, isNew, liveTemplate])
+
+  useEffect(() => {
     if (!requestId || noriJob?.status !== 'pending') return
     const tick = async () => {
       try {
@@ -192,6 +249,12 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
         if (data.request?.amazonCaseId) setAmazonCaseId(data.request.amazonCaseId)
         if (data.request?.internalSku !== undefined) setInternalSku(data.request.internalSku ?? '')
         if (data.request?.notes !== undefined) setNotes(data.request.notes ?? '')
+        if (data.request?.caseMessageApproved) {
+          setCaseMessageApproved(data.request.caseMessageApproved)
+          setCaseMessageApprovedAt(data.request.caseMessageApprovedAt ?? null)
+          setCaseMessageApprovedBy(data.request.caseMessageApprovedBy ?? null)
+          setCaseMessage(data.request.caseMessageApproved)
+        }
         if (data.noriJob?.status === 'pending') {
           pollRef.current = window.setTimeout(() => { void tick() }, 4000)
         } else {
@@ -239,6 +302,7 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
       newTitle: newTitle.trim() || fallbackTitle,
       imagesFromAsin: imagesAsin,
       internalSku: parseInternalSku(internalSku),
+      ...(!isNew && !caseMessageLocked ? { caseMessageDraft: caseMessage.trim() || null } : {}),
     }
   }
 
@@ -313,19 +377,77 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
     }
   }
 
-  async function submitToAmazon() {
+  async function saveCaseMessageDraft() {
     if (!requestId) {
       toast.error('Save the request first')
       return
     }
-    await save('ready')
+    if (caseMessageLocked) {
+      toast.error('The case message is locked after approval')
+      return
+    }
+    const draft = caseMessage.trim()
+    if (draft.length > CASE_MESSAGE_MAX_LENGTH) {
+      toast.error(`Case message must be ${CASE_MESSAGE_MAX_LENGTH} characters or fewer`)
+      return
+    }
+    setSavingDraft(true)
+    try {
+      const res = await fetch(`/api/renewed-asin-requests/${requestId}/case-message`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ caseMessageDraft: draft || null }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not save draft')
+      applyRequest(data.request, data.noriJob ?? noriJob)
+      toast.success('Draft saved')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save draft')
+    } finally {
+      setSavingDraft(false)
+    }
+  }
+
+  function resetCaseMessageToTemplate() {
+    if (caseMessageLocked) return
+    caseMessageDirty.current = false
+    setCaseMessage(liveTemplate)
+  }
+
+  async function approveAndSendToAmazon() {
+    if (!requestId) {
+      toast.error('Save the request first')
+      return
+    }
+    if (amazonCaseId.trim()) {
+      toast.error('This request already has an Amazon case ID')
+      return
+    }
+    const approvedMessage = caseMessage.trim()
+    if (!approvedMessage) {
+      toast.error('Enter the case message to Amazon')
+      return
+    }
+    if (approvedMessage.length > CASE_MESSAGE_MAX_LENGTH) {
+      toast.error(`Case message must be ${CASE_MESSAGE_MAX_LENGTH} characters or fewer`)
+      return
+    }
+    if (!window.confirm('Approve this message and send it to Amazon? Nori will create the case and send this exact text.')) return
+    const saved = await save('ready')
+    if (!saved) return
     setSubmitting(true)
     try {
-      const res = await fetch(`/api/renewed-asin-requests/${requestId}/submit`, { method: 'POST' })
+      const res = await fetch(`/api/renewed-asin-requests/${requestId}/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approvedMessage }),
+      })
       const data = await res.json().catch(() => ({}))
       if (data.request) applyRequest(data.request, data.noriJob ?? null)
       if (!res.ok) throw new Error(data.error || 'Submit failed')
-      toast.success(data.message || 'Submitted to Nori')
+      toast.success(data.message || 'Approved message sent to Nori')
+      if (data.noriJob?.status !== 'pending') setSubmitting(false)
     } catch (err) {
       setSubmitting(false)
       toast.error(err instanceof Error ? err.message : 'Submit failed')
@@ -667,9 +789,56 @@ export default function RenewedAsinRequestForm({ requestId }: { requestId?: stri
               </div>
             </div>
           </div>
-          <button type="button" className={BTN_PRIMARY} onClick={() => void submitToAmazon()} disabled={submitting || saving}>
-            {submitting ? <Loader2 size={14} className="animate-spin" /> : <Bot size={14} />}
-            Submit to Amazon
+          <div className="space-y-2">
+            <label className="block text-xs text-gray-500 mb-1">Case message to Amazon</label>
+            <textarea
+              value={caseMessage}
+              onChange={e => {
+                caseMessageDirty.current = true
+                setCaseMessage(e.target.value)
+              }}
+              readOnly={caseMessageLocked}
+              rows={16}
+              maxLength={CASE_MESSAGE_MAX_LENGTH}
+              placeholder="Review and edit the Amazon Renewed case message"
+              className={clsx(TEXTAREA, 'whitespace-pre-wrap break-words font-mono text-xs', caseMessageLocked && 'bg-gray-50 dark:bg-gray-800/80')}
+            />
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {caseMessageLocked
+                ? (caseMessageApprovedBy
+                  ? `Approved by ${caseMessageApprovedBy}${caseMessageApprovedAt ? ` · ${new Date(caseMessageApprovedAt).toLocaleString()}` : ''}`
+                  : 'This message is locked after submission.')
+                : 'Edit the suggested message, save a draft, or reset it to the template. Approve to create the Amazon case and send this exact text.'}
+            </p>
+            {!caseMessageLocked ? (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={BTN_SECONDARY} onClick={() => void saveCaseMessageDraft()} disabled={savingDraft || saving || submitting}>
+                  {savingDraft ? <Loader2 size={14} className="animate-spin" /> : null}
+                  Save draft
+                </button>
+                <button type="button" className={BTN_SECONDARY} onClick={resetCaseMessageToTemplate} disabled={savingDraft || saving || submitting}>
+                  Reset to template
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className={BTN_PRIMARY}
+            onClick={() => void approveAndSendToAmazon()}
+            disabled={
+              submitting
+              || saving
+              || submitPending
+              || Boolean(amazonCaseId.trim())
+              || status === 'sending_to_amazon'
+              || status === 'asin_created'
+              || Boolean(caseMessageApproved)
+              || !caseMessage.trim()
+            }
+          >
+            {submitting || submitPending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+            Approve & send to Amazon
           </button>
           {(() => {
             const latest = [...events].reverse().find(ev => ev.detail)

@@ -17,6 +17,7 @@ const BTN_SECONDARY =
 const STATUS_STYLES: Record<string, string> = {
   draft: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
   ready: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+  sending_to_amazon: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
   submitted_to_amazon: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
   awaiting_seller_reply: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300',
   asin_created: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
@@ -26,6 +27,7 @@ const STATUS_STYLES: Record<string, string> = {
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft',
   ready: 'Ready',
+  sending_to_amazon: 'Sending to Amazon',
   submitted_to_amazon: 'Submitted to Amazon',
   awaiting_seller_reply: 'Awaiting Seller Reply',
   asin_created: 'ASIN created',
