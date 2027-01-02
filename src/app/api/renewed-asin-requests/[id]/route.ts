@@ -38,6 +38,7 @@ const patchSchema = z.object({
   amazonCaseId: z.string().max(80).optional().nullable(),
   imagesFromAsin: z.string().max(40).optional().nullable(),
   internalSku: z.string().max(INTERNAL_SKU_MAX_LENGTH + 20).optional().nullable(),
+  caseMessageDraft: z.string().max(20000).optional().nullable(),
   note: z.string().max(5000).optional().nullable(),
 })
 
@@ -115,6 +116,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     amazonCaseId: parsed.data.amazonCaseId,
     imagesFromAsin,
     internalSku,
+    caseMessageDraft: parsed.data.caseMessageDraft,
     note: parsed.data.note,
   }, actorFromUser(auth.user))
 

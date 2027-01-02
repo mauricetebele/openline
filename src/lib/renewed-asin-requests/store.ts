@@ -7,6 +7,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { fallbackNewTitle, resolveNewTitle } from './title'
 import { parseUpcImport } from './upc'
+import { buildRenewedAsinCaseMessage } from './case-message'
 import {
   encodeAmazonMessageDetail,
   encodeSellerReplySentDetail,
@@ -35,6 +36,7 @@ export interface RequestWriteInput {
   amazonCaseId?: string | null
   imagesFromAsin?: string | null
   internalSku?: string | null
+  caseMessageDraft?: string | null
 }
 
 const requestInclude = {
@@ -238,6 +240,14 @@ export async function updateRenewedAsinRequest(
     if (input.amazonCaseId !== undefined) data.amazonCaseId = input.amazonCaseId
     if (input.imagesFromAsin !== undefined) data.imagesFromAsin = input.imagesFromAsin
     if (input.internalSku !== undefined) data.internalSku = input.internalSku
+    if (input.caseMessageDraft !== undefined) {
+      const locked = Boolean(existing.caseMessageApproved?.trim() || existing.amazonCaseId?.trim())
+        || existing.status === 'sending_to_amazon'
+        || existing.status === 'submitted_to_amazon'
+        || existing.status === 'awaiting_seller_reply'
+        || existing.status === 'asin_created'
+      if (!locked) data.caseMessageDraft = input.caseMessageDraft?.trim() || null
+    }
 
     await tx.renewedAsinRequest.update({ where: { id }, data })
 
@@ -313,14 +323,22 @@ export async function applyNoriRequestPatch(
     if (patch.status) data.status = patch.status
     if (patch.newAsin !== undefined) data.newAsin = patch.newAsin
     if (patch.amazonCaseId !== undefined) data.amazonCaseId = patch.amazonCaseId
+    if (
+      !patch.status
+      && patch.amazonCaseId?.trim()
+      && existing.status === 'sending_to_amazon'
+    ) {
+      data.status = 'submitted_to_amazon'
+    }
 
     await tx.renewedAsinRequest.update({ where: { id }, data })
 
     if (patch.proposedTitle?.trim()) {
       await appendEvent(tx, id, actor, 'nori_title', patch.proposedTitle.trim())
     }
-    if (patch.status && patch.status !== existing.status) {
-      await appendEvent(tx, id, actor, 'status_changed', `${existing.status} → ${patch.status}`)
+    const recordedStatus = (typeof data.status === 'string' ? data.status : patch.status) ?? existing.status
+    if (recordedStatus !== existing.status) {
+      await appendEvent(tx, id, actor, 'status_changed', `${existing.status} → ${recordedStatus}`)
     }
     if (patch.newAsin) {
       await appendEvent(tx, id, actor, 'new_asin', patch.newAsin)
@@ -356,7 +374,7 @@ export async function applyNoriRequestPatch(
       }
     }
 
-    const nextStatus = patch.status ?? existing.status
+    const nextStatus = (typeof data.status === 'string' ? data.status : patch.status) ?? existing.status
     if (nextStatus === 'asin_created') await markUpcUsed(tx, id, actor)
     if (nextStatus === 'rejected' && existing.status !== 'rejected') {
       await releaseUpc(tx, id, actor, 'Request rejected; UPC returned to the bank')
@@ -457,11 +475,21 @@ export async function voidBlankUpc(id: string, actor: RenewedAsinActor, reason?:
 
 export function serializeRequest(row: RenewedAsinRequestRecord | (Omit<RenewedAsinRequestRecord, 'events'> & { events?: RenewedAsinRequestRecord['events'] })) {
   const events = row.events ?? []
+  const differences = parseDifferences(row.differences)
   return {
     ...row,
-    differences: parseDifferences(row.differences),
+    differences,
     events,
     unansweredAmazonReply: hasUnansweredAmazonReply(events),
+    caseMessageTemplate: buildRenewedAsinCaseMessage({
+      referenceAsin: row.referenceAsin,
+      referenceTitle: row.referenceTitle,
+      differences,
+      newTitle: row.newTitle,
+      assignedUpc: row.assignedUpc,
+      imagesFromAsin: row.imagesFromAsin,
+      notes: row.notes,
+    }),
   }
 }
 
@@ -493,6 +521,123 @@ export async function requestSellerReply(
     })
     const request = await tx.renewedAsinRequest.findUniqueOrThrow({ where: { id: requestId }, include: requestInclude })
     return { ok: true as const, request, event }
+  })
+}
+
+export async function saveCaseMessageDraft(
+  requestId: string,
+  draft: string | null,
+  actor: RenewedAsinActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.renewedAsinRequest.findUnique({ where: { id: requestId } })
+    if (!existing) return { ok: false as const, error: 'Request not found', status: 404 }
+    if (existing.caseMessageApproved?.trim() || existing.amazonCaseId?.trim()) {
+      return { ok: false as const, error: 'The case message is locked after approval', status: 409 }
+    }
+    if (
+      existing.status === 'sending_to_amazon'
+      || existing.status === 'submitted_to_amazon'
+      || existing.status === 'awaiting_seller_reply'
+      || existing.status === 'asin_created'
+    ) {
+      return { ok: false as const, error: 'The case message is locked after submission', status: 409 }
+    }
+
+    await tx.renewedAsinRequest.update({
+      where: { id: requestId },
+      data: {
+        caseMessageDraft: draft?.trim() || null,
+        updatedById: actor.id ?? null,
+        updatedByLabel: actor.label,
+      },
+    })
+    await appendEvent(tx, requestId, actor, 'case_message_draft', 'Saved Amazon case message draft')
+    const request = await tx.renewedAsinRequest.findUniqueOrThrow({ where: { id: requestId }, include: requestInclude })
+    return { ok: true as const, request }
+  })
+}
+
+export async function approveCaseMessageAndMarkSending(
+  requestId: string,
+  approvedMessage: string,
+  actor: RenewedAsinActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.renewedAsinRequest.findUnique({ where: { id: requestId } })
+    if (!existing) return { ok: false as const, error: 'Request not found', status: 404 }
+    if (existing.amazonCaseId?.trim()) {
+      return { ok: false as const, error: 'This request already has an Amazon case ID', status: 409 }
+    }
+    if (existing.status === 'asin_created') {
+      return { ok: false as const, error: 'This request already has a created ASIN', status: 409 }
+    }
+    if (existing.status === 'sending_to_amazon') {
+      return { ok: false as const, error: 'This request is already being sent to Amazon', status: 409 }
+    }
+    if (
+      existing.caseMessageApproved?.trim()
+      && (existing.status === 'submitted_to_amazon' || existing.status === 'awaiting_seller_reply')
+    ) {
+      return { ok: false as const, error: 'This request was already submitted to Amazon', status: 409 }
+    }
+    if (!existing.assignedUpc) {
+      return { ok: false as const, error: 'Assign a UPC before submitting to Amazon', status: 400 }
+    }
+    if (!existing.newTitle?.trim()) {
+      return { ok: false as const, error: 'Title for the Newly Created ASIN is required', status: 400 }
+    }
+
+    const approvedAt = new Date()
+    await tx.renewedAsinRequest.update({
+      where: { id: requestId },
+      data: {
+        caseMessageDraft: approvedMessage,
+        caseMessageApproved: approvedMessage,
+        caseMessageApprovedAt: approvedAt,
+        caseMessageApprovedBy: actor.label,
+        status: 'sending_to_amazon',
+        updatedById: actor.id ?? null,
+        updatedByLabel: actor.label,
+      },
+    })
+    if (existing.status !== 'sending_to_amazon') {
+      await appendEvent(tx, requestId, actor, 'status_changed', `${existing.status} → sending_to_amazon`)
+    }
+    await appendEvent(tx, requestId, actor, 'case_message_approved', 'Approved Amazon case message')
+    const request = await tx.renewedAsinRequest.findUniqueOrThrow({ where: { id: requestId }, include: requestInclude })
+    return { ok: true as const, request, previousStatus: existing.status }
+  })
+}
+
+export async function revertFailedCaseSend(
+  requestId: string,
+  previousStatus: string,
+  actor: RenewedAsinActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.renewedAsinRequest.findUnique({ where: { id: requestId } })
+    if (!existing) return null
+    if (existing.amazonCaseId?.trim()) {
+      return tx.renewedAsinRequest.findUniqueOrThrow({ where: { id: requestId }, include: requestInclude })
+    }
+    const restoreStatus = previousStatus === 'sending_to_amazon' ? 'ready' : previousStatus
+    await tx.renewedAsinRequest.update({
+      where: { id: requestId },
+      data: {
+        status: restoreStatus,
+        caseMessageApproved: null,
+        caseMessageApprovedAt: null,
+        caseMessageApprovedBy: null,
+        updatedById: actor.id ?? null,
+        updatedByLabel: actor.label,
+      },
+    })
+    if (existing.status !== restoreStatus) {
+      await appendEvent(tx, requestId, actor, 'status_changed', `${existing.status} → ${restoreStatus}`)
+    }
+    await appendEvent(tx, requestId, actor, 'case_message_send_failed', 'Could not dispatch Nori; approval unlocked for retry')
+    return tx.renewedAsinRequest.findUniqueOrThrow({ where: { id: requestId }, include: requestInclude })
   })
 }
 
