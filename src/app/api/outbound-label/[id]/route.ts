@@ -18,7 +18,7 @@ export async function GET(
 
   const label = await prisma.returnLabel.findUnique({
     where: { id: params.id },
-    select: { labelData: true, trackingNumber: true, voided: true },
+    select: { labelData: true, labelImageData: true, trackingNumber: true, voided: true },
   })
 
   if (!label) return NextResponse.json({ error: 'Label not found' }, { status: 404 })
@@ -26,6 +26,7 @@ export async function GET(
   return NextResponse.json({
     labelData:      label.labelData,
     labelFormat:    'pdf',
+    labelImageData: label.labelImageData,
     trackingNumber: label.trackingNumber,
     voided:         label.voided,
   })

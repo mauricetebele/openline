@@ -94,6 +94,7 @@ export async function POST(req: NextRequest) {
         trackingNumber:   result.trackingNumber,
         shipmentId:       result.shipmentId,
         labelData:        result.labelBase64,
+        labelImageData:   result.labelImageBase64 ?? null,
         shipmentCost:     result.shipmentCost ? parseFloat(result.shipmentCost) : null,
         currency:         result.currency ?? 'USD',
         upsCredentialId:  body.upsCredentialId ?? null,

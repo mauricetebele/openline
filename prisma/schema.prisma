@@ -2486,6 +2486,7 @@ model ReturnLabel {
   trackingNumber   String
   shipmentId       String
   labelData        String         @db.Text
+  labelImageData   String?        @db.Text // raw PNG from UPS, for JPEG download (labelData is the PDF)
   shipmentCost     Decimal?       @db.Decimal(12, 2)
   currency         String?        @default("USD")
   labelType        String         @default("RETURN") // RETURN | OUTBOUND | WHOLESALE

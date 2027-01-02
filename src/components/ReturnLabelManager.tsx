@@ -44,9 +44,46 @@ interface LabelResult {
   shipmentId:       string
   labelBase64:      string
   labelFormat:      string
+  labelImageBase64?: string
+  labelImageFormat?: string
   shipmentCost?:    string
   currency?:        string
   chargeBreakdown?: ChargeLineItem[]
+}
+
+/** Download a base64 blob as a file. */
+function downloadBase64(base64: string, filename: string, mime: string) {
+  const bin = atob(base64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+/** Convert the raw PNG label to JPEG (white background) in-browser and download. */
+async function downloadPngAsJpeg(pngBase64: string, filename: string) {
+  const img = new Image()
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve()
+    img.onerror = () => reject(new Error('Could not read label image'))
+    img.src = `data:image/png;base64,${pngBase64}`
+  })
+  const canvas = document.createElement('canvas')
+  canvas.width = img.naturalWidth
+  canvas.height = img.naturalHeight
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas unavailable')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(img, 0, 0)
+  const a = document.createElement('a')
+  a.href = canvas.toDataURL('image/jpeg', 0.92)
+  a.download = filename
+  a.click()
 }
 
 interface UpsAccount {
@@ -179,6 +216,23 @@ function LabelHistoryTab({ apiBase }: { apiBase: string }) {
     }
   }
 
+  async function downloadLabel(id: string, trackingNumber: string, kind: 'pdf' | 'jpeg') {
+    try {
+      const res  = await fetch(`${apiBase}/${id}`)
+      const data = await res.json()
+      if (!res.ok) { toast.error(data.error ?? 'Download failed'); return }
+      if (kind === 'pdf') {
+        downloadBase64(data.labelData, `label-${trackingNumber}.pdf`, 'application/pdf')
+      } else if (data.labelImageData) {
+        await downloadPngAsJpeg(data.labelImageData, `label-${trackingNumber}.jpg`)
+      } else {
+        toast.error('JPEG not available — this label was generated before JPEG support.')
+      }
+    } catch {
+      toast.error('Download failed')
+    }
+  }
+
   async function handleVoid(id: string, trackingNumber: string) {
     if (!confirm(`Void label ${trackingNumber}?\n\nUPS only allows voiding before the carrier scans the package.`)) return
     setVoidingId(id)
@@ -299,6 +353,18 @@ function LabelHistoryTab({ apiBase }: { apiBase: string }) {
               >
                 <Printer size={12} />
                 Print Label
+              </button>
+              <button
+                onClick={() => downloadLabel(lbl.id, lbl.trackingNumber, 'pdf')}
+                className="flex items-center gap-1.5 h-7 px-3 rounded bg-gray-100 text-gray-700 text-xs font-medium hover:bg-gray-200 transition-colors"
+              >
+                <Download size={12} /> PDF
+              </button>
+              <button
+                onClick={() => downloadLabel(lbl.id, lbl.trackingNumber, 'jpeg')}
+                className="flex items-center gap-1.5 h-7 px-3 rounded bg-gray-100 text-gray-700 text-xs font-medium hover:bg-gray-200 transition-colors"
+              >
+                <Download size={12} /> JPEG
               </button>
               {!lbl.voided && (
                 <button
@@ -987,6 +1053,20 @@ export default function ReturnLabelManager({
                   className="w-full flex items-center justify-center gap-2 h-11 rounded-md bg-amazon-blue text-white text-sm font-semibold hover:bg-amazon-blue/90 shadow">
                   <Printer size={16} /> Open / Print Label
                 </button>
+
+                <div className="grid grid-cols-2 gap-2 mt-2">
+                  <button type="button"
+                    onClick={() => downloadBase64(result.labelBase64, `${isOutbound ? 'outbound' : 'return'}-label-${result.trackingNumber}.pdf`, 'application/pdf')}
+                    className="flex items-center justify-center gap-1.5 h-9 rounded-md border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                    <Download size={14} /> Download PDF
+                  </button>
+                  <button type="button"
+                    disabled={!result.labelImageBase64}
+                    onClick={() => result.labelImageBase64 && downloadPngAsJpeg(result.labelImageBase64, `${isOutbound ? 'outbound' : 'return'}-label-${result.trackingNumber}.jpg`).catch(() => toast.error('Could not create JPEG'))}
+                    className="flex items-center justify-center gap-1.5 h-9 rounded-md border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                    <Download size={14} /> Download JPEG
+                  </button>
+                </div>
 
                 {onAttachLabel && (
                   <button type="button" onClick={handleAttach} disabled={attaching}

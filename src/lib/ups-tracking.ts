@@ -507,6 +507,8 @@ export interface ReturnLabelResult {
   shipmentId:       string   // UPS ShipmentIdentificationNumber — needed to void
   labelBase64:      string   // base64-encoded label image (PNG from UPS, or PDF after conversion)
   labelFormat:      string   // 'PNG' | 'pdf'
+  labelImageBase64?: string  // raw PNG from UPS (kept so the label can be saved as JPEG)
+  labelImageFormat?: string  // 'PNG'
   shipmentCost?:    string   // total charge from UPS (e.g. "12.50")
   currency?:        string   // e.g. "USD"
   chargeBreakdown?: ChargeLineItem[]  // itemised line items making up the total
@@ -713,6 +715,7 @@ export async function generateReturnLabel(req: ReturnLabelRequest, upsCredential
 
   return {
     trackingNumber, shipmentId, labelBase64: pdfBase64, labelFormat: 'pdf',
+    labelImageBase64: labelBase64, labelImageFormat: 'PNG',
     shipmentCost, currency,
     chargeBreakdown: breakdown.length > 0 ? breakdown : undefined,
   }
@@ -902,6 +905,7 @@ export async function generateOutboundLabel(req: ReturnLabelRequest, upsCredenti
 
   return {
     trackingNumber, shipmentId, labelBase64: pdfBase64, labelFormat: 'pdf',
+    labelImageBase64: labelBase64, labelImageFormat: 'PNG',
     shipmentCost, currency,
     chargeBreakdown: breakdown.length > 0 ? breakdown : undefined,
   }
